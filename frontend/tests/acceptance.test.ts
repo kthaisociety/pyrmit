@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import Home from '@/app/(protected)/page';
 import PipelineBrowser from '@/components/PipelineBrowser';
 import SearchTest, { type SearchTestResult, type SearchTestRun } from '@/components/SearchTest';
+import { storeAccessToken } from '@/lib/auth';
 import { LanguageProvider } from '@/lib/i18n';
 import type { Role } from '@/lib/roles';
 
@@ -143,7 +144,7 @@ describe('where the search test is', () => {
   it.each(['owner', 'developer'] as const)('is reached from the main page by the %s', async (role) => {
     /** The app's own page, from the sidebar: it hands the signed-in user's role to the Pipeline view. */
     Element.prototype.scrollIntoView = vi.fn(); // the page opens on the chat, and jsdom cannot scroll
-    window.localStorage.setItem('pyrmit_access_token', 'token');
+    storeAccessToken('token');
     server.use(
       http.get('*/api/auth/me', () => HttpResponse.json({ id: 'u1', name: 'Astrid', email: 'astrid@kth.se', role })),
     );

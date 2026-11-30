@@ -1,28 +1,43 @@
 import json
 
+import pytest
+
+from corpus import pdf_filter
 from routers import pipeline
 
 
-def test_install_without_the_corpus_shows_the_national_snapshot(tmp_path, monkeypatch):
+@pytest.fixture
+def no_corpus(tmp_path, monkeypatch):
+    """An install without the corpus files: no check.json."""
+    monkeypatch.setattr(pipeline, "DATA_DIR", tmp_path / "corpus")
+
+
+@pytest.fixture
+def local_corpus(tmp_path, monkeypatch):
+    """The smallest corpus folder the page can be built from, with no document in it."""
+    folder = tmp_path / "corpus"
+    folder.mkdir()
+    (folder / "check.json").write_text("{}")
+    (folder / "municipalities.json").write_text("[]")
+    monkeypatch.setattr(pipeline, "DATA_DIR", folder)
+    monkeypatch.setattr(pipeline, "WEB_DIR", folder / "raw" / "web")
+    monkeypatch.setattr(pipeline, "MUNICIPALITIES_PATH", folder / "municipalities.json")
+    monkeypatch.setattr(pdf_filter, "DECISIONS_PATH", folder / "decisions.jsonl")
+    return folder
+
+
+def test_install_without_the_corpus_shows_the_national_snapshot(no_corpus, tmp_path, monkeypatch):
     """Corpus on Neon: no check.json here, so the page is the versioned one of the national corpus."""
     snapshot = tmp_path / "pipeline-national.json"
     snapshot.write_text(json.dumps({"corpus": "data", "steps": [], "snapshot": {"built": "2026-11-01"}}))
-    monkeypatch.setattr(pipeline, "DATA_DIR", tmp_path / "corpus")
     monkeypatch.setattr(pipeline, "SNAPSHOT_PATH", snapshot)
-    monkeypatch.setattr(pipeline, "build", lambda: {"corpus": "neon-test", "steps": []})
     assert pipeline.pipeline(None)["snapshot"] == {"built": "2026-11-01"}
 
 
-def test_machine_with_the_corpus_measures_it_live(tmp_path, monkeypatch):
-    (tmp_path / "corpus").mkdir()
-    (tmp_path / "corpus" / "check.json").write_text("{}")
-    monkeypatch.setattr(pipeline, "DATA_DIR", tmp_path / "corpus")
-    monkeypatch.setattr(pipeline, "SNAPSHOT_PATH", tmp_path / "pipeline-national.json")
-    monkeypatch.setattr(pipeline, "_signature", lambda: ("live",))
-    monkeypatch.setattr(pipeline, "_cache", {})
-    monkeypatch.setattr(pipeline, "build", lambda: {"corpus": "data", "steps": []})
-    monkeypatch.setattr(pipeline, "costs_card", lambda: None)
-    assert pipeline.pipeline(None) == {"corpus": "data", "steps": [], "costs": None}
+def test_machine_with_the_corpus_measures_it_live(local_corpus):
+    """With a check.json here, the page is built from the corpus files and not read from the saved one."""
+    result = pipeline.pipeline(None)
+    assert (result["corpus"], "snapshot" in result) == (local_corpus.parent.name, False)
 
 
 def test_the_rebuild_costs_sit_apart_from_the_numbered_steps(tmp_path, monkeypatch):
@@ -34,9 +49,9 @@ def test_the_rebuild_costs_sit_apart_from_the_numbered_steps(tmp_path, monkeypat
     assert result["costs"]["id"] == "costs" and "step" not in result["costs"]
 
 
-def test_costs_card_reads_the_versioned_timings():
+def test_costs_card_reads_the_versioned_timings(no_corpus):
     """The versioned file builds a card whose tables the view renders as they are."""
-    step = pipeline.costs_card()
+    step = pipeline.pipeline(None)["costs"]
     assert step["id"] == "costs"
     assert step["flow"]["value"].startswith("≈ ")
     titles = [section["title"] for section in step["sections"]]
@@ -47,6 +62,6 @@ def test_costs_card_reads_the_versioned_timings():
         assert all(len(row) == len(table["columns"]) for row in table["rows"]), section["title"]
 
 
-def test_no_costs_file_no_costs_card(tmp_path, monkeypatch):
+def test_no_costs_file_no_costs_card(no_corpus, tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, "COSTS_PATH", tmp_path / "missing.json")
-    assert pipeline.costs_card() is None
+    assert pipeline.pipeline(None)["costs"] is None

@@ -24,6 +24,7 @@ import agents.base
 import llm
 import models
 import user_keys
+from corpus import pdf_filter
 from db.database import get_db
 from dependencies import get_current_user
 from localrag import index, search_modes, service, store
@@ -704,7 +705,7 @@ class Api:
             yield session
 
     def use_corpus(self, corpus):
-        self.monkeypatch.setattr(service, "_retriever", corpus)
+        self.monkeypatch.setattr(service, "get_retriever", lambda: corpus)
         self.corpus = corpus
         return corpus
 
@@ -920,9 +921,17 @@ def marked_sections(steps):
 SEARCH_QUALITY = [("tools", "Search quality (retrieval evaluation)")]
 
 
-def test_the_page_built_here_marks_the_search_quality_section():
+def test_the_page_built_here_marks_the_search_quality_section(tmp_path, monkeypatch):
     """The view learns from the page which section holds the search test."""
-    assert marked_sections([pipeline.tools_step()]) == SEARCH_QUALITY
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    (corpus / "check.json").write_text("{}")
+    (corpus / "municipalities.json").write_text("[]")
+    monkeypatch.setattr(pipeline, "DATA_DIR", corpus)
+    monkeypatch.setattr(pipeline, "WEB_DIR", corpus / "raw" / "web")
+    monkeypatch.setattr(pipeline, "MUNICIPALITIES_PATH", corpus / "municipalities.json")
+    monkeypatch.setattr(pdf_filter, "DECISIONS_PATH", corpus / "decisions.jsonl")
+    assert marked_sections(pipeline.pipeline(None)["steps"]) == SEARCH_QUALITY
 
 
 def test_the_saved_national_page_marks_it_too(tmp_path, monkeypatch):
