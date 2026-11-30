@@ -6,11 +6,17 @@ import { http, HttpResponse } from 'msw';
 import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import Home from '@/app/(protected)/page';
 import PipelineBrowser from '@/components/PipelineBrowser';
 import SearchTest, { type SearchTestResult, type SearchTestRun } from '@/components/SearchTest';
+import { LanguageProvider } from '@/lib/i18n';
 import type { Role } from '@/lib/roles';
 
 import { server } from './mocks/server';
+
+// One router object for every render: the main page reads the signed-in user again whenever it changes
+const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }));
+vi.mock('next/navigation', () => ({ useRouter: () => router }));
 
 const URL = '*/api/pipeline/search-test';
 
@@ -108,9 +114,13 @@ const STEP = {
   ],
 };
 
+function servePage() {
+  server.use(http.get('*/api/pipeline', () => HttpResponse.json({ corpus: 'data', steps: [STEP] })));
+}
+
 /** The Pipeline view as `role` sees it, with the search step opened. */
 async function openSearchStep(role?: Role) {
-  server.use(http.get('*/api/pipeline', () => HttpResponse.json({ corpus: 'data', steps: [STEP] })));
+  servePage();
   const user = userEvent.setup();
   render(createElement(PipelineBrowser, { onBack: vi.fn(), role }));
   await user.click(await screen.findByRole('heading', { name: 'Search: the tools' }));
@@ -125,6 +135,25 @@ describe('where the search test is', () => {
   it.each(['owner', 'developer'] as const)('is in the search quality section for the %s', async (role) => {
     serveRun(null);
     const user = await openSearchStep(role);
+    await user.click(screen.getByRole('button', { name: /Search quality/ }));
+
+    expect(await startButton()).toBeInTheDocument();
+  });
+
+  it.each(['owner', 'developer'] as const)('is reached from the main page by the %s', async (role) => {
+    /** The app's own page, from the sidebar: it hands the signed-in user's role to the Pipeline view. */
+    Element.prototype.scrollIntoView = vi.fn(); // the page opens on the chat, and jsdom cannot scroll
+    window.localStorage.setItem('pyrmit_access_token', 'token');
+    server.use(
+      http.get('*/api/auth/me', () => HttpResponse.json({ id: 'u1', name: 'Astrid', email: 'astrid@kth.se', role })),
+    );
+    servePage();
+    serveRun(null);
+    const user = userEvent.setup();
+    render(createElement(Home), { wrapper: LanguageProvider });
+
+    await user.click(await screen.findByRole('button', { name: 'Pipeline' }));
+    await user.click(await screen.findByRole('heading', { name: 'Search: the tools' }));
     await user.click(screen.getByRole('button', { name: /Search quality/ }));
 
     expect(await startButton()).toBeInTheDocument();

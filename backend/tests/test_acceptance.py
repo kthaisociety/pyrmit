@@ -72,6 +72,7 @@ class FakeCorpus:
         self.model = "fake"
         self.embedder = SimpleNamespace(embed_query=self.embed)
         self.keys_seen = []
+        self.searches = []  # what each search was asked, the settings left out at their defaults
 
     def _check(self):
         if not self.readable:
@@ -88,8 +89,12 @@ class FakeCorpus:
             raise RuntimeError("no embeddings")
         return [1.0, 0.0]
 
-    def search(self, query, query_sv=None, k=5, mode="dense", kommuner="auto", **settings):
+    def search(self, query, query_sv=None, k=5, mode="dense", kommuner="auto", candidates=50, rerank=False,
+               bm25_mode=None, doc_types=None, title_contains=None, **settings):
         self._check()
+        self.searches.append(SimpleNamespace(mode=mode, query=query, swedish=query_sv or query, candidates=candidates,
+                                             rerank=rerank, bm25_mode=bm25_mode, doc_types=doc_types,
+                                             title_contains=title_contains))
         if mode != "bm25":
             self.embed(query)
         ordered = self.ranking.get(mode, self.held)
@@ -396,6 +401,28 @@ def test_a_municipal_chunk_is_searched_within_its_own_municipality():
     assert {result.rank for result in found.values()} == {1}
 
 
+def searches_of_one_question(text):
+    """The searches one question makes, by retriever mode."""
+    target = plan_chunk("target")
+    corpus = FakeCorpus([target])
+    search_modes.search_question(corpus, natural(text), target)
+    return {search.mode: search for search in corpus.searches}
+
+
+def test_every_mode_searches_the_question_as_the_chat_does():
+    """The question as written, 50 candidates, no reranker and no document filter, in all three modes."""
+    asked = {mode: (s.query, s.swedish, s.candidates, s.rerank, s.doc_types, s.title_contains)
+             for mode, s in searches_of_one_question("Vad får man bygga?").items()}
+    chat = ("Vad får man bygga?", "Vad får man bygga?", 50, False, None, None)
+    assert asked == {"dense": chat, "bm25": chat, "hybrid": chat}
+
+
+def test_keyword_and_hybrid_search_match_swedish_stems():
+    """Both match words by their Swedish stems, as the chat's keyword search does."""
+    searches = searches_of_one_question("Vad får man bygga?")
+    assert (searches["bm25"].bm25_mode, searches["hybrid"].bm25_mode) == ("stem", "stem")
+
+
 HEAD = law_chunk("head", text="6 § Bygglov krävs för nybyggnad.")
 LATER = law_chunk("later", text="Det gäller även tillbyggnad.")
 
@@ -480,6 +507,14 @@ def test_rows_come_per_kind_then_per_spelling():
         ("property", None, 1), ("property", "Municipality N:N", 1),
         ("plan", None, 2), ("plan", "full", 1), ("plan", "without prefix", 1),
     ]
+
+
+def test_a_spelling_row_counts_only_its_own_questions():
+    """The shares of a spelling are counted over the questions written that way."""
+    report = report_of(searched(statute("9:6", "N:N"), HEAD, keyword=None, heading=False),
+                       searched(statute("PBL 9:6", "LAW N:N"), HEAD, heading=True))
+    assert [(row.spelling, row.modes["keyword"].top10) for row in report.rows] == [
+        (None, 0.5), ("N:N", 0.0), ("LAW N:N", 1.0)]
 
 
 def test_statute_rows_count_the_finds_of_the_heading_chunk():
