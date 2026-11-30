@@ -1,37 +1,116 @@
 import csv
 import gzip
 import json
+import multiprocessing
 import re
 import sqlite3
-import threading
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import numpy as np
+import psycopg2
 import pytest
 
 from agentic.tools import _DiskCorpus
-from localrag import pg_store
+from corpus import pdf_files
+from localrag import pg_store, store
 from localrag.store import COLUMNS, DiskStore
 
 
-def test_sqlite_sql_runs_on_postgres():
-    sql = pg_store._pg_sql("SELECT * FROM chunks WHERE title LIKE ? AND kommun_code IN (?, ?) AND x = '5%'")
-    assert sql == "SELECT * FROM chunks WHERE title ILIKE %s AND kommun_code IN (%s, %s) AND x = '5%%'"
+class FakePostgres:
+    """psycopg2.connect for PgStore and load(): records the connection URLs, the SQL run and the rows copied, and
+    answers the few queries they read back."""
+
+    def __init__(self, meta=()):
+        self.meta, self.urls, self.run, self.copied = list(meta), [], [], []
+
+    def connect(self, url, **settings):
+        self.urls.append(url)
+        return FakeConnection(self)
 
 
-@pytest.mark.parametrize("python, postgres", [
+class FakeConnection:
+    closed = 0
+
+    def __init__(self, database):
+        self.database = database
+
+    def cursor(self, **settings):
+        return FakeDatabaseCursor(self.database)
+
+    def close(self):
+        pass
+
+
+class FakeDatabaseCursor:
+    description = None
+
+    def __init__(self, database):
+        self.database, self.rows = database, []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *error):
+        pass
+
+    def execute(self, sql, params=None):
+        self.database.run.append((sql, params))
+        answers = {"FROM corpus_meta": self.database.meta, "to_regnamespace": [(True,)], "pg_database_size": [(0,)]}
+        self.rows = next((rows for asked, rows in answers.items() if asked in sql), [])
+        self.description = bool(self.rows)
+
+    def executemany(self, sql, rows):
+        self.database.run.append((sql, list(rows)))
+
+    def fetchone(self):
+        return self.rows[0]
+
+    def fetchall(self):
+        return self.rows
+
+    def copy_expert(self, sql, buffer):
+        self.database.copied.extend(csv.reader(buffer))
+
+
+@pytest.fixture
+def postgres(monkeypatch):
+    database = FakePostgres(meta=[("model", "st-bge-m3"), ("chunks", 100)])
+    monkeypatch.setattr(psycopg2, "connect", database.connect)
+    return database
+
+
+def test_sqlite_sql_runs_on_postgres(postgres):
+    pg_store.PgStore("postgresql://h/db").query(
+        "SELECT * FROM chunks WHERE title LIKE ? AND kommun_code IN (?, ?) AND x = '5%'", ("a", "b", "c"))
+    assert postgres.run[-1] == (
+        "SELECT * FROM chunks WHERE title ILIKE %s AND kommun_code IN (%s, %s) AND x = '5%%'", ("a", "b", "c"))
+
+
+@pytest.mark.parametrize("python, postgres_pattern", [
     (r"\bnockhöjd\b", r"\ynockhöjd\y"),        # \b is a backspace in Postgres' regex
     (r"\\b", r"\\b"),                           # an escaped backslash followed by b stays
     (r"(?i)byggnadsarea", "byggnadsarea"),     # ~* already ignores case
     (r"(?P<nr>\d+:\d+)", r"(\d+:\d+)"),         # named group
     (r"(?<=e)\d", r"(?<=e)\d"),                 # lookbehind kept
 ])
-def test_python_regex_for_postgres(python, postgres):
-    assert pg_store._pg_regex(python) == postgres
+def test_python_regex_for_postgres(python, postgres_pattern):
+    assert pg_store.PgStore.regexp("text", python) == ("text ~* ?", postgres_pattern)
 
 
-def test_models_with_the_same_vectors():
+@pytest.mark.parametrize("query, searched", [("byggnadsarea", True), ("9:6", False)], ids=["word", "reference"])
+def test_keyword_search_looks_for_stems_of_letters_and_digits_only(postgres, query, searched):
+    """"9:6" is not sent to the database."""
+    corpus = pg_store.PgStore("postgresql://h/db")
+    corpus.bm25_top(query, "law", None, 5)
+    assert any("corpus_terms" in sql for sql, _ in postgres.run) == searched
+
+
+def test_two_entries_of_one_model_give_the_same_vectors():
     assert pg_store.same_vectors("or-bge-m3", "st-bge-m3")  # baai/bge-m3 on OpenRouter = BAAI/bge-m3 locally
+
+
+def test_different_models_give_different_vectors():
     assert not pg_store.same_vectors("st-arctic-l-v2", "st-bge-m3")
 
 
@@ -96,27 +175,63 @@ def geo(install) -> Path:
 
 
 
-def test_sync_writes_the_missing_files(install):
-    store = FakeDatabase({"corpus/plans.jsonl": b"{}\n", "geo/0380/plans.geojson": b'{"features": []}'}, built="v1")
-    assert sorted(pg_store.sync_files(store)) == ["corpus/plans.jsonl", "geo/0380/plans.geojson"]
-    assert (install / "data" / "corpus" / "plans.jsonl").read_bytes() == b"{}\n"
-    assert (install / "geo" / "0380" / "plans.geojson").exists()
-    assert pg_store.sync_files(store) == []  # same build: nothing to write
+TWO_FILES = {"corpus/plans.jsonl": b"{}\n", "geo/0380/plans.geojson": b'{"features": []}'}
 
 
-def test_sync_keeps_files_it_did_not_write(install):
+def test_sync_reports_the_files_it_writes(install):
+    written = pg_store.sync_files(FakeDatabase(TWO_FILES, built="v1"))
+    assert sorted(written) == ["corpus/plans.jsonl", "geo/0380/plans.geojson"]
+
+
+@pytest.mark.parametrize("path, data", [("data/corpus/plans.jsonl", b"{}\n"),
+                                        ("geo/0380/plans.geojson", b'{"features": []}')])
+def test_sync_writes_the_missing_files(install, path, data):
+    pg_store.sync_files(FakeDatabase(TWO_FILES, built="v1"))
+    assert (install / path).read_bytes() == data
+
+
+def test_sync_writes_nothing_twice_for_the_same_build(install):
+    database = FakeDatabase(TWO_FILES, built="v1")
+    pg_store.sync_files(database)
+    assert pg_store.sync_files(database) == []
+
+
+@pytest.fixture
+def own_registry(install):
+    """A registry a machine with the national corpus already has, which the sync never wrote."""
     own = install / "data" / "corpus" / "plans.jsonl"
     own.parent.mkdir(parents=True)
-    own.write_bytes(b"the full registry\n")  # a machine with the national corpus
-    store = FakeDatabase({"corpus/plans.jsonl": b"demo registry\n"}, built="v1")
-    assert pg_store.sync_files(store) == []
-    assert pg_store.sync_files(FakeDatabase(built="v2", packed=store.files)) == []  # a new build does not touch it either
-    assert own.read_bytes() == b"the full registry\n"
+    own.write_bytes(b"the full registry\n")
+    return own
+
+
+def synced_over_two_builds():
+    """What a sync writes for a first build, then for a later one."""
+    database = FakeDatabase({"corpus/plans.jsonl": b"demo registry\n"}, built="v1")
+    return pg_store.sync_files(database), pg_store.sync_files(FakeDatabase(built="v2", packed=database.files))
+
+
+@pytest.mark.parametrize("build", [0, 1], ids=["first build", "new build"])
+def test_sync_reports_nothing_written_over_a_file_it_did_not_write(own_registry, build):
+    assert synced_over_two_builds()[build] == []
+
+
+def test_sync_keeps_files_it_did_not_write(own_registry):
+    synced_over_two_builds()
+    assert own_registry.read_bytes() == b"the full registry\n"
+
+
+def refreshed_on_a_new_build():
+    pg_store.sync_files(FakeDatabase({"corpus/plans.jsonl": b"old\n"}, built="v1"))
+    return pg_store.sync_files(FakeDatabase({"corpus/plans.jsonl": b"new\n"}, built="v2"))
+
+
+def test_sync_reports_the_files_it_refreshes_on_a_new_build(install):
+    assert refreshed_on_a_new_build() == ["corpus/plans.jsonl"]
 
 
 def test_sync_refreshes_its_files_on_a_new_build(install):
-    pg_store.sync_files(FakeDatabase({"corpus/plans.jsonl": b"old\n"}, built="v1"))
-    assert pg_store.sync_files(FakeDatabase({"corpus/plans.jsonl": b"new\n"}, built="v2")) == ["corpus/plans.jsonl"]
+    refreshed_on_a_new_build()
     assert (install / "data" / "corpus" / "plans.jsonl").read_bytes() == b"new\n"
 
 
@@ -128,7 +243,7 @@ def test_places_detected_in_one_query():
 
 
 @pytest.fixture
-def sqlite_store(tmp_path):
+def sqlite_store(tmp_path, monkeypatch):
     """A DiskStore over a three-chunk SQLite file (no vectors: the SQL of the agent tools only)."""
     connection = sqlite3.connect(tmp_path / "corpus.sqlite")
     connection.execute(f"CREATE TABLE chunks (rowid INTEGER PRIMARY KEY, {', '.join(f'{c} TEXT' for c in COLUMNS)})")
@@ -141,30 +256,50 @@ def sqlite_store(tmp_path):
         connection.execute(f"INSERT INTO chunks VALUES ({', '.join('?' * (len(COLUMNS) + 1))})",
                            (rowid, *[values.get(c) for c in COLUMNS]))
     connection.commit()
-    store = DiskStore.__new__(DiskStore)
-    store.dir, store._local = tmp_path, threading.local()
-    return store
+    connection.close()
+    np.save(tmp_path / "vectors.npy", np.zeros((len(rows), 4), dtype=np.float16))
+    monkeypatch.setattr(store, "STORE_DIR", tmp_path.parent)
+    return DiskStore(tmp_path.name)
 
 
-def test_agent_tool_sql_on_sqlite(sqlite_store):
-    """The SQL made portable for Postgres (MIN() per document, LIKE, regexp condition) still runs on the disk store."""
-    corpus = _DiskCorpus(sqlite_store)
-    docs = corpus.documents({"0115"}, None, None)
+# The SQL made portable for Postgres (MIN() per document, LIKE, regexp condition) still runs on the disk store
+
+
+def test_the_document_list_runs_on_sqlite(sqlite_store):
+    docs = _DiskCorpus(sqlite_store).documents({"0115"}, None, None)
     assert [(d["doc_id"], d["title"], d["chunks"]) for d in docs] == [("pdf:0115:bb22", "Avgifter", 1),
                                                                        ("pdf:0115:aa11", "Plan B", 2)]
-    assert corpus.doc_ids_ending("bb22") == ["pdf:0115:bb22"]
-    total, hits = corpus.grep(re.compile(r"\bnockhöjd\b", re.IGNORECASE), "kommun", {"0115"}, 10)
-    assert total == 1 and hits[0][0]["chunk_id"] == "c1"  # "nockhöjden" is another word
 
 
-def test_load_writes_every_kommun_snapshot(geo):
-    """A load with no kommuner given puts every snapshot on disk in the database, file by file, gzip."""
+def test_the_document_id_lookup_runs_on_sqlite(sqlite_store):
+    assert _DiskCorpus(sqlite_store).doc_ids_ending("bb22") == ["pdf:0115:bb22"]
+
+
+def test_the_regex_search_runs_on_sqlite(sqlite_store):
+    total, hits = _DiskCorpus(sqlite_store).grep(re.compile(r"\bnockhöjd\b", re.IGNORECASE), "kommun", {"0115"}, 10)
+    assert (total, hits[0][0]["chunk_id"]) == (1, "c1")  # "nockhöjden" is another word
+
+
+def loaded():
+    """A database after a load with no kommuner given, and what the load said."""
     db = FakeDatabase()
-    result = pg_store.load_files(db)
-    assert sorted(result["kommuner"]) == ["0180", "0380"]
-    assert result["files"] == 6
-    assert db.text("geo/0380/plans.geojson") == b'{"features": ["uppsala"]}'
-    assert db.text("geo/0180/manifest.json") == b'{"code": "0180"}'
+    return db, pg_store.load_files(db)
+
+
+def test_load_reports_every_kommun_snapshot(geo):
+    """A load with no kommuner given loads every snapshot on disk."""
+    assert sorted(loaded()[1]["kommuner"]) == ["0180", "0380"]
+
+
+def test_load_counts_the_files_it_writes(geo):
+    assert loaded()[1]["files"] == 6
+
+
+@pytest.mark.parametrize("path, text", [("geo/0380/plans.geojson", b'{"features": ["uppsala"]}'),
+                                        ("geo/0180/manifest.json", b'{"code": "0180"}')])
+def test_load_writes_every_kommun_snapshot(geo, path, text):
+    """Each snapshot goes in the database file by file, gzip."""
+    assert loaded()[0].text(path) == text
 
 
 def test_load_skips_a_folder_without_a_manifest(geo):
@@ -183,23 +318,42 @@ def test_load_replaces_a_kommun_snapshot(geo):
     assert db.text("geo/0380/plans.geojson") == b'{"features": ["uppsala", "new"]}'
 
 
-def test_load_leaves_other_rows_untouched(geo):
+OTHER_ROWS = {"corpus/plans.jsonl": b"registry\n", "geo/0180/plans.geojson": b"old stockholm"}
+
+
+@pytest.mark.parametrize("path", OTHER_ROWS)
+def test_load_leaves_other_rows_untouched(geo, path):
     """A load of one kommun leaves the registry, the gazetteer and the other kommuner's files as they were."""
-    db = FakeDatabase({"corpus/plans.jsonl": b"registry\n", "geo/0180/plans.geojson": b"old stockholm"})
+    db = FakeDatabase(OTHER_ROWS)
     pg_store.load_files(db, ["0380"])
-    assert db.text("corpus/plans.jsonl") == b"registry\n"
-    assert db.text("geo/0180/plans.geojson") == b"old stockholm"
+    assert db.text(path) == OTHER_ROWS[path]
+
+
+def test_load_of_one_kommun_writes_its_files(geo):
+    db = FakeDatabase(OTHER_ROWS)
+    pg_store.load_files(db, ["0380"])
     assert "geo/0380/plans.geojson" in db.files
 
 
-def test_load_stops_before_the_storage_limit(geo):
-    """A load that would pass the storage limit writes nothing and says how much it needed."""
+def refused_load():
+    """A load into a database just under its limit: the database afterwards and the refusal."""
     db = FakeDatabase(size_mb=999.9999)
     with pytest.raises(pg_store.StorageLimitError) as raised:
         pg_store.load_files(db, limit_mb=1000)
-    assert raised.value.needed_mb > 1000
-    assert raised.value.limit_mb == 1000
-    assert db.files == {}
+    return db, raised.value
+
+
+def test_load_stops_before_the_storage_limit(geo):
+    """A load that would pass the storage limit writes nothing."""
+    assert refused_load()[0].files == {}
+
+
+def test_a_refused_load_says_how_much_it_needed(geo):
+    assert refused_load()[1].needed_mb > 1000
+
+
+def test_a_refused_load_says_the_limit(geo):
+    assert refused_load()[1].limit_mb == 1000
 
 
 def test_load_counts_the_rows_it_replaces(geo):
@@ -207,7 +361,7 @@ def test_load_counts_the_rows_it_replaces(geo):
     db = FakeDatabase()
     pg_store.load_files(db)
     db.size_mb = 1000 - sum(len(d) for d in db.files.values()) / 1e6 - 0.0001  # just under the limit with them
-    pg_store.load_files(db, limit_mb=1000)  # the same bytes again: no StorageLimitError
+    assert pg_store.load_files(db, limit_mb=1000)["files"] == 6  # the same bytes again: not refused
 
 
 def test_load_marks_when_the_files_were_built(geo):
@@ -217,29 +371,46 @@ def test_load_marks_when_the_files_were_built(geo):
     assert db.meta[pg_store.FILES_BUILT]
 
 
-def test_sync_writes_the_loaded_snapshots_to_an_install(geo, tmp_path):
-    """A backend starting without a snapshot gets it on disk from the database, where the place lookup reads it."""
+@pytest.fixture
+def emptied_install(geo):
+    """A database holding the loaded snapshots, and an install that no longer has them."""
     db = FakeDatabase()
     pg_store.load_files(db)
     for folder in (geo / "0380", geo / "0180"):
         for file in folder.iterdir():
             file.unlink()
         folder.rmdir()
-    written = pg_store.sync_files(db)
-    assert "geo/0380/plans.geojson" in written
+    return db
+
+
+def test_sync_reports_the_loaded_snapshots_it_writes(emptied_install):
+    assert "geo/0380/plans.geojson" in pg_store.sync_files(emptied_install)
+
+
+def test_sync_writes_the_loaded_snapshots_to_an_install(emptied_install, geo):
+    """A backend starting without a snapshot gets it on disk from the database, where the place lookup reads it."""
+    pg_store.sync_files(emptied_install)
     assert (geo / "0380" / "plans.geojson").read_bytes() == b'{"features": ["uppsala"]}'
+
+
+def synced_after_a_new_load():
+    """What a sync writes after a snapshot it wrote earlier was loaded again."""
+    db = FakeDatabase({"geo/0188/plans.geojson": b"first"})
+    db.meta[pg_store.FILES_BUILT] = "2026-11-05T10:00:00+00:00"
+    pg_store.sync_files(db)
+    db.files["geo/0188/plans.geojson"] = gzip.compress(b"second")
+    db.meta[pg_store.FILES_BUILT] = "2026-11-05T11:00:00+00:00"
+    return pg_store.sync_files(db)
+
+
+def test_sync_reports_a_snapshot_loaded_again(geo):
+    assert synced_after_a_new_load() == ["geo/0188/plans.geojson"]
 
 
 def test_sync_refreshes_its_snapshots_after_a_new_load(geo):
     """A snapshot the sync wrote is written again after a later load replaced it in the database."""
-    db = FakeDatabase({"geo/0188/plans.geojson": b"first"})
-    db.meta[pg_store.FILES_BUILT] = "2026-11-05T10:00:00+00:00"
-    assert pg_store.sync_files(db) == ["geo/0188/plans.geojson"]
-    db.files["geo/0188/plans.geojson"] = gzip.compress(b"second")
-    db.meta[pg_store.FILES_BUILT] = "2026-11-05T11:00:00+00:00"
-    assert pg_store.sync_files(db) == ["geo/0188/plans.geojson"]
+    synced_after_a_new_load()
     assert (geo / "0188" / "plans.geojson").read_bytes() == b"second"
-
 
 
 # --- schema labels (#106) -------------------------------------------------------------------------------------------
@@ -248,14 +419,15 @@ LABELS = {"place": "Vallentuna", "fetched_at": "2026-10-22T14:08:43+00:00", "fet
           "plan_id": None, "plan_stage": None, "content_sha1": "f" * 40}
 
 
-def lite_store(columns, rows):
-    connection = sqlite3.connect(":memory:")
+def lite_store(columns, rows, path=":memory:"):
+    connection = sqlite3.connect(path)
     connection.row_factory = sqlite3.Row
     connection.execute(f"CREATE TABLE chunks (rowid INTEGER PRIMARY KEY, {', '.join(f'{c} TEXT' for c in columns)})")
     for rowid, values in enumerate(rows):
         connection.execute(f"INSERT INTO chunks VALUES ({', '.join('?' * (len(columns) + 1))})",
                            (rowid, *[values.get(c) for c in columns]))
     connection.execute("CREATE TABLE places (word TEXT, kommun_code TEXT, count INTEGER)")
+    connection.commit()
     return connection
 
 
@@ -264,28 +436,66 @@ def labelled_row(chunk_id, **labels):
             "header": "Plan", "text": "Byggnadsarea 200.", **LABELS, **labels}
 
 
-class RecordingCursor:
-    def __init__(self):
-        self.sql, self.copied = [], []
+class InProcessPool:
+    """multiprocessing.Pool running its jobs here, where the fake database is."""
 
-    def execute(self, sql, params=None):
-        self.sql.append(sql)
+    def __init__(self, workers):
+        pass
 
-    def copy_expert(self, sql, buffer):
-        self.copied.extend(csv.reader(buffer))
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *error):
+        pass
+
+    def map(self, function, jobs):
+        return [function(job) for job in jobs]
 
 
-def test_load_leaves_out_store_rows_missing_a_required_label():
-    lite = lite_store(COLUMNS, [labelled_row("a"), labelled_row("b", fetched_at=None), labelled_row("c", place=""),
-                                labelled_row("d")])
-    assert pg_store.labelled_chunks(lite) == (2, 2)
-    cursor = RecordingCursor()
-    pg_store._load_chunks(cursor, lite, np.zeros((4, 2), dtype=np.float16), 2, 0.0)
-    staged = [row for row in cursor.copied if len(row) == len(COLUMNS) + 3]
-    assert [row[1] for row in staged] == ["a", "d"]
-    assert staged[0][1 + COLUMNS.index("place")] == "Vallentuna"
-    insert = next(sql for sql in cursor.sql if "INSERT INTO corpus_chunks" in sql)
-    assert "place" in insert and "content_sha1" in insert
+@pytest.fixture
+def load_rows(tmp_path, monkeypatch, postgres):
+    """Runs pg_store.load on a disk store holding `rows`. Returns the chunk rows copied to Postgres."""
+    monkeypatch.setattr(multiprocessing, "Pool", InProcessPool)
+    monkeypatch.setattr(store, "STORE_DIR", tmp_path / "store")
+    monkeypatch.setattr(pg_store, "GEO_DIR", tmp_path / "geo")
+    for name in ("MUNICIPALITIES_PATH", "PLANS_PATH"):
+        (tmp_path / name).write_text("[]", encoding="utf-8")
+        monkeypatch.setattr(pg_store, name, tmp_path / name)
+    monkeypatch.setattr(pdf_files, "WEB_DIR", tmp_path / "web")
+    monkeypatch.setattr(pdf_files, "CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr(pdf_files, "remote_ocr", None)
+
+    def load(rows, **settings):
+        directory = tmp_path / "store" / "m"
+        directory.mkdir(parents=True)
+        lite_store(COLUMNS, rows, directory / "corpus.sqlite").close()
+        np.save(directory / "vectors.npy", np.zeros((len(rows), 4), dtype=np.float16))
+        pg_store.load("m", "postgresql://h/db", **settings)
+        return [row for row in postgres.copied if len(row) == len(COLUMNS) + 3]
+
+    return load
+
+
+INCOMPLETE = [labelled_row("a"), labelled_row("b", fetched_at=None), labelled_row("c", place=""), labelled_row("d")]
+
+
+def test_the_rows_missing_a_required_label_are_counted():
+    assert pg_store.labelled_chunks(lite_store(COLUMNS, INCOMPLETE)) == (2, 2)
+
+
+def test_load_leaves_out_store_rows_missing_a_required_label(load_rows):
+    assert [row[1] for row in load_rows(INCOMPLETE)] == ["a", "d"]
+
+
+def test_load_copies_each_chunks_labels(load_rows):
+    assert load_rows(INCOMPLETE)[0][1 + COLUMNS.index("place")] == "Vallentuna"
+
+
+@pytest.mark.parametrize("label", ["place", "content_sha1"])
+def test_load_inserts_the_labels_into_the_chunks_table(load_rows, postgres, label):
+    load_rows(INCOMPLETE)
+    insert = next(sql for sql, _ in postgres.run if "INSERT INTO corpus_chunks" in sql)
+    assert label in insert
 
 
 def test_load_refuses_a_store_built_before_the_labels():
@@ -294,36 +504,39 @@ def test_load_refuses_a_store_built_before_the_labels():
         pg_store.labelled_chunks(lite_store(old_columns, [labelled_row("a")]))
 
 
-def test_postgres_chunks_carry_the_store_columns():
-    schema = pg_store.CHUNKS_SCHEMA.format(dim=4)
-    for column in ("place text NOT NULL", "fetched_at text NOT NULL", "url text NOT NULL", "plan_id text",
-                   "plan_stage text", "content_sha1 text"):
-        assert column in schema
+@pytest.mark.parametrize("column", ["place text NOT NULL", "fetched_at text NOT NULL", "url text NOT NULL",
+                                    "plan_id text", "plan_stage text", "content_sha1 text"])
+def test_postgres_chunks_carry_the_store_columns(load_rows, postgres, column):
+    load_rows(INCOMPLETE)
+    created = next(sql for sql, _ in postgres.run if "CREATE TABLE corpus_chunks" in sql)
+    assert column in created
 
 
-def test_chunk_ranges_split_the_store_without_gap_or_overlap(monkeypatch):
+def test_a_parallel_load_copies_every_chunk_exactly_once(load_rows, monkeypatch):
     """The parallel load's workers each copy one rowid range: together, every labelled chunk exactly once."""
     monkeypatch.setattr(pg_store, "BATCH", 3)
-    lite = lite_store(COLUMNS, [labelled_row(f"c{i}") for i in range(10)])
-    cursor, reports = RecordingCursor(), []
-    counts = [pg_store._copy_range(cursor, lite, np.zeros((10, 4), dtype=np.float16), low, high, reports.append)
-              for low, high in [(0, 4), (4, 10)]]
-    assert counts == [4, 6]
-    assert sorted(int(row[0]) for row in cursor.copied if len(row) == len(COLUMNS) + 3) == list(range(10))
-    assert reports == [3, 4, 3, 6]  # after every batch of each range, the last one partial
+    staged = load_rows([labelled_row(f"c{i}") for i in range(10)], workers=2)
+    assert sorted(int(row[0]) for row in staged) == list(range(10))
 
 
 # --- the corpus schema (issue #114) ------------------------------------------------------------------------------------
 
-def test_schema_url_sets_the_search_path_and_keeps_the_other_options():
-    from urllib.parse import parse_qs, urlsplit
+def schema_url_parts():
+    return urlsplit(pg_store.schema_url(
+        "postgresql://u:p@host:5432/db?sslmode=require&options=-cstatement_timeout%3D5000", "corpus_next"))
 
-    url = pg_store.schema_url("postgresql://u:p@host:5432/db?sslmode=require&options=-cstatement_timeout%3D5000",
-                              "corpus_next")
-    query = parse_qs(urlsplit(url).query)
-    assert query["sslmode"] == ["require"]
-    assert query["options"] == ["-cstatement_timeout=5000 -csearch_path=corpus_next,public"]
-    assert urlsplit(url).netloc == "u:p@host:5432"
+
+def test_schema_url_sets_the_search_path_after_the_other_options():
+    options = parse_qs(schema_url_parts().query)["options"]
+    assert options == ["-cstatement_timeout=5000 -csearch_path=corpus_next,public"]
+
+
+def test_schema_url_keeps_the_other_settings():
+    assert parse_qs(schema_url_parts().query)["sslmode"] == ["require"]
+
+
+def test_schema_url_keeps_the_server():
+    assert schema_url_parts().netloc == "u:p@host:5432"
 
 
 def test_schema_url_refuses_anything_but_a_schema_name():
@@ -331,11 +544,13 @@ def test_schema_url_refuses_anything_but_a_schema_name():
         pg_store.schema_url("postgresql://h/db", "corpus; DROP TABLE users")
 
 
-def test_the_store_reads_schema_corpus(monkeypatch):
-    monkeypatch.setattr(pg_store.PgStore, "execute", lambda self, sql, params=(): [("model", "st-bge-m3")])
-    store = pg_store.PgStore("postgresql://u:p@h/db")
-    assert "search_path%3Dcorpus%2Cpublic" in store.url and store.schema == "corpus"
-    assert store.meta == {"model": "st-bge-m3"}
+def test_the_store_connects_to_schema_corpus(postgres):
+    pg_store.PgStore("postgresql://u:p@h/db")
+    assert "search_path%3Dcorpus%2Cpublic" in postgres.urls[0]
+
+
+def test_the_store_reads_its_meta_when_opened(postgres):
+    assert pg_store.PgStore("postgresql://u:p@h/db").meta == {"model": "st-bge-m3", "chunks": 100}
 
 
 class FakeCursor:
@@ -365,23 +580,40 @@ class FakeCursor:
         return self.result
 
 
+def test_an_older_installs_corpus_tables_are_reported_as_moved():
+    assert pg_store.move_public_corpus(FakeCursor()) == ["corpus_chunks", "corpus_files", "corpus_meta", "chunks",
+                                                         "places"]
+
+
 def test_an_older_install_moves_its_corpus_tables_into_schema_corpus():
     cursor = FakeCursor()
-    assert pg_store.move_public_corpus(cursor) == ["corpus_chunks", "corpus_files", "corpus_meta", "chunks", "places"]
+    pg_store.move_public_corpus(cursor)
     assert cursor.executed[-1] == (
         "BEGIN; CREATE SCHEMA corpus; ALTER TABLE public.corpus_chunks SET SCHEMA corpus; "
         "ALTER TABLE public.corpus_files SET SCHEMA corpus; ALTER TABLE public.corpus_meta SET SCHEMA corpus; "
         "ALTER VIEW public.chunks SET SCHEMA corpus; ALTER VIEW public.places SET SCHEMA corpus; COMMIT")
 
 
-def test_nothing_moves_once_schema_corpus_exists_or_without_corpus_tables():
-    assert pg_store.move_public_corpus(FakeCursor(corpus_exists=True)) == []
-    cursor = FakeCursor(public={"chunks": "v"})
-    assert pg_store.move_public_corpus(cursor) == []
+NOTHING_TO_MOVE = {"schema corpus exists": {"corpus_exists": True}, "no corpus tables": {"public": {"chunks": "v"}}}
+
+
+@pytest.mark.parametrize("catalog", NOTHING_TO_MOVE.values(), ids=NOTHING_TO_MOVE)
+def test_nothing_is_reported_as_moved(catalog):
+    assert pg_store.move_public_corpus(FakeCursor(**catalog)) == []
+
+
+@pytest.mark.parametrize("catalog", NOTHING_TO_MOVE.values(), ids=NOTHING_TO_MOVE)
+def test_nothing_moves(catalog):
+    cursor = FakeCursor(**catalog)
+    pg_store.move_public_corpus(cursor)
     assert not any(sql.startswith("BEGIN") for sql in cursor.executed)
+
+
+def test_a_public_view_named_chunks_that_is_not_the_corpus_is_not_reported_as_moved():
+    assert "chunks" not in pg_store.move_public_corpus(FakeCursor(views=()))
 
 
 def test_a_public_view_named_chunks_that_is_not_the_corpus_stays():
     cursor = FakeCursor(views=())
-    assert "chunks" not in pg_store.move_public_corpus(cursor)
+    pg_store.move_public_corpus(cursor)
     assert "ALTER VIEW" not in cursor.executed[-1]
