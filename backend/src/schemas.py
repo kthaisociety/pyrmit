@@ -334,3 +334,71 @@ class ChunkSearchResponse(BaseModel):
     kommuner: list[str] = []
     law: list[ChunkSearchMatch]
     document: list[ChunkSearchMatch]
+
+
+# --- Search test schemas (Pipeline view, issue #124) ---
+
+# The three ways each question is searched: the retriever's "dense", "bm25" and "hybrid"
+SearchMode = Literal["semantic", "keyword", "hybrid"]
+SearchQuestionKind = Literal["natural", "statute", "property", "plan"]
+
+
+class SearchTestRequest(BaseModel):
+    chunks: int = Field(default=40, ge=1, le=200)  # how many chunks to sample
+
+
+class SearchTestScore(BaseModel):
+    """How one mode did on the questions of one table row."""
+    questions: int  # the row's questions this mode searched
+    top1: float  # share of them found in the top 1, from 0 to 1
+    top5: float
+    top10: float
+    heading: int | None = None  # statute rows only: how many had the section's heading chunk in the top 10
+
+
+class SearchTestRow(BaseModel):
+    kind: SearchQuestionKind
+    spelling: str | None = None  # None: every question of the kind; else one way a reference is written
+    questions: int
+    modes: dict[SearchMode, SearchTestScore | None]  # None: the mode searched none of the row's questions
+
+
+class SearchTestHit(BaseModel):
+    chunk_id: str
+    source: str  # the law and section, or the municipality and document title
+    text: str
+
+
+class SearchTestToken(BaseModel):
+    token: str
+    searched: bool  # False: keyword search discards it
+
+
+class SearchTestMiss(BaseModel):
+    """A question whose chunk some mode did not find in its top 10."""
+    question: str
+    kind: SearchQuestionKind
+    spelling: str | None = None
+    chunk: SearchTestHit  # the sampled chunk
+    ranks: dict[SearchMode, int | None]  # the modes that searched it; None: not in the top 10
+    top: dict[SearchMode, list[SearchTestHit]]  # the first 3 results of each of those modes
+    question_tokens: list[SearchTestToken]
+    chunk_tokens: list[str]  # of the sampled chunk's title line and text
+
+
+class SearchTestResult(BaseModel):
+    rows: list[SearchTestRow]
+    misses: list[SearchTestMiss]
+    skipped: int  # sampled chunks the model wrote no question for
+    without_embedding: int  # questions semantic and hybrid could not search
+
+
+class SearchTestRun(BaseModel):
+    """A search test run as the Pipeline view reads it, while it runs and afterwards."""
+    status: Literal["running", "done", "failed"]
+    chunks: int  # chunks asked for
+    sampled: int = 0  # chunks drawn: 0 until drawn, fewer than asked when the corpus holds fewer
+    chunks_done: int = 0  # sampled chunks finished: their questions searched, or the chunk skipped
+    questions_done: int = 0  # questions searched in every mode
+    message: str | None = None  # why the run failed, else None
+    result: SearchTestResult | None = None  # once "done", else None

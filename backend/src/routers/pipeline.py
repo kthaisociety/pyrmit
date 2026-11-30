@@ -1,8 +1,11 @@
 """
 Pipeline view: how the searchable corpus is built and how well each step works, written for a reader without the
 project's context (each step says what it does and how it is measured, then its numbers, then details on demand).
-Only reads the files the steps write. Separate from the Benchmark view, which grades the agent's answers end to end.
+The page only reads the files the steps write; the search test (POST below) is the one thing here that runs on the
+connected corpus and spends credits. Separate from the Benchmark view, which grades the agent's answers end to end.
 
+- POST /api/pipeline/search-test {chunks}   start a search test (issue #124)
+- GET /api/pipeline/search-test   the current or latest one, null when none
 - GET /api/pipeline   {corpus, steps: [{id, step, title, what, measure, status, flow, tiles, sections}], costs}
   costs: what running the whole pipeline takes (time and cost of a rebuild), the same fields without `step`: it
   covers every step, so the view shows it apart from the numbered ones
@@ -24,8 +27,10 @@ from pathlib import Path
 from statistics import median
 
 from fastapi import APIRouter, Depends
+from sqlalchemy.orm import Session
 
 import models
+import schemas
 from corpus.common import (
     DATA_DIR,
     MUNICIPALITIES_PATH,
@@ -34,6 +39,7 @@ from corpus.common import (
     read_jsonl,
 )
 from corpus.ocr import ENGINE_FAMILY as OCR_ENGINE
+from db.database import get_db
 from dependencies import require_staff
 
 router = APIRouter()
@@ -586,6 +592,8 @@ def build() -> dict:
 
 @router.get("/pipeline")
 def pipeline(_: models.User = Depends(require_staff)) -> dict:
+    """The page. The section "Search quality (retrieval evaluation)" of the step "tools" carries "search_test": true,
+    which makes the view show the search test in it, whether the page is built here or read from the snapshot."""
     if not (DATA_DIR / "check.json").exists() and SNAPSHOT_PATH.exists():
         result = _load(SNAPSHOT_PATH)  # carries "snapshot": {built, ...}, shown as such by the view
     else:
@@ -595,6 +603,41 @@ def pipeline(_: models.User = Depends(require_staff)) -> dict:
         result = _cache["result"]
     # The costs come from their own versioned file on every install, snapshot or not (a few kB)
     return {**result, "costs": costs_card()}
+
+
+@router.post("/pipeline/search-test", response_model=schemas.SearchTestRun)
+def start_search_test(request: schemas.SearchTestRequest, db: Session = Depends(get_db),
+                      user: models.User = Depends(require_staff)) -> schemas.SearchTestRun:
+    """Start a search test on the connected corpus in the background and return its first state (status "running")
+    without waiting for it.
+
+    One run at a time per backend process: while one is running, 409 "A search test is already running" and that run
+    is left alone. A finished or failed run is replaced by the new one. The run is held in memory: it goes on when the
+    page is closed, and it can be read until the backend restarts.
+
+    The run is localrag.search_modes.run_search_test in a thread of its own, on the corpus of
+    localrag.service.get_retriever(), with the client of llm.get_openai_client() and the chat model of LLM_MODEL
+    (agents.base.OPENAI_CHAT_MODEL through llm.resolve_model_name). The retriever and the client are got for each run.
+
+    The run's AI requests, question embeddings included, use the caller's own OpenRouter key when they saved one,
+    otherwise the shared key, as in the chat (#108).
+
+    403 for a user who is neither owner nor developer; 422 for `chunks` outside 1-200. A problem of the run itself,
+    such as a corpus that cannot be reached or is empty, is never raised here: the run ends "failed", with no result
+    and a message saying what went wrong, API keys removed (llm.public_error).
+    """
+    raise NotImplementedError
+
+
+@router.get("/pipeline/search-test", response_model=schemas.SearchTestRun | None)
+def read_search_test(_user: models.User = Depends(require_staff)) -> schemas.SearchTestRun | None:
+    """The current or latest search test: its progress while it runs, its result once done, or why it failed. None
+    (JSON null) when none was started since the backend started.
+
+    There is one run for everyone: every owner and developer reads the same one, whoever started it. Reading changes
+    nothing, so a page opened again finds the run where it is. 403 for a user who is neither owner nor developer.
+    """
+    raise NotImplementedError
 
 
 def write_snapshot() -> dict:

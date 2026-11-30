@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { authFetch } from '@/lib/auth';
 import { compactNumber, formatNumber } from '@/lib/corpus';
+import type { Role } from '@/lib/roles';
 
 // Pipeline view: how the searchable corpus is built and how well each step works, written for a reader without the
 // project's context. Progressive: a strip of the steps, then one card per step (status + key numbers); opening a
@@ -37,6 +38,8 @@ interface Section {
   meter?: { value: number; total: number; label: string };
   checks?: CheckLine[];
   examples?: string[];
+  // The section that holds the search test (components/SearchTest), shown inside it once the section is open
+  search_test?: boolean;
 }
 interface Step {
   id: string;
@@ -345,7 +348,12 @@ function FlowStrip({ steps, onSelect }: { steps: Step[]; onSelect: (id: string) 
   );
 }
 
-export default function PipelineBrowser({ onBack }: { onBack: () => void }) {
+export default function PipelineBrowser({ onBack }: {
+  onBack: () => void;
+  // The signed-in user's role, passed by the main page. Owners and developers get the search test (issue #124) in the
+  // section marked search_test; anyone else, or no role, gets none, and nothing is asked of its routes
+  role?: Role;
+}) {
   const [steps, setSteps] = useState<Step[] | null>(null);
   // What running the whole pipeline takes: shown after the steps, outside the strip and unnumbered
   const [costs, setCosts] = useState<Step | null>(null);
