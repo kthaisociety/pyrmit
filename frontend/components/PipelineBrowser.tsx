@@ -357,6 +357,10 @@ function FlowStrip({ steps, onSelect }: { steps: Step[]; onSelect: (id: string) 
   );
 }
 
+/**
+ * The Pipeline view: the steps that build the corpus, each with its measures, as GET /api/pipeline gives them.
+ * `onBack` returns to the chat.
+ */
 export default function PipelineBrowser({ onBack, role }: {
   onBack: () => void;
   // The signed-in user's role, passed by the main page. Owners and developers get the search test (issue #124) in the

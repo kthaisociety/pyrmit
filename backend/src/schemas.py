@@ -344,6 +344,7 @@ SearchQuestionKind = Literal["natural", "statute", "property", "plan"]
 
 
 class SearchTestRequest(BaseModel):
+    """What starts a search test run."""
     chunks: int = Field(default=40, ge=1, le=200)  # how many chunks to sample
 
 
@@ -357,6 +358,7 @@ class SearchTestScore(BaseModel):
 
 
 class SearchTestRow(BaseModel):
+    """One line of the result table: a question kind, or one spelling of a reference kind."""
     kind: SearchQuestionKind
     spelling: str | None = None  # None: every question of the kind; else one way a reference is written
     questions: int
@@ -364,12 +366,14 @@ class SearchTestRow(BaseModel):
 
 
 class SearchTestHit(BaseModel):
+    """A chunk as a miss shows it."""
     chunk_id: str
     source: str  # the law and section, or the municipality and document title
     text: str
 
 
 class SearchTestToken(BaseModel):
+    """A keyword token of a question."""
     token: str
     searched: bool  # False: keyword search discards it
 
@@ -387,6 +391,7 @@ class SearchTestMiss(BaseModel):
 
 
 class SearchTestResult(BaseModel):
+    """What a finished search test found."""
     rows: list[SearchTestRow]
     misses: list[SearchTestMiss]
     skipped: int  # sampled chunks the model wrote no question for

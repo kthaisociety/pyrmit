@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { Loader2, Play } from 'lucide-react';
 import { authFetch } from '@/lib/auth';
 import { formatNumber } from '@/lib/corpus';
@@ -9,9 +9,13 @@ import { formatNumber } from '@/lib/corpus';
 // written from each, and compare semantic, keyword and hybrid search. PipelineBrowser shows it in the search quality
 // section. The types are the backend's (schemas.py, SearchTest*).
 
+/** The three ways each question is searched. */
 export type SearchMode = 'semantic' | 'keyword' | 'hybrid';
+
+/** What a question is written from: a model's natural question, or one of the three bare references. */
 export type SearchQuestionKind = 'natural' | 'statute' | 'property' | 'plan';
 
+/** How one mode did on the questions of one table row. */
 export interface SearchTestScore {
   questions: number;
   top1: number; // shares from 0 to 1
@@ -20,6 +24,7 @@ export interface SearchTestScore {
   heading: number | null; // statute rows only
 }
 
+/** One line of the result table: a question kind, or one spelling of a reference kind. */
 export interface SearchTestRow {
   kind: SearchQuestionKind;
   spelling: string | null; // null: every question of the kind
@@ -27,12 +32,14 @@ export interface SearchTestRow {
   modes: Record<SearchMode, SearchTestScore | null>;
 }
 
+/** A chunk as a miss shows it. */
 export interface SearchTestHit {
   chunk_id: string;
   source: string;
   text: string;
 }
 
+/** A question whose chunk some mode did not find in its top 10. */
 export interface SearchTestMiss {
   question: string;
   kind: SearchQuestionKind;
@@ -44,6 +51,7 @@ export interface SearchTestMiss {
   chunk_tokens: string[];
 }
 
+/** What a finished search test found. */
 export interface SearchTestResult {
   rows: SearchTestRow[];
   misses: SearchTestMiss[];
@@ -51,6 +59,7 @@ export interface SearchTestResult {
   without_embedding: number;
 }
 
+/** A search test run as the backend gives it, while it runs and afterwards. */
 export interface SearchTestRun {
   status: 'running' | 'done' | 'failed';
   chunks: number;
@@ -63,6 +72,7 @@ export interface SearchTestRun {
 
 const ROUTE = '/api/pipeline/search-test';
 const POLL_MS = 2000;
+const DEFAULT_CHUNKS = 40;
 const MAX_CHUNKS = 200;
 
 const MODES: [SearchMode, string][] = [['semantic', 'Semantic'], ['keyword', 'Keyword'], ['hybrid', 'Hybrid']];
@@ -86,6 +96,10 @@ function message(error: unknown): string {
 
 function percent(share: number): string {
   return `${Math.round(100 * share)}%`;
+}
+
+function Failure({ children }: { children: ReactNode }) {
+  return <p role="alert" className="text-xs text-red-600">{children}</p>;
 }
 
 function ResultTable({ rows }: { rows: SearchTestRow[] }) {
@@ -213,6 +227,76 @@ function Result({ result }: { result: SearchTestResult }) {
 }
 
 /**
+ * The backend's one search test run: read on mount, again every 2 seconds while it is going, and replaced by `start`.
+ * Returns the run (null until read, or when there is none), whether it is running or being started, why the last
+ * start or read failed (each null otherwise), and `start`, which asks for a run of that many chunks and, when refused,
+ * reads the run again to show the one going.
+ */
+function useSearchTestRun() {
+  const [run, setRun] = useState<SearchTestRun | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [readError, setReadError] = useState<string | null>(null);
+  const [startError, setStartError] = useState<string | null>(null);
+  const latest = useRef(0);
+
+  const read = useCallback(async () => {
+    const request = ++latest.current;
+    try {
+      const answer = await runOf(await authFetch(ROUTE));
+      if (request !== latest.current) return;
+      setRun(answer);
+      setReadError(null);
+    } catch (error) {
+      if (request === latest.current) setReadError(message(error));
+    }
+  }, []);
+
+  useEffect(() => {
+    read();
+  }, [read]);
+
+  const running = run?.status === 'running';
+  useEffect(() => {
+    if (!running) return;
+    let timer: ReturnType<typeof setTimeout>;
+    let stopped = false;
+    const next = () => {
+      timer = setTimeout(async () => {
+        await read();
+        if (!stopped) next();
+      }, POLL_MS);
+    };
+    next();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [running, read]);
+
+  const start = async (chunks: number) => {
+    setStarting(true);
+    setStartError(null);
+    try {
+      const answer = await runOf(await authFetch(ROUTE, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chunks }),
+      }));
+      latest.current += 1;
+      setRun(answer);
+      setReadError(null);
+    } catch (error) {
+      setStartError(message(error));
+      read();
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  return { run, running, starting, startError, readError, start };
+}
+
+/**
  * The "Run search test" control, with the progress and result of the one run the backend holds. Developer tool: its
  * texts are English literals (ADR-0012).
  *
@@ -245,71 +329,10 @@ function Result({ result }: { result: SearchTestResult }) {
  *   "No misses." instead of the list when there are none.
  */
 export default function SearchTest(): ReactElement {
-  const [chunks, setChunks] = useState('40');
-  const [run, setRun] = useState<SearchTestRun | null>(null);
-  const [starting, setStarting] = useState(false);
-  const [readError, setReadError] = useState<string | null>(null);
-  const [startError, setStartError] = useState<string | null>(null);
-  // Counts the requests that set the run: an answer overtaken by a later request is dropped
-  const latest = useRef(0);
-
-  const read = useCallback(async () => {
-    const request = ++latest.current;
-    try {
-      const answer = await runOf(await authFetch(ROUTE));
-      if (request !== latest.current) return;
-      setRun(answer);
-      setReadError(null);
-    } catch (error) {
-      if (request === latest.current) setReadError(message(error));
-    }
-  }, []);
-
-  useEffect(() => {
-    read();
-  }, [read]);
-
-  const running = run?.status === 'running';
-  // The next read waits for the one before. Leaving the page stops the reading, never the run
-  useEffect(() => {
-    if (!running) return;
-    let timer: ReturnType<typeof setTimeout>;
-    let stopped = false;
-    const next = () => {
-      timer = setTimeout(async () => {
-        await read();
-        if (!stopped) next();
-      }, POLL_MS);
-    };
-    next();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [running, read]);
-
+  const [chunks, setChunks] = useState(String(DEFAULT_CHUNKS));
+  const { run, running, starting, startError, readError, start } = useSearchTestRun();
   const count = Number(chunks);
   const valid = Number.isInteger(count) && count >= 1 && count <= MAX_CHUNKS;
-
-  const start = async () => {
-    setStarting(true);
-    setStartError(null);
-    try {
-      const answer = await runOf(await authFetch(ROUTE, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chunks: count }),
-      }));
-      latest.current += 1; // a read still on its way may predate this run: drop its answer
-      setRun(answer);
-      setReadError(null);
-    } catch (error) {
-      setStartError(message(error));
-      read(); // refused because a run is going: show that one
-    } finally {
-      setStarting(false);
-    }
-  };
 
   return (
     <div className="space-y-3 rounded-lg border border-zinc-200 p-3 dark:border-zinc-800">
@@ -333,7 +356,7 @@ export default function SearchTest(): ReactElement {
           />
         </label>
         <button
-          onClick={start}
+          onClick={() => start(count)}
           disabled={!valid || running || starting}
           className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
         >
@@ -341,8 +364,8 @@ export default function SearchTest(): ReactElement {
           Run search test
         </button>
       </div>
-      {startError && <p role="alert" className="text-xs text-red-600">{startError}</p>}
-      {readError && <p role="alert" className="text-xs text-red-600">{readError}</p>}
+      {startError && <Failure>{startError}</Failure>}
+      {readError && <Failure>{readError}</Failure>}
       {run?.status === 'running' && (
         <p className="flex items-center gap-1.5 text-xs text-zinc-600 dark:text-zinc-400">
           <Loader2 size={13} className="animate-spin" />
@@ -351,7 +374,7 @@ export default function SearchTest(): ReactElement {
             : `${run.chunks_done} of ${run.sampled} chunks, ${run.questions_done} questions searched`}
         </p>
       )}
-      {run?.status === 'failed' && <p role="alert" className="text-xs text-red-600">{run.message}</p>}
+      {run?.status === 'failed' && <Failure>{run.message}</Failure>}
       {run?.status === 'done' && run.result && <Result result={run.result} />}
     </div>
   );

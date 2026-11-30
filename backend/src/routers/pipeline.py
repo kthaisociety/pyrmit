@@ -27,6 +27,7 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from statistics import median
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -47,6 +48,10 @@ from corpus.ocr import ENGINE_FAMILY as OCR_ENGINE
 from db.database import get_db
 from dependencies import require_staff
 from localrag import search_modes, service
+
+if TYPE_CHECKING:
+    from localrag.retriever import LocalRetriever
+    from localrag.store import DiskRetriever
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -149,7 +154,7 @@ def _checks(check: dict, *sections: str) -> tuple[dict, int]:
     return section, counts["ERROR"]
 
 
-def crawl_step(check: dict) -> dict:
+def _crawl_step(check: dict) -> dict:
     names = {m["code"]: m["short_name"] for m in json.loads(MUNICIPALITIES_PATH.read_text(encoding="utf-8"))}
     done = {}
     for manifest in WEB_DIR.glob("*/manifest.jsonl"):
@@ -248,7 +253,7 @@ def crawl_step(check: dict) -> dict:
     }
 
 
-def filter_step() -> dict:
+def _filter_step() -> dict:
     from corpus.pdf_filter import DECISIONS_PATH, FEATURES_PATH, evaluate
 
     base = {"id": "filter", "step": 2, "title": "Filter: remove the PDFs that are not about building",
@@ -313,7 +318,7 @@ def filter_step() -> dict:
     }
 
 
-def ocr_step(check: dict) -> dict:
+def _ocr_step(check: dict) -> dict:
     documents = check.get("summary", {}).get("documents", {})
     waiting = documents.get("needs_ocr") or 0
     jobs_path = DATA_DIR / "ocr_jobs.jsonl"
@@ -380,7 +385,7 @@ def ocr_step(check: dict) -> dict:
     }
 
 
-def documents_step(check: dict) -> dict:
+def _documents_step(check: dict) -> dict:
     summary = check.get("summary", {})
     documents, index, laws = summary.get("documents", {}), summary.get("index", {}), summary.get("laws", {})
     kinds = documents.get("kinds", {})
@@ -437,7 +442,7 @@ def documents_step(check: dict) -> dict:
     }
 
 
-def plans_step(check: dict) -> dict:
+def _plans_step(check: dict) -> dict:
     plans = check.get("summary", {}).get("plans", {})
     status = plans.get("status") or {}
     per_plan = plans.get("documents_per_plan") or {}
@@ -471,7 +476,7 @@ def plans_step(check: dict) -> dict:
     }
 
 
-def tools_step() -> dict:
+def _tools_step() -> dict:
     runs = sorted(AGENTIC_DIR.glob("replay-*.json"), key=lambda p: p.stat().st_mtime)
     latest = _load(runs[-1]) if runs else {}
     latency = (latest or {}).get("latency") or {}
@@ -541,7 +546,7 @@ def tools_step() -> dict:
 COSTS_PATH = AGENTIC_DIR / "pipeline-costs.json"
 
 
-def costs_card() -> dict | None:
+def _costs_card() -> dict | None:
     """Time and cost of running the whole pipeline again, from the versioned file: not a step of its own."""
     costs = _load(COSTS_PATH)
     if not costs:
@@ -592,9 +597,10 @@ def _signature() -> tuple:
 SNAPSHOT_PATH = AGENTIC_DIR / "pipeline-national.json"
 
 
-def build() -> dict:
+def _build() -> dict:
     check = _load(DATA_DIR / "check.json") or {}
-    steps = [crawl_step(check), filter_step(), ocr_step(check), documents_step(check), plans_step(check), tools_step()]
+    steps = [_crawl_step(check), _filter_step(), _ocr_step(check), _documents_step(check), _plans_step(check),
+             _tools_step()]
     return {"corpus": DATA_DIR.parent.name, "steps": [step for step in steps if step]}
 
 
@@ -607,10 +613,10 @@ def pipeline(_: models.User = Depends(require_staff)) -> dict:
     else:
         signature = _signature()
         if _cache.get("signature") != signature:
-            _cache.update(signature=signature, result=build())
+            _cache.update(signature=signature, result=_build())
         result = _cache["result"]
     # The costs come from their own versioned file on every install, snapshot or not (a few kB)
-    return {**result, "costs": costs_card()}
+    return {**result, "costs": _costs_card()}
 
 
 # The one search test of this process (issue #124), None until one is started. Replaced whole at each change, never
@@ -625,20 +631,25 @@ def _update_search_test(**changes) -> None:
         _search_test = _search_test.model_copy(update=changes)
 
 
-def _run_search_test(chunks: int, user_key: str | None) -> None:
+def _connected_corpus() -> "LocalRetriever | DiskRetriever":
+    """The retriever of the corpus the chat reads (localrag.service). Raises CorpusUnavailable when it cannot be
+    opened."""
+    try:
+        return service.get_retriever()
+    except Exception as error:
+        raise search_modes.CorpusUnavailable.unreadable(error) from error
+
+
+def _run_search_test(chunk_count: int, user_key: str | None) -> None:
     """The thread of a run: whatever happens, it leaves the run "done" or "failed"."""
 
     def progress(sampled: int, chunks_done: int, questions_done: int) -> None:
         _update_search_test(sampled=sampled, chunks_done=chunks_done, questions_done=questions_done)
 
-    with llm.openrouter_key(user_key):  # this thread starts with an empty context
+    with llm.openrouter_key(user_key):
         try:
-            try:
-                retriever = service.get_retriever()
-            except Exception as error:
-                raise search_modes.CorpusUnavailable(f"The corpus cannot be read: {error}") from error
-            result = search_modes.run_search_test(retriever, llm.get_openai_client(),
-                                                  llm.resolve_model_name(agents.base.OPENAI_CHAT_MODEL), chunks,
+            result = search_modes.run_search_test(_connected_corpus(), llm.get_openai_client(),
+                                                  llm.resolve_model_name(agents.base.OPENAI_CHAT_MODEL), chunk_count,
                                                   on_progress=progress)
         except Exception as error:
             logger.exception("Search test failed")
@@ -689,8 +700,8 @@ def read_search_test(_user: models.User = Depends(require_staff)) -> schemas.Sea
     return _search_test
 
 
-def write_snapshot() -> dict:
-    result = build()
+def _write_snapshot() -> dict:
+    result = _build()
     result["snapshot"] = {"built": datetime.now().strftime("%Y-%m-%d"), "corpus": result["corpus"]}  # noqa: DTZ005 - the local time names the run
     SNAPSHOT_PATH.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     return result
@@ -702,4 +713,4 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Pipeline view")
     parser.add_argument("--snapshot", action="store_true", help=f"write the page of this corpus to {SNAPSHOT_PATH}")
     if parser.parse_args().snapshot:
-        print(f"{SNAPSHOT_PATH}: snapshot of corpus {write_snapshot()['corpus']!r}")
+        print(f"{SNAPSHOT_PATH}: snapshot of corpus {_write_snapshot()['corpus']!r}")

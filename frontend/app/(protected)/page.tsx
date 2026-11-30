@@ -15,6 +15,10 @@ import { isStaff, type CurrentUser } from '@/lib/roles';
 
 type User = CurrentUser; // with its role (issue #112)
 
+/**
+ * The signed-in app: the sidebar beside the chat or the view chosen in it. Sends a visitor without a token to the
+ * sign-in page.
+ */
 export default function Home() {
   const { t } = useLanguage();
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);

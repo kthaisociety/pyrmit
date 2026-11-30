@@ -10,10 +10,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from agentic.tools import LAW_ALIASES
+from agentic.tools import LAW_ALIASES, LOCAL_KINDS
 from llm import get_response_output_text, public_error
-from localrag.analyzer import analyze
-from localrag.index import chunk_text
+from localrag.analyzer import analyze, is_keyword_term
+from localrag.index import chunk_source, chunk_text
 from observability import create_chat_completion
 from schemas import (
     SearchMode,
@@ -34,15 +34,20 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-TOP_K = 10  # a question counts as found in a mode when its chunk is among these
-KEPT_RESULTS = 3  # results of each mode a miss shows
+_TOP_K = 10  # a question counts as found in a mode when its chunk is among these
+_KEPT_RESULTS = 3  # results of each mode a miss shows
 _SEARCH_MODES: dict[SearchMode, str] = {"semantic": "dense", "keyword": "bm25", "hybrid": "hybrid"}
+_KEYWORD_FIRST: tuple[SearchMode, ...] = ("keyword", "semantic", "hybrid")  # the order one question is searched in
+# How a reference is written, as the result table names it
+_STATUTE_FULL, _STATUTE_WORDS, _STATUTE_COLON, _STATUTE_LAW_FIRST = "N kap. N § LAW", "N kap N", "N:N", "LAW N:N"
+_PROPERTY_SPELLING = "Municipality N:N"
+_PLAN_FULL, _PLAN_BARE = "full", "without prefix"
 # The result table's order: the kinds, and the spellings of each reference kind
 _SPELLINGS: dict[SearchQuestionKind, tuple[str, ...]] = {
     "natural": (),
-    "statute": ("N kap. N § LAW", "N kap N", "N:N", "LAW N:N"),
-    "property": ("Municipality N:N",),
-    "plan": ("full", "without prefix"),
+    "statute": (_STATUTE_FULL, _STATUTE_WORDS, _STATUTE_COLON, _STATUTE_LAW_FIRST),
+    "property": (_PROPERTY_SPELLING,),
+    "plan": (_PLAN_FULL, _PLAN_BARE),
 }
 
 _MUNICIPAL = ("page", "pdf")
@@ -64,12 +69,14 @@ _SECTION_LABEL = re.compile(r"(\d+(?: ?[a-z])?) kap\. (\d+(?: ?[a-z])?) §")
 # A word, then N:N on the same line or the next one. The second number never starts with 0 ("13:00" is a time)
 _PROPERTY = re.compile(r"(?<![\w-])([^\W\d_]+(?:-[^\W\d_]+)*)(?:[^\S\n]+|[^\S\n]*\n[^\S\n]*)"
                        r"([1-9]\d*:[1-9]\d*)(?![\w:])")
+# The law names the agent knows that are abbreviations ("pbl", "mb"...), each with the words of its law's title
+_LAW_ABBREVIATIONS = {alias: words for alias, words in LAW_ALIASES.items() if len(alias) <= 3}
 # Words that can be capitalised before N:N and are no property name, with the law abbreviations
 _NOT_PROPERTY_NAMES = {
     "skala", "skalan", "kl", "klockan", "kap", "kapitel", "paragraf", "sfs", "dnr", "diarienummer", "enligt", "se",
     "bilaga", "figur", "tabell", "karta", "sida", "sidan", "etapp", "version", "utsnitt", "ritning",
     "bl", "bs", "bbr", "rf", "tf", "ml", "nvl", "vl",
-} | {alias for alias in LAW_ALIASES if len(alias) <= 3}
+} | set(_LAW_ABBREVIATIONS)
 # "Miljöbalken 7:15" is a statute reference, "Plankarta 1:1000" a scale, "Måndag 13:30" a time
 _NOT_PROPERTY_ENDINGS = ("lag", "lagen", "balk", "balken", "förordning", "förordningen", "stadga", "stadgan",
                          "skala", "skalan", "karta", "kartan", "dag", "dagar")
@@ -79,6 +86,11 @@ _PLAN_ID = re.compile(r"(?<!\w)(?:DP|P)[^\S\n]?((?:1[6-9]|20)\d\d[/-]\d+)(?![\w/
 
 class CorpusUnavailable(RuntimeError):
     """The connected corpus cannot be read, or holds no chunk to test. The message says which, for the page."""
+
+    @classmethod
+    def unreadable(cls, error: Exception) -> "CorpusUnavailable":
+        """The failure of a corpus that cannot be read because of `error`."""
+        return cls(f"The corpus cannot be read: {error}")
 
 
 class QuestionNotWritten(RuntimeError):
@@ -123,25 +135,43 @@ def sample_chunks(retriever: "DiskRetriever | LocalRetriever", count: int,
     try:
         store = getattr(retriever, "store", None)
         if store is not None:
-            laws = [row[0] for row in store.query("SELECT rowid FROM chunks WHERE kind = 'law' ORDER BY rowid")]
-            municipal = _municipal_rowids(store, count, rng)
+            drawn = _draw_from_store(store, count, rng)
         else:
-            laws = [c for c in retriever.chunks if c["kind"] == "law"]
-            municipal = [c for c in retriever.chunks if c["kind"] in _MUNICIPAL and c.get("kommun_code")]
-            municipal = rng.sample(municipal, min(count, len(municipal)))
-        laws = rng.sample(laws, min(count, len(laws)))
-        # Half each, the odd one municipal; what one kind lacks comes from the other
-        municipal_count = min(count - min(count // 2, len(laws)), len(municipal))
-        drawn = municipal[:municipal_count] + laws[:count - municipal_count]
-        if store is not None:
-            held = store.chunks_by_rowid(drawn)
-            drawn = [held[rowid] for rowid in drawn]
+            drawn = _draw_from_memory(retriever.chunks, count, rng)
     except Exception as error:
-        raise CorpusUnavailable(f"The corpus cannot be read: {error}") from error
+        raise CorpusUnavailable.unreadable(error) from error
     if not drawn:
         raise CorpusUnavailable("The corpus is empty: it holds no statute or municipal chunk to test")
     rng.shuffle(drawn)
     return drawn
+
+
+def _draw_from_store(store, count: int, rng: random.Random) -> list[dict]:
+    """sample_chunks' draw from a corpus kept in a store, which is asked for the drawn chunks only."""
+    laws = [row[0] for row in store.query("SELECT rowid FROM chunks WHERE kind = 'law' ORDER BY rowid")]
+    municipal = _municipal_rowids(store, count, rng)
+    rowids = _half_each(_sample_up_to(rng, laws, count), municipal, count)
+    held = store.chunks_by_rowid(rowids)
+    return [held[rowid] for rowid in rowids]
+
+
+def _draw_from_memory(chunks: list[dict], count: int, rng: random.Random) -> list[dict]:
+    """sample_chunks' draw from chunks held in memory."""
+    laws = [chunk for chunk in chunks if chunk["kind"] == "law"]
+    municipal = [chunk for chunk in chunks if chunk["kind"] in _MUNICIPAL and chunk.get("kommun_code")]
+    municipal = _sample_up_to(rng, municipal, count)
+    return _half_each(_sample_up_to(rng, laws, count), municipal, count)
+
+
+def _sample_up_to(rng: random.Random, items: list, count: int) -> list:
+    """`count` of `items` drawn at random, all of them when there are fewer."""
+    return rng.sample(items, min(count, len(items)))
+
+
+def _half_each(laws: list, municipal: list, count: int) -> list:
+    """Up to `count` of the two draws: half each, the odd one municipal, what one kind lacks made up by the other."""
+    municipal_count = min(count - min(count // 2, len(laws)), len(municipal))
+    return municipal[:municipal_count] + laws[:count - municipal_count]
 
 
 def _municipal_rowids(store, count: int, rng: random.Random) -> list[int]:
@@ -153,18 +183,17 @@ def _municipal_rowids(store, count: int, rng: random.Random) -> list[int]:
         return []
     high = store.query("SELECT MAX(rowid) FROM chunks")[0][0]
     if high - low >= _LIST_ROWS:
-        found: dict[int, None] = {}  # in the order drawn, each once
+        drawn_once: dict[int, None] = {}
         for _ in range(_PROBE_ROUNDS):
             probe = rng.sample(range(low, high + 1), _PROBE_ROWS)
-            # The kind is filtered here, not in SQL, so that the lookup goes by rowid and not through the kind index
             rows = store.query(f"SELECT rowid, kind, kommun_code FROM chunks WHERE rowid IN "
                                f"({','.join('?' * len(probe))})", tuple(probe))
             municipal = {row[0] for row in rows if row[1] in _MUNICIPAL and row[2]}
-            found.update(dict.fromkeys(rowid for rowid in probe if rowid in municipal))
-            if len(found) >= count:
-                return list(found)[:count]
-    rows = store.query("SELECT rowid FROM chunks WHERE kind IN ('page', 'pdf') AND kommun_code != '' ORDER BY rowid")
-    return rng.sample([row[0] for row in rows], min(count, len(rows)))
+            drawn_once.update(dict.fromkeys(rowid for rowid in probe if rowid in municipal))
+            if len(drawn_once) >= count:
+                return list(drawn_once)[:count]
+    rows = store.query(f"SELECT rowid FROM chunks WHERE kind IN {LOCAL_KINDS} AND kommun_code != '' ORDER BY rowid")
+    return _sample_up_to(rng, [row[0] for row in rows], count)
 
 
 def write_natural_question(chunk: dict, client: "OpenAI", model: str) -> str:
@@ -217,20 +246,31 @@ def reference_questions(chunk: dict, rng: random.Random | None = None) -> list[Q
     rng = rng or random.Random()
     if chunk["kind"] == "law":
         return _statute_questions(chunk)
-    texts = (chunk.get("header") or "", chunk.get("text") or "")  # apart: no name runs from the header into the text
-    questions = []
+    texts = (chunk.get("header") or "", chunk.get("text") or "")
+    return _property_questions(chunk.get("kommun"), texts, rng) + _plan_questions(texts, rng)
+
+
+def _property_questions(kommun: str | None, texts: tuple[str, ...], rng: random.Random) -> list[Question]:
+    """The question of one property label found in `texts`, picked at random: the municipality and the label. Empty
+    without a label or a municipality."""
     labels = list(dict.fromkeys(match[2] for text in texts for match in _PROPERTY.finditer(text)
                                 if _is_property(match[1], match[2])))
-    if labels and chunk.get("kommun"):
-        questions.append(Question(f"{chunk['kommun']} {rng.choice(labels)}", "property", "Municipality N:N"))
-    plans: dict[str, tuple[str, str]] = {}  # without spaces, in capitals -> (as first written, without its letters)
+    if not labels or not kommun:
+        return []
+    return [Question(f"{kommun} {rng.choice(labels)}", "property", _PROPERTY_SPELLING)]
+
+
+def _plan_questions(texts: tuple[str, ...], rng: random.Random) -> list[Question]:
+    """The two questions of one plan identifier found in `texts`, picked at random: as written and without its letters.
+    One identifier written with other spacing or case counts once, as first written. Empty without an identifier."""
+    first_written: dict[str, re.Match] = {}
     for text in texts:
         for match in _PLAN_ID.finditer(text):
-            plans.setdefault("".join(match[0].split()).upper(), (match[0], match[1]))
-    if plans:
-        full, bare = rng.choice(list(plans.values()))
-        questions += [Question(full, "plan", "full"), Question(bare, "plan", "without prefix")]
-    return questions
+            first_written.setdefault("".join(match[0].split()).upper(), match)
+    if not first_written:
+        return []
+    chosen = rng.choice(list(first_written.values()))
+    return [Question(chosen[0], "plan", _PLAN_FULL), Question(chosen[1], "plan", _PLAN_BARE)]
 
 
 def _statute_questions(chunk: dict) -> list[Question]:
@@ -240,11 +280,11 @@ def _statute_questions(chunk: dict) -> list[Question]:
         return []
     chapter, section = match.groups()
     title = chunk["title"].lower()
-    short = next((alias.upper() for alias, words in LAW_ALIASES.items() if len(alias) <= 3 and words in title), None)
-    written = {"N kap N": f"{chapter} kap {section}", "N:N": f"{chapter}:{section}"}
+    short = next((alias.upper() for alias, words in _LAW_ABBREVIATIONS.items() if words in title), None)
+    written = {_STATUTE_WORDS: f"{chapter} kap {section}", _STATUTE_COLON: f"{chapter}:{section}"}
     if short:
-        written["N kap. N § LAW"] = f"{chapter} kap. {section} § {short}"
-        written["LAW N:N"] = f"{short} {chapter}:{section}"
+        written[_STATUTE_FULL] = f"{chapter} kap. {section} § {short}"
+        written[_STATUTE_LAW_FIRST] = f"{short} {chapter}:{section}"
     return [Question(written[spelling], "statute", spelling) for spelling in _SPELLINGS["statute"]
             if spelling in written]
 
@@ -277,29 +317,37 @@ def search_question(retriever: "DiskRetriever | LocalRetriever", question: Quest
     pool, kommuner = ("law", [_NO_KOMMUN]) if law else ("local", [chunk["kommun_code"]])
 
     def search(mode: SearchMode) -> list[dict]:
-        # Over Swedish stems; an in-memory retriever built without that index uses the one it has
-        found = retriever.search(question.text, query_sv=question.text, k=TOP_K, mode=_SEARCH_MODES[mode],
+        """The chunks `mode` finds in the pool, best first, keyword matching over Swedish stems (an in-memory retriever
+        built without that index uses the one it has)."""
+        found = retriever.search(question.text, query_sv=question.text, k=_TOP_K, mode=_SEARCH_MODES[mode],
                                  kommuner=kommuner, dense_lang="sv", rerank=False,
                                  bm25_mode="stem" if "stem" in retriever.bm25 else None)
         return [hit.chunk for hit in found[pool]]
 
     results: dict[SearchMode, ModeResult | None] = dict.fromkeys(_SEARCH_MODES)
-    # Keyword first: it needs no embedding, so its failure can only be the corpus
-    for mode in ("keyword", "semantic", "hybrid"):
+    for mode in _KEYWORD_FIRST:
         try:
-            try:
-                found = search(mode)
-            except Exception:
-                if mode == "keyword":
-                    raise
-                if not _can_embed(retriever, question.text):
-                    results["semantic"] = results["hybrid"] = None
-                    break
-                found = search(mode)  # the question embeds after all: once more before blaming the corpus
+            found = _search_unless_unembeddable(search, mode, retriever, question.text)
         except Exception as error:
             raise CorpusUnavailable(f"The corpus cannot be searched: {error}") from error
+        if found is None:
+            break
         results[mode] = _mode_result(found, question, chunk)
     return results
+
+
+def _search_unless_unembeddable(search: Callable[[SearchMode], list[dict]], mode: SearchMode,
+                                retriever: "DiskRetriever | LocalRetriever", text: str) -> list[dict] | None:
+    """What `search` finds in `mode`; None when the mode could not run because `text` cannot be embedded. Whatever
+    else stops the search is raised."""
+    try:
+        return search(mode)
+    except Exception:
+        if mode == "keyword":
+            raise
+    if not _can_embed(retriever, text):
+        return None
+    return search(mode)
 
 
 def _can_embed(retriever: "DiskRetriever | LocalRetriever", text: str) -> bool:
@@ -314,15 +362,21 @@ def _can_embed(retriever: "DiskRetriever | LocalRetriever", text: str) -> bool:
 def _mode_result(found: list[dict], question: Question, chunk: dict) -> ModeResult:
     """One mode's results, best first, scored against the sampled chunk (a statute reference: against its section)."""
     if question.kind == "statute":
-        wanted = [(c["title"], c["section"]) == (chunk["title"], chunk["section"]) for c in found]
-        opening = chunk["section"].split("kap. ")[-1]  # "6 §": what the section's first chunk starts with
-        heading = any(same and " ".join(c["text"].split()).startswith(opening)
-                      for c, same in zip(found, wanted, strict=True))
+        section = (chunk["title"], chunk["section"])
+        wanted = [(other["title"], other["section"]) == section for other in found]
+        heading = any(_opens_its_section(other) for other, is_wanted in zip(found, wanted, strict=True) if is_wanted)
     else:
-        wanted = [c["chunk_id"] == chunk["chunk_id"] for c in found]
+        wanted = [other["chunk_id"] == chunk["chunk_id"] for other in found]
         heading = None
     rank = next((place for place, is_wanted in enumerate(wanted, start=1) if is_wanted), None)
-    return ModeResult(rank, tuple(found[:KEPT_RESULTS]), heading)
+    return ModeResult(rank, tuple(found[:_KEPT_RESULTS]), heading)
+
+
+def _opens_its_section(chunk: dict) -> bool:
+    """Whether a statute chunk is the one holding its section's heading: its text starts with the section number, such
+    as "6 §"."""
+    number = chunk["section"].split("kap. ")[-1]
+    return " ".join(chunk["text"].split()).startswith(number)
 
 
 def build_report(searched: list[tuple[Question, dict, dict[SearchMode, ModeResult | None]]],
@@ -367,15 +421,11 @@ def _score(results: list[ModeResult | None], kind: SearchQuestionKind) -> Search
         return sum(1 for result in ran if result.rank is not None and result.rank <= limit) / len(ran)
 
     heading = sum(1 for result in ran if result.heading) if kind == "statute" else None
-    return SearchTestScore(questions=len(ran), top1=share(1), top5=share(5), top10=share(TOP_K), heading=heading)
+    return SearchTestScore(questions=len(ran), top1=share(1), top5=share(5), top10=share(_TOP_K), heading=heading)
 
 
 def _hit(chunk: dict) -> SearchTestHit:
-    if chunk["kind"] == "law":
-        source = f"{chunk['title']}, {chunk['section']}"
-    else:
-        source = f"{chunk['kommun']} – {chunk['title']}" if chunk.get("kommun") else chunk["title"]
-    return SearchTestHit(chunk_id=chunk["chunk_id"], source=source, text=chunk["text"])
+    return SearchTestHit(chunk_id=chunk["chunk_id"], source=chunk_source(chunk), text=chunk["text"])
 
 
 def _miss(question: Question, chunk: dict, results: dict[SearchMode, ModeResult | None]) -> SearchTestMiss:
@@ -384,7 +434,7 @@ def _miss(question: Question, chunk: dict, results: dict[SearchMode, ModeResult 
         question=question.text, kind=question.kind, spelling=question.spelling, chunk=_hit(chunk),
         ranks={mode: result.rank for mode, result in ran.items()},
         top={mode: [_hit(found) for found in result.top] for mode, result in ran.items()},
-        question_tokens=[SearchTestToken(token=token, searched=token.isalnum())  # the filter of the stores' bm25_top
+        question_tokens=[SearchTestToken(token=token, searched=is_keyword_term(token))
                          for token in dict.fromkeys(analyze(question.text, "stem"))],
         chunk_tokens=list(dict.fromkeys(analyze(chunk_text(chunk), "stem"))),
     )
