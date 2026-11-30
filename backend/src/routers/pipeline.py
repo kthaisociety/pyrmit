@@ -20,17 +20,22 @@ data/agentic/pipeline-costs.json (timings and prices of a rebuild, written by ha
 """
 
 import json
+import logging
 import random
+import threading
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from statistics import median
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+import agents.base
+import llm
 import models
 import schemas
+import user_keys
 from corpus.common import (
     DATA_DIR,
     MUNICIPALITIES_PATH,
@@ -41,7 +46,9 @@ from corpus.common import (
 from corpus.ocr import ENGINE_FAMILY as OCR_ENGINE
 from db.database import get_db
 from dependencies import require_staff
+from localrag import search_modes, service
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 AGENTIC_DIR = RESULTS_ROOT / "agentic"
@@ -523,7 +530,8 @@ def tools_step() -> dict:
                           "but some fall to ranks 7-12 behind other documents of the same kommun (the statutes are "
                           "unchanged). hybrid-sv-stem is the agent's search.",
                      table={"columns": ["Model | setup", "Corpus", "Recall@1", "Recall@5", "Recall@10"],
-                            "rows": eval_rows}),
+                            "rows": eval_rows},
+                     search_test=True),
         ],
     }
 
@@ -605,6 +613,40 @@ def pipeline(_: models.User = Depends(require_staff)) -> dict:
     return {**result, "costs": costs_card()}
 
 
+# The one search test of this process (issue #124), None until one is started. Replaced whole at each change, never
+# modified, so a request reading it never sees half an update
+_search_test: schemas.SearchTestRun | None = None
+_search_test_lock = threading.Lock()
+
+
+def _update_search_test(**changes) -> None:
+    global _search_test
+    with _search_test_lock:
+        _search_test = _search_test.model_copy(update=changes)
+
+
+def _run_search_test(chunks: int, user_key: str | None) -> None:
+    """The thread of a run: whatever happens, it leaves the run "done" or "failed"."""
+
+    def progress(sampled: int, chunks_done: int, questions_done: int) -> None:
+        _update_search_test(sampled=sampled, chunks_done=chunks_done, questions_done=questions_done)
+
+    with llm.openrouter_key(user_key):  # this thread starts with an empty context
+        try:
+            try:
+                retriever = service.get_retriever()
+            except Exception as error:
+                raise search_modes.CorpusUnavailable(f"The corpus cannot be read: {error}") from error
+            result = search_modes.run_search_test(retriever, llm.get_openai_client(),
+                                                  llm.resolve_model_name(agents.base.OPENAI_CHAT_MODEL), chunks,
+                                                  on_progress=progress)
+        except Exception as error:
+            logger.exception("Search test failed")
+            _update_search_test(status="failed", message=llm.public_error(error) or type(error).__name__)
+        else:
+            _update_search_test(status="done", result=result)
+
+
 @router.post("/pipeline/search-test", response_model=schemas.SearchTestRun)
 def start_search_test(request: schemas.SearchTestRequest, db: Session = Depends(get_db),
                       user: models.User = Depends(require_staff)) -> schemas.SearchTestRun:
@@ -626,7 +668,14 @@ def start_search_test(request: schemas.SearchTestRequest, db: Session = Depends(
     such as a corpus that cannot be reached or is empty, is never raised here: the run ends "failed", with no result
     and a message saying what went wrong, API keys removed (llm.public_error).
     """
-    raise NotImplementedError
+    global _search_test
+    user_key = user_keys.key_for(db, user.id)
+    with _search_test_lock:
+        if _search_test is not None and _search_test.status == "running":
+            raise HTTPException(status_code=409, detail="A search test is already running")
+        started = _search_test = schemas.SearchTestRun(status="running", chunks=request.chunks)
+    threading.Thread(target=_run_search_test, args=(request.chunks, user_key), name="search-test", daemon=True).start()
+    return started
 
 
 @router.get("/pipeline/search-test", response_model=schemas.SearchTestRun | None)
@@ -637,7 +686,7 @@ def read_search_test(_user: models.User = Depends(require_staff)) -> schemas.Sea
     There is one run for everyone: every owner and developer reads the same one, whoever started it. Reading changes
     nothing, so a page opened again finds the run where it is. 403 for a user who is neither owner nor developer.
     """
-    raise NotImplementedError
+    return _search_test
 
 
 def write_snapshot() -> dict:

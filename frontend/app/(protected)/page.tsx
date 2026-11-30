@@ -146,7 +146,7 @@ export default function Home() {
         ) : view === 'benchmark' && isStaff(user) ? (
           <BenchmarkBrowser onBack={() => setView('chat')} />
         ) : view === 'pipeline' && isStaff(user) ? (
-          <PipelineBrowser onBack={() => setView('chat')} />
+          <PipelineBrowser onBack={() => setView('chat')} role={user?.role} />
         ) : (
           <Chat
             sessionId={currentSessionId}
