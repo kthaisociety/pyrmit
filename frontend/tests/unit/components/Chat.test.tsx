@@ -748,8 +748,11 @@ describe('scrolling while an answer streams', () => {
     chat();
     await ask();
     push({ type: 'session_id', session_id: 's9' });
+    scrolled.mockClear();
     push({ type: 'response.output_text.delta', delta: 'The first part.' });
     await screen.findByText(/The first part/);
+    // The scroll runs in an effect after the text is in the DOM: let it run before the test scrolls
+    await waitFor(() => expect(scrolled).toHaveBeenCalled());
     return push;
   }
 
@@ -776,7 +779,7 @@ describe('scrolling while an answer streams', () => {
 
     await nextPart(push, 'The second part.');
 
-    expect(scrolled).toHaveBeenCalled();
+    await waitFor(() => expect(scrolled).toHaveBeenCalled());
   });
 
   it('follows again once the reader is back at the bottom', async () => {
@@ -788,7 +791,7 @@ describe('scrolling while an answer streams', () => {
 
     await nextPart(push, 'The third part.');
 
-    expect(scrolled).toHaveBeenCalled();
+    await waitFor(() => expect(scrolled).toHaveBeenCalled());
   });
 
   it('scrolls down to a question sent while scrolled up', async () => {
