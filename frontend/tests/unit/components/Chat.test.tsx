@@ -677,7 +677,7 @@ describe('typing while an answer is on its way', () => {
   });
 
   it('does not send the next question before the answer is done', async () => {
-    /** Send stays off and Enter does nothing until the answer is finished; the typed question is kept. */
+    /** Stop stands in for Send and Enter does nothing until the answer is finished; the typed question is kept. */
     let posts = 0;
     await streaming();
     server.use(http.post('*/api/chat/stream', () => {
@@ -687,7 +687,8 @@ describe('typing while an answer is on its way', () => {
 
     await userEvent.type(screen.getByPlaceholderText(INPUT), 'And in Uppsala?{Enter}');
 
-    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
     expect(posts).toBe(0);
     expect(screen.getByPlaceholderText(INPUT)).toHaveValue('And in Uppsala?');
   });
@@ -725,7 +726,8 @@ describe('typing while an answer is on its way', () => {
 
     await userEvent.type(screen.getByPlaceholderText(INPUT), 'And in Uppsala?');
 
-    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
   });
 });
 
@@ -746,8 +748,11 @@ describe('scrolling while an answer streams', () => {
     chat();
     await ask();
     push({ type: 'session_id', session_id: 's9' });
+    scrolled.mockClear();
     push({ type: 'response.output_text.delta', delta: 'The first part.' });
     await screen.findByText(/The first part/);
+    // The scroll runs in an effect after the text is in the DOM: let it run before the test scrolls
+    await waitFor(() => expect(scrolled).toHaveBeenCalled());
     return push;
   }
 
@@ -774,7 +779,7 @@ describe('scrolling while an answer streams', () => {
 
     await nextPart(push, 'The second part.');
 
-    expect(scrolled).toHaveBeenCalled();
+    await waitFor(() => expect(scrolled).toHaveBeenCalled());
   });
 
   it('follows again once the reader is back at the bottom', async () => {
@@ -786,7 +791,7 @@ describe('scrolling while an answer streams', () => {
 
     await nextPart(push, 'The third part.');
 
-    expect(scrolled).toHaveBeenCalled();
+    await waitFor(() => expect(scrolled).toHaveBeenCalled());
   });
 
   it('scrolls down to a question sent while scrolled up', async () => {
@@ -1324,5 +1329,232 @@ describe('retrying a check that could not run', () => {
     chat('s1');
 
     expect(await screen.findByRole('button', { name: 'Försök igen' })).toBeInTheDocument();
+  });
+});
+
+// --- message actions (AID-79) -----------------------------------------------------------------------------------------
+
+describe('answer actions', () => {
+  const PBL_URL = 'https://www.riksdagen.se/pbl#9-4';
+  const LINKED = {
+    stage: 'citations',
+    data: {
+      items: [
+        { n: 1, label: 'PBL, 9 kap. 4 §', chunks: [{ source: 'PBL', chunk_id: A, content: 'Bygglov krävs.', url: PBL_URL }] },
+        { n: 2, label: 'Ydre – Bygglovstaxa', chunks: [{ source: 'Ydre', chunk_id: B, content: 'Taxa.' }] },
+      ],
+    },
+  };
+  const BODY = `${HOUSE} [1]. ${FEE} [2].`;
+
+  function clipboard() {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    return writeText;
+  }
+
+  function ratings() {
+    const sent: unknown[] = [];
+    let status = 200;
+    server.use(http.put('*/api/chat/messages/:id/rating', async ({ request, params }) => {
+      const body = (await request.json()) as { rating: number | null };
+      sent.push({ id: Number(params.id), ...body });
+      return status === 200 ? HttpResponse.json({ id: Number(params.id), rating: body.rating })
+        : HttpResponse.json({ detail: 'Only a finished answer can be rated' }, { status });
+    }));
+    return { sent, refuse: (code: number) => { status = code; } };
+  }
+
+  function streams() {
+    const sent: { regenerate?: boolean; session_id?: string; messages: { role: string; content: string }[] }[] = [];
+    server.use(http.post('*/api/chat/stream', async ({ request }) => {
+      sent.push(await request.json() as (typeof sent)[number]);
+      return sse({ type: 'message_ids', user_message_id: 1, assistant_message_id: 9 },
+                 { type: 'response.output_text.delta', delta: 'A fresh answer.' },
+                 { type: 'response.completed' }, { type: 'done', session_id: 's1' });
+    }));
+    return sent;
+  }
+
+  it('copies the answer without its sources', async () => {
+    /** Copy puts the answer's text on the clipboard, citation numbers kept, source list left out. */
+    const writeText = clipboard();
+    history(answer(2, [LINKED]));
+    chat('s1');
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy to clipboard' }));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(BODY));
+  });
+
+  it('copies the answer with its sources, linked to their pages', async () => {
+    /** "Copy with sources" adds the numbered sources, each linked to its page when it has one. */
+    const writeText = clipboard();
+    history(answer(2, [LINKED]));
+    chat('s1');
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy with sources' }));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(
+      `${BODY}\n\n**Sources**\n- [1] [PBL, 9 kap. 4 §](${PBL_URL})\n- [2] Ydre – Bygglovstaxa`));
+  });
+
+  it('shows the saved rating of an answer', async () => {
+    /** A rating made earlier, on this device or another, comes back with the chat. */
+    history(answer(2, [CITATIONS], { rating: -1 }));
+    chat('s1');
+
+    expect(await screen.findByRole('button', { name: 'Bad answer' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Good answer' })).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('rates an answer, changes the rating and clears it', async () => {
+    /** Thumbs up, then down, then down again to clear: each is saved on the answer. */
+    const { sent } = ratings();
+    history(answer(2, [CITATIONS]));
+    chat('s1');
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Good answer' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Good answer' })).toHaveAttribute('aria-pressed', 'true'));
+    await userEvent.click(screen.getByRole('button', { name: 'Bad answer' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Bad answer' }));
+
+    await waitFor(() => expect(sent).toEqual([{ id: 2, rating: 1 }, { id: 2, rating: -1 }, { id: 2, rating: null }]));
+    expect(screen.getByRole('button', { name: 'Bad answer' })).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('takes the rating back when the server refuses it', async () => {
+    /** A refused rating does not stay on screen as if it were saved. */
+    ratings().refuse(409);
+    history(answer(2, [CITATIONS]));
+    chat('s1');
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Good answer' }));
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Good answer' })).toHaveAttribute('aria-pressed', 'false'));
+  });
+
+  it('does not offer to rate a failed answer', async () => {
+    history(answer(2, [], { status: 'error', content: 'Error: the model failed' }));
+    chat('s1');
+
+    await screen.findByText('Error: the model failed');
+    expect(screen.queryByRole('button', { name: 'Good answer' })).not.toBeInTheDocument();
+  });
+
+  it('regenerates the last answer in its place', async () => {
+    /** The last question is asked again, not saved twice, and the new answer replaces the old one. */
+    const sent = streams();
+    history(answer(2, [CITATIONS]));
+    chat('s1');
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Regenerate' }));
+
+    expect(await screen.findByText('A fresh answer.')).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(FEE))).not.toBeInTheDocument();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].regenerate).toBe(true);
+    expect(sent[0].session_id).toBe('s1');
+    expect(sent[0].messages.map((m) => m.content)).toEqual(['Do I need bygglov in Ydre?']);
+    expect(screen.getAllByText('Do I need bygglov in Ydre?')).toHaveLength(1);
+  });
+
+  it('offers to regenerate the last answer only', async () => {
+    history(answer(2, [CITATIONS]),
+            { id: 3, role: 'user', content: 'And the fee?', session_id: 's1', created_at: '2026-11-12T10:01:00Z' },
+            answer(4, [CITATIONS], { content: 'It is 12 000 kr.' }));
+    chat('s1');
+
+    await screen.findByText('It is 12 000 kr.');
+    expect(screen.getAllByRole('button', { name: 'Regenerate' })).toHaveLength(1);
+  });
+
+  it('shows Retry on a failed answer, which asks again in its place', async () => {
+    /** An answer that failed is retried with the same question. */
+    const sent = streams();
+    history(answer(2, [], { status: 'error', content: 'Error: the model failed' }));
+    chat('s1');
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByText('A fresh answer.')).toBeInTheDocument();
+    expect(sent[0].regenerate).toBe(true);
+  });
+
+  it('retries a refused question as a new one', async () => {
+    /** Nothing was saved for a refused question: Retry sends it again as a question, once. */
+    server.use(http.post('*/api/chat/stream', () =>
+      HttpResponse.json({ detail: 'No OpenRouter API key: add yours in Settings to chat.' }, { status: 400 }), { once: true }));
+    chat();
+    await ask();
+    await screen.findByText(/No OpenRouter API key/);
+    const sent = streams();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByText('A fresh answer.')).toBeInTheDocument();
+    expect(sent[0].regenerate).toBeUndefined();
+    expect(sent[0].messages.map((m) => m.content)).toEqual(['Do I need bygglov in Ydre?']);
+  });
+
+  it('stops the answer being written and keeps what it wrote', async () => {
+    /** Stop asks the server to stop the answer by its id; the partial text stays, marked as stopped. */
+    const stops: string[] = [];
+    server.use(http.post('*/api/chat/messages/:id/stop', ({ params }) => {
+      stops.push(String(params.id));
+      return HttpResponse.json({ id: Number(params.id), status: 'stopping' });
+    }));
+    const push = liveStream();
+    chat();
+    await ask();
+    push({ type: 'session_id', session_id: 's9' });
+    push({ type: 'message_ids', user_message_id: 6, assistant_message_id: 7 });
+    push({ type: 'response.output_text.delta', delta: 'The first part.' });
+    await screen.findByText(/The first part/);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    await waitFor(() => expect(stops).toEqual(['7']));
+    push({ type: 'stopped', session_id: 's9' });
+    push(null);
+
+    expect(await screen.findByText('Stopped')).toBeInTheDocument();
+    expect(screen.getByText(/The first part/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument();
+  });
+
+  it('stops an answer the server is still generating after the chat was reopened', async () => {
+    const stops: string[] = [];
+    server.use(http.post('*/api/chat/messages/:id/stop', ({ params }) => {
+      stops.push(String(params.id));
+      return HttpResponse.json({ id: Number(params.id), status: 'stopping' });
+    }));
+    history(answer(2, [], { status: 'streaming', content: '' }));
+    chat('s1');
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Stop' }));
+
+    await waitFor(() => expect(stops).toEqual(['2']));
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeDisabled();
+  });
+
+  it('exports the chat as a Markdown file with each answer\'s sources', async () => {
+    /** The whole conversation is downloaded as Markdown: questions, answers, numbered sources. No link is made. */
+    let file: Blob | null = null;
+    vi.stubGlobal('URL', Object.assign(URL, {
+      createObjectURL: (blob: Blob) => { file = blob; return 'blob:chat'; },
+      revokeObjectURL: () => {},
+    }));
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    history(answer(2, [LINKED]));
+    chat('s1');
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Export the chat as Markdown' }));
+
+    expect(clicked).toHaveBeenCalled();
+    const text = await file!.text();
+    expect(text).toBe('# Pyrmit chat\n\n## You\n\nDo I need bygglov in Ydre?\n\n## Pyrmit\n\n'
+      + `${BODY}\n\n**Sources**\n- [1] [PBL, 9 kap. 4 §](${PBL_URL})\n- [2] Ydre – Bygglovstaxa\n`);
+    clicked.mockRestore();
+    vi.unstubAllGlobals();
   });
 });
