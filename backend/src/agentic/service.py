@@ -165,6 +165,10 @@ class CitationNumberer:
         return self._render(text, final=True)
 
 
+class AgentStopped(Exception):
+    """Raised in the agent's thread at its next event once the stream reading it was closed (a stopped answer)."""
+
+
 def stream_agent(question: str, history: list[dict], record: Callable[..., None], sse: Callable[[dict], str],
                  flush: Callable[[], list[str]] = list, allow_ask: bool = True) -> Generator[str, None, dict]:
     """Yield SSE strings while the agent works, including the final answer as it streams (citations
@@ -174,13 +178,22 @@ def stream_agent(question: str, history: list[dict], record: Callable[..., None]
 
     `allow_ask=False` keeps the agent from asking the user again (the message answers its question).
     `flush` returns the pipeline events of the calls recorded so far: streamed (and so saved with the
-    message) as the agent goes, so someone reopening the chat mid-run sees its progress."""
+    message) as the agent goes, so someone reopening the chat mid-run sees its progress.
+
+    Closing the generator (the user stopped the answer, AID-79) also stops the agent's thread at its next event (a
+    tool call or result, a model turn, a piece of the answer), so it makes no further model calls."""
     from agentic.agent import OFF_TOPIC, run_agent
     from agentic.tools import resolve_cited
 
     tools = get_tools()
     events: queue.Queue = queue.Queue()
     outcome: dict = {}
+    stopped = threading.Event()
+
+    def on_event(event: dict) -> None:
+        if stopped.is_set():
+            raise AgentStopped
+        events.put(event)
 
     def worker() -> None:
         try:
@@ -189,7 +202,7 @@ def stream_agent(question: str, history: list[dict], record: Callable[..., None]
                 effort=os.getenv("AGENT_EFFORT", "medium").strip(),
                 explore_effort=os.getenv("AGENT_EXPLORE_EFFORT", "medium").strip() or None,
                 max_steps=int(os.getenv("AGENT_MAX_STEPS", "10")),
-                on_event=events.put, allow_ask=allow_ask,
+                on_event=on_event, allow_ask=allow_ask,
             )
         except Exception as exc:  # noqa: BLE001 - one failing case, call or item must not stop the run
             outcome["error"] = exc
@@ -208,25 +221,28 @@ def stream_agent(question: str, history: list[dict], record: Callable[..., None]
             answer += text
             yield sse({"type": "response.output_text.delta", "delta": text})
 
-    while (event := events.get()) is not None:
-        if event["type"] == "answer_delta":
-            if not answer:
-                yield sse({"type": "thinking", "label": "Writing the answer"})
-            yield from delta(numberer.feed(event["delta"]))
-        elif event["type"] in ("tool_call", "tool_result"):
-            yield sse({key: event[key] for key in ("type", "name", "input", "result", "chunks", "ms", "error") if key in event})
-        elif event["type"] == "llm_turn":
-            record(kind="llm", name=f"Agent turn {event['turn']}", model=event.get("model"),
-                   reasoning_effort=event.get("effort"), usage=event.get("usage"), duration_ms=event.get("ms"),
-                   output=event.get("summary"))
-            yield from flush()
-        elif event["type"] == "tool_done":
-            seen.extend(event.get("chunk_ids") or [])
-            # The image itself is not stored in the trace: the inspector re-renders it (/api/docs/tool-image)
-            record(kind="tool", name=f"{event['name']}({event.get('input', '')[:80]})", input=event.get("input"),
-                   output=event.get("output"), duration_ms=event.get("ms"), matches=event.get("chunks"),
-                   tool=event["name"], image=event.get("image", False))
-            yield from flush()
+    try:
+        while (event := events.get()) is not None:
+            if event["type"] == "answer_delta":
+                if not answer:
+                    yield sse({"type": "thinking", "label": "Writing the answer"})
+                yield from delta(numberer.feed(event["delta"]))
+            elif event["type"] in ("tool_call", "tool_result"):
+                yield sse({key: event[key] for key in ("type", "name", "input", "result", "chunks", "ms", "error") if key in event})
+            elif event["type"] == "llm_turn":
+                record(kind="llm", name=f"Agent turn {event['turn']}", model=event.get("model"),
+                       reasoning_effort=event.get("effort"), usage=event.get("usage"), duration_ms=event.get("ms"),
+                       output=event.get("summary"))
+                yield from flush()
+            elif event["type"] == "tool_done":
+                seen.extend(event.get("chunk_ids") or [])
+                # The image itself is not stored in the trace: the inspector re-renders it (/api/docs/tool-image)
+                record(kind="tool", name=f"{event['name']}({event.get('input', '')[:80]})", input=event.get("input"),
+                       output=event.get("output"), duration_ms=event.get("ms"), matches=event.get("chunks"),
+                       tool=event["name"], image=event.get("image", False))
+                yield from flush()
+    finally:
+        stopped.set()  # the run is over, or nobody reads it any more
     if "error" in outcome:
         raise outcome["error"]
 
