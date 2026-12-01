@@ -25,7 +25,7 @@ from db.database import SessionLocal, get_db
 from dependencies import get_current_user
 from agentic.agent import OFF_TOPIC
 from agentic.claim_check import check_claims
-from agentic.service import agent_enabled
+from agentic.service import AgentStopped, agent_enabled
 from localrag.service import SWEDISH_QUERY_SUFFIX, local_backend_enabled, retrieve as local_retrieve, split_rewrite
 from llm import (
     build_responses_input,
@@ -541,7 +541,8 @@ def chat_stream(
                         place = place_context(profile)
 
                     outcome = yield from stream_agent(question, history, record, _sse,
-                                                      flush=lambda: list(emit_calls()), allow_ask=not answered)
+                                                      flush=lambda: list(emit_calls()), allow_ask=not answered,
+                                                      stop=stop)
                     yield from emit_calls()
                     yield emit("retrieval", agent="law", query=original_content, embedding_ok=True,
                                matches=outcome["law_rows"])
@@ -827,6 +828,8 @@ def chat_stream(
                         accumulated += token
                         yield _sse({"type": "response.output_text.delta", "delta": token})
 
+            except AgentStopped:  # the user stopped the answer: no error, the worker saves it as "stopped"
+                return
             except Exception as e:
                 logger.error("Stream generation failed", exc_info=True)
                 yield _sse({"type": "error", "message": public_error(e)})

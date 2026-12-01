@@ -170,7 +170,8 @@ class AgentStopped(Exception):
 
 
 def stream_agent(question: str, history: list[dict], record: Callable[..., None], sse: Callable[[dict], str],
-                 flush: Callable[[], list[str]] = list, allow_ask: bool = True) -> Generator[str, None, dict]:
+                 flush: Callable[[], list[str]] = list, allow_ask: bool = True,
+                 stop: threading.Event | None = None) -> Generator[str, None, dict]:
     """Yield SSE strings while the agent works, including the final answer as it streams (citations
     already numbered); return {"answer", "law_rows", "local_rows", "sources", "citations", "questions", "offer_pin",
     "run"}. "questions" is the agent's question card, [{"question": str, "options": [str]}] (options empty for an open
@@ -180,8 +181,9 @@ def stream_agent(question: str, history: list[dict], record: Callable[..., None]
     `flush` returns the pipeline events of the calls recorded so far: streamed (and so saved with the
     message) as the agent goes, so someone reopening the chat mid-run sees its progress.
 
-    Closing the generator (the user stopped the answer, AID-79) also stops the agent's thread at its next event (a
-    tool call or result, a model turn, a piece of the answer), so it makes no further model calls."""
+    A stopped answer (AID-79) stops the agent's thread at its next event (a tool call or result, a model turn, a piece
+    of the answer), so it starts no further model call: once `stop` is set, without waiting for the reader to see an
+    event, or once the generator is closed."""
     from agentic.agent import OFF_TOPIC, run_agent
     from agentic.tools import resolve_cited
 
@@ -191,7 +193,8 @@ def stream_agent(question: str, history: list[dict], record: Callable[..., None]
     stopped = threading.Event()
 
     def on_event(event: dict) -> None:
-        if stopped.is_set():
+        # The reader may be blocked waiting for this very event: `stop` is checked here, not only by the reader
+        if stopped.is_set() or (stop is not None and stop.is_set()):
             raise AgentStopped
         events.put(event)
 

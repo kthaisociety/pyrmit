@@ -371,3 +371,68 @@ def test_another_users_answer_cannot_be_regenerated(app):
         db.commit()
     assert regenerate(app, "s2").status_code == 404
     assert len(messages(app, "s2")) == 2
+
+
+def test_a_stop_reaches_the_agent_while_its_reader_waits(monkeypatch):
+    """The reader is blocked waiting for the agent's next event (a tool call running, a model turn): the stop flag
+    still fails the agent at that event, so it starts no new model turn."""
+    from types import SimpleNamespace
+
+    stop, reached, finished = threading.Event(), [], threading.Event()
+
+    def run_agent(*args, on_event, **kwargs):
+        try:
+            on_event({"type": "tool_call", "name": "search", "input": "{}"})
+            assert stop.wait(5)  # the tool runs while the user stops the answer
+            on_event({"type": "tool_result", "name": "search", "result": "", "chunks": 0, "ms": 1})
+            reached.append("a new model turn")
+            return AgentRun(answer="Svar.")
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(agentic.agent, "run_agent", run_agent)
+    monkeypatch.setattr(agentic.service, "get_tools", lambda: SimpleNamespace(get_chunk=lambda chunk_id: None))
+    stream = agentic.service.stream_agent("q", [], lambda **call: None, json.dumps, stop=stop)
+    next(stream)
+    raised = []
+
+    def wait_for_the_next_event():
+        try:
+            next(stream, None)
+        except agentic.service.AgentStopped:
+            raised.append(True)
+
+    waiting = threading.Thread(target=wait_for_the_next_event, daemon=True)
+    waiting.start()
+    stop.set()
+    assert finished.wait(5)
+    waiting.join(5)
+    assert reached == []
+    assert raised == [True]
+
+
+def test_an_agent_answer_stopped_mid_tool_call_is_saved_as_stopped(app, monkeypatch, caplog):
+    """The agent fails with AgentStopped at its next event: the answer is "stopped", not an error, and no failure is
+    logged."""
+    def stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None):
+        yield sse({"type": "tool_call", "name": "search", "input": "{}"})
+        assert stop.wait(10)
+        raise agentic.service.AgentStopped
+
+    monkeypatch.setattr(chat, "agent_enabled", lambda: True)
+    monkeypatch.setattr(agentic.service, "stream_agent", stream_agent)
+    result = {}
+    asking = threading.Thread(target=lambda: result.update(events=ask(app)))
+    asking.start()
+    deadline = time.time() + 10
+    while time.time() < deadline and not (messages(app) and messages(app)[-1].role == "assistant"):
+        time.sleep(0.05)
+    answer_id = messages(app)[-1].id
+    time.sleep(0.3)  # the tool call is under way
+    assert app.client.post(f"/api/chat/messages/{answer_id}/stop").json()["status"] == "stopping"
+    asking.join(15)
+    message = wait_until_finished(app, answer_id)
+    assert message.status == "stopped"
+    assert [e["type"] for e in result["events"]][-1] == "stopped"
+    assert "error" not in [e["type"] for e in result["events"]]
+    assert "Stream generation failed" not in caplog.text
