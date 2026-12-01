@@ -292,12 +292,16 @@ def mode_ok(case: dict, mode: str | None) -> bool:
     return mode in (case.get("modes") or [case.get("task", "verdict")])
 
 
-def grade_answer(case: dict, answer: str, tools, judge_model: str, seen=()) -> dict:
+def grade_answer(case: dict, answer: str, tools, judge_model: str, seen=(), place: str | None = None) -> dict:
     """The task-dependent scores of one answer (LLM judge + string matching), as stored in a result row.
 
     Every row also carries `lang` (the case's language), `language_ok` (answer_language_ok) and `quotes_ok`
-    (quotes_verbatim against the text of the chunks the answer cites)."""
-    grade = judge(case, answer, judge_model, cited_sources(answer, tools, seen))
+    (quotes_verbatim against the text of the chunks the answer cites). `place` is the pinned place's registry data as
+    the agent got it: the judge sees it beside the cited sources, as the claim check does (claim_support)."""
+    sources = cited_sources(answer, tools, seen)
+    if place:
+        sources = f"Pinned place data the assistant was given:\n{place}\n\n{sources}"
+    grade = judge(case, answer, judge_model, sources)
     scores = grade.get("points") or []
     scores = (list(scores) + [0] * len(case["key_points"]))[:len(case["key_points"])]  # judge returned too few / many
     row = {

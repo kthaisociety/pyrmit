@@ -27,3 +27,18 @@ def test_the_summary_route_serves_the_studies_to_staff_only(monkeypatch):
     assert TestClient(app).get("/api/benchmark/summary").json() == {"studies": [{"key": "rag-vs-agent"}]}
     app.dependency_overrides[get_current_user] = lambda: models.User(id="u", email="u@kth.se", role="user")
     assert TestClient(app).get("/api/benchmark/summary").status_code == 403
+
+
+def test_the_uppsala_study_route_serves_the_built_file_to_staff_only(monkeypatch, tmp_path):
+    import agentic.uppsala_study
+
+    study = tmp_path / "uppsala-study.json"
+    monkeypatch.setattr(agentic.uppsala_study, "STUDY_PATH", study)
+    app = FastAPI()
+    app.include_router(benchmark.router, prefix="/api")
+    app.dependency_overrides[get_current_user] = lambda: models.User(id="d", email="d@kth.se", role="developer")
+    assert TestClient(app).get("/api/benchmark/uppsala").status_code == 404  # not built yet
+    study.write_text('{"kommun": {"name": "Uppsala"}, "answers": 3}', encoding="utf-8")
+    assert TestClient(app).get("/api/benchmark/uppsala").json() == {"kommun": {"name": "Uppsala"}, "answers": 3}
+    app.dependency_overrides[get_current_user] = lambda: models.User(id="u", email="u@kth.se", role="user")
+    assert TestClient(app).get("/api/benchmark/uppsala").status_code == 403
