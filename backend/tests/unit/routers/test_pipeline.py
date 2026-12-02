@@ -405,6 +405,12 @@ def test_a_failure_without_a_message_is_named_by_its_type(api):
     assert api.run_to_the_end()["message"] == "RuntimeError"
 
 
+def test_a_thread_stopped_by_more_than_an_exception_still_leaves_the_run_failed(api):
+    """A run is never left "running" for good, which would refuse every later start."""
+    refuse_the_client(api, lambda api_key: SystemExit())
+    assert api.run_to_the_end()["status"] == "failed"
+
+
 def test_the_failure_message_says_what_went_wrong(api):
     """The error's own words reach the page."""
     refuse_the_client(api, lambda api_key: RuntimeError("the provider is down"))

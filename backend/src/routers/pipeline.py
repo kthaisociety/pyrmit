@@ -654,6 +654,9 @@ def _run_search_test(chunk_count: int, user_key: str | None) -> None:
         except Exception as error:
             logger.exception("Search test failed")
             _update_search_test(status="failed", message=llm.public_error(error) or type(error).__name__)
+        except BaseException as error:  # a thread must not leave the run "running" for good
+            logger.exception("Search test stopped")
+            _update_search_test(status="failed", message=type(error).__name__)
         else:
             _update_search_test(status="done", result=result)
 

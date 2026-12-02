@@ -106,6 +106,9 @@ class QuestionNotWritten(RuntimeError):
         self.reason = reason
 
 
+_GIVE_UP_AFTER = 5  # skipped chunks, with no question written yet, after which a run stops: the model is not answering
+
+
 class NoQuestionsWritten(RuntimeError):
     """Every sampled chunk was skipped, so the run has nothing to report. The message is for the page: it names the
     reason of the last failure, such as an OpenRouter key without credits."""
@@ -472,7 +475,8 @@ def run_search_test(retriever: "DiskRetriever | LocalRetriever", client: "OpenAI
 
     A chunk whose natural question cannot be written (QuestionNotWritten) is skipped, its reference questions too, and
     counted; the run goes on. When every sampled chunk is skipped there is nothing to report: NoQuestionsWritten is
-    raised, naming the last failure's reason, so a key without credits is not shown as an empty result.
+    raised, naming the last failure's reason, so a key without credits is not shown as an empty result. The run does
+    not wait for the rest: after _GIVE_UP_AFTER skipped chunks and no question written yet, it stops the same way.
 
     `on_progress(sampled, chunks_done, questions_done)` is called after the draw, after each question searched and
     after each chunk finished or skipped, so its last call has chunks_done equal to sampled.
@@ -497,6 +501,9 @@ def run_search_test(retriever: "DiskRetriever | LocalRetriever", client: "OpenAI
         except QuestionNotWritten as error:
             skipped += 1
             last_reason = error.reason
+            if not searched and skipped == _GIVE_UP_AFTER < len(chunks):
+                raise NoQuestionsWritten(f"No question could be written for the first {skipped} of the {len(chunks)} "
+                                         f"sampled chunks, so the run stopped. {last_reason}".strip()) from error
         else:
             for question in (Question(natural, "natural"), *reference_questions(chunk, rng)):
                 searched.append((question, chunk, search_question(retriever, question, chunk)))

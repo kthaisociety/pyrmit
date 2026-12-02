@@ -777,6 +777,20 @@ def test_a_run_whose_requests_all_fail_gives_the_reason_of_the_failure():
         run(two_chunk_corpus(), FakeModel(refuse))
 
 
+def test_a_run_whose_model_answers_nothing_stops_after_a_few_chunks():
+    """A model that fails every request is not asked for all the chunks: the run stops and says so."""
+    asked = []
+
+    def refuse(request):
+        asked.append(request)
+        raise RuntimeError("Payment required: no credits left")
+
+    corpus = FakeCorpus([plan_chunk(str(number), text=f"Kragsta {number}:1 får bebyggas.") for number in range(12)])
+    with pytest.raises(search_modes.NoQuestionsWritten, match="first 5 of the 12 sampled chunks.*no credits left"):
+        search_modes.run_search_test(corpus, FakeModel(refuse), "test/model", 12, rng=random.Random(1))
+    assert len(asked) == 5
+
+
 def test_progress_starts_at_the_draw():
     """The first report has the chunks drawn and nothing done."""
     assert progress_of()[0] == (2, 0, 0)
