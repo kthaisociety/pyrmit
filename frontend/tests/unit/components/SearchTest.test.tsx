@@ -495,7 +495,7 @@ describe('the result of a search test', () => {
     },
   );
 
-  it.each([['Question tokens', ['pbl', '9:6 (discarded)']], ['Chunk tokens', ['bygglov', 'nybygg']]])(
+  it.each([['Keyword tokens (question)', ['pbl', '9:6 (discarded)']], ['Keyword tokens (chunk)', ['bygglov', 'nybygg']]])(
     'lists the %s of a miss, the discarded ones marked',
     async (name, expected) => {
       const list = within(await firstMiss()).getByRole('list', { name });

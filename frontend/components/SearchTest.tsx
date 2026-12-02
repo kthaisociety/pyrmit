@@ -194,10 +194,10 @@ function Miss({ miss }: { miss: SearchTestMiss }) {
         })}
       </div>
       <Tokens
-        name="Question tokens"
+        name="Keyword tokens (question)"
         tokens={miss.question_tokens.map(({ token, searched }) => ({ text: token, searched }))}
       />
-      <Tokens name="Chunk tokens" tokens={miss.chunk_tokens.map((text) => ({ text, searched: true }))} />
+      <Tokens name="Keyword tokens (chunk)" tokens={miss.chunk_tokens.map((text) => ({ text, searched: true }))} />
     </li>
   );
 }
@@ -325,7 +325,7 @@ function useSearchTestRun() {
  * - a list named "Misses", one item per miss, everything shown without a click: the question; the sampled chunk's
  *   source and text; per mode a group named "Semantic", "Keyword" or "Hybrid" with "rank <n>", "not in the top 10"
  *   or "could not run" (the mode is not in the miss's ranks) and the sources of its top results; a list named
- *   "Question tokens" where a discarded token reads "<token> (discarded)"; and a list named "Chunk tokens".
+ *   "Keyword tokens (question)" where a discarded token reads "<token> (discarded)"; and a list named "Keyword tokens (chunk)".
  *   "No misses." instead of the list when there are none.
  */
 export default function SearchTest(): ReactElement {
