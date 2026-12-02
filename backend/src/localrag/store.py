@@ -23,7 +23,7 @@ import numpy as np
 
 from corpus.common import CHUNKS_PATH, REQUIRED_LABELS, missing_labels, read_jsonl
 from embeddings import Embedder
-from localrag.analyzer import SWEDISH_STOPWORDS, analyze
+from localrag.analyzer import SWEDISH_STOPWORDS, analyze, is_keyword_term
 from localrag.gazetteer import detect_kommuner
 from localrag.index import INDEX_DIR, VectorStore, chunk_text, load_model_config
 from localrag.retriever import RRF_K, Hit
@@ -307,7 +307,7 @@ class DiskStore:
 
     def bm25_top(self, query: str, pool: str, kommuner: list[str] | None, n: int, doc_types: list[str] | None = None,
                  title_contains: str | None = None) -> list[int]:
-        tokens = [t for t in dict.fromkeys(analyze(query, "stem")) if t.isalnum()]
+        tokens = [t for t in dict.fromkeys(analyze(query, "stem")) if is_keyword_term(t)]
         if not tokens:
             return []
         terms = " OR ".join(f'"{t}"' for t in tokens)

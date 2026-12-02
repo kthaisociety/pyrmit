@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import { authFetch } from '@/lib/auth';
 import { compactNumber, formatNumber } from '@/lib/corpus';
+import { isStaff, type Role } from '@/lib/roles';
+import SearchTest from '@/components/SearchTest';
 
 // Pipeline view: how the searchable corpus is built and how well each step works, written for a reader without the
 // project's context. Progressive: a strip of the steps, then one card per step (status + key numbers); opening a
@@ -37,6 +39,8 @@ interface Section {
   meter?: { value: number; total: number; label: string };
   checks?: CheckLine[];
   examples?: string[];
+  // The section that holds the search test (components/SearchTest), shown inside it once the section is open
+  search_test?: boolean;
 }
 interface Step {
   id: string;
@@ -232,7 +236,7 @@ function Checks({ checks }: { checks: CheckLine[] }) {
   );
 }
 
-function SectionView({ section }: { section: Section }) {
+function SectionView({ section, staff }: { section: Section; staff: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="border-t border-zinc-100 dark:border-zinc-800">
@@ -266,13 +270,19 @@ function SectionView({ section }: { section: Section }) {
               {section.examples.map((example) => <li key={example}>{example}</li>)}
             </ul>
           )}
+          {section.search_test && staff && <SearchTest />}
         </div>
       )}
     </div>
   );
 }
 
-function StepCard({ step, open, onToggle }: { step: Step; open: boolean; onToggle: () => void }) {
+function StepCard({ step, open, onToggle, staff }: {
+  step: Step;
+  open: boolean;
+  onToggle: () => void;
+  staff: boolean; // owners and developers see the search test in the section marked for it
+}) {
   return (
     <section id={`step-${step.id}`} className="scroll-mt-4 rounded-xl border border-zinc-200 dark:border-zinc-800">
       <button onClick={onToggle} className="flex w-full items-center gap-3 px-4 pt-3 text-left">
@@ -300,7 +310,9 @@ function StepCard({ step, open, onToggle }: { step: Step; open: boolean; onToggl
                 <p>{step.measure}</p>
               </div>
             </div>
-            <div>{step.sections.map((section) => <SectionView key={section.title} section={section} />)}</div>
+            <div>
+              {step.sections.map((section) => <SectionView key={section.title} section={section} staff={staff} />)}
+            </div>
           </div>
         ) : (
           <button onClick={onToggle} className="text-xs text-blue-600 hover:underline dark:text-blue-400">
@@ -345,7 +357,16 @@ function FlowStrip({ steps, onSelect }: { steps: Step[]; onSelect: (id: string) 
   );
 }
 
-export default function PipelineBrowser({ onBack }: { onBack: () => void }) {
+/**
+ * The Pipeline view: the steps that build the corpus, each with its measures, as GET /api/pipeline gives them.
+ * `onBack` returns to the chat.
+ */
+export default function PipelineBrowser({ onBack, role }: {
+  onBack: () => void;
+  // The signed-in user's role, passed by the main page. Owners and developers get the search test (issue #124) in the
+  // section marked search_test; anyone else, or no role, gets none, and nothing is asked of its routes
+  role?: Role;
+}) {
   const [steps, setSteps] = useState<Step[] | null>(null);
   // What running the whole pipeline takes: shown after the steps, outside the strip and unnumbered
   const [costs, setCosts] = useState<Step | null>(null);
@@ -355,6 +376,7 @@ export default function PipelineBrowser({ onBack }: { onBack: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [glossary, setGlossary] = useState(false);
+  const staff = isStaff({ role });
 
   const fetchSteps = () =>
     authFetch('/api/pipeline')
@@ -428,12 +450,12 @@ export default function PipelineBrowser({ onBack }: { onBack: () => void }) {
             <>
               <FlowStrip steps={steps} onSelect={select} />
               {steps.map((step) => (
-                <StepCard key={step.id} step={step} open={open.has(step.id)} onToggle={() => toggle(step.id)} />
+                <StepCard key={step.id} step={step} open={open.has(step.id)} onToggle={() => toggle(step.id)} staff={staff} />
               ))}
               {costs && (
                 <>
                   <h2 className="pt-2 text-base font-semibold text-zinc-900 dark:text-zinc-100">Running the whole pipeline</h2>
-                  <StepCard step={costs} open={open.has(costs.id)} onToggle={() => toggle(costs.id)} />
+                  <StepCard step={costs} open={open.has(costs.id)} onToggle={() => toggle(costs.id)} staff={staff} />
                 </>
               )}
               <section className="rounded-xl border border-zinc-200 dark:border-zinc-800">

@@ -202,6 +202,13 @@ One line per plan source, kept up to date across fetch runs: fetched or not and 
 **Review mode**:
 A switch on the map panel, off by default, for checking the plan layers and their documents by eye. Zoomed out it colours every kommun by whether it has plan polygons; zoomed in to about a kommun it draws the polygons in view coloured by **Match level** (link, akt, name, none), and a click on one shows its aktbeteckning, name and match level. Layers the **Coverage report** flags as doubtful are drawn like any other.
 
+**Search test**:
+A run an owner or developer starts in the Pipeline view: chunks are drawn from the corpus the chat reads, a question is searched for each in semantic, keyword and hybrid mode, and a question counts as found when its chunk comes back in the top 10 (else a miss). Only the latest run is kept, until the backend restarts.
+_Avoid_: retrieval evaluation (the offline one on hand-labelled questions), benchmark
+
+**Reference question**:
+A **Search test** question that is a bare reference to its chunk (a statute section, a property label or a plan identifier), written without a model, one per spelling. The other kind is the natural question, which a model writes.
+
 ## Relationships
 
 - A **Detaljplan** goes through **Ingestion**: PDF to **OCR Markdown**, then **Document chunks**, each with an **Embedding**.
