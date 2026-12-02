@@ -318,7 +318,8 @@ def search_question(retriever: "DiskRetriever | LocalRetriever", question: Quest
     says whether the one opening the section (its text starts with the section number, "6 §") is among the 10.
 
     When the question cannot be embedded, semantic and hybrid are None (they could not run) and keyword is still
-    searched. Raises CorpusUnavailable when the corpus cannot be read.
+    searched. A retriever with no keyword index (an in-memory one built for dense search) cannot run keyword or
+    hybrid: both are None and semantic is still searched. Raises CorpusUnavailable when the corpus cannot be read.
     """
     law = chunk["kind"] == "law"
     pool, kommuner = ("law", [_NO_KOMMUN]) if law else ("local", [chunk["kommun_code"]])
@@ -333,6 +334,8 @@ def search_question(retriever: "DiskRetriever | LocalRetriever", question: Quest
 
     results: dict[SearchMode, ModeResult | None] = dict.fromkeys(_SEARCH_MODES)
     for mode in _KEYWORD_FIRST:
+        if mode != "semantic" and not retriever.bm25:
+            continue  # no keyword index loaded: keyword and hybrid could not run
         try:
             found = _search_unless_unembeddable(search, mode, retriever, question.text)
         except Exception as error:

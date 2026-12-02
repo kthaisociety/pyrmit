@@ -466,7 +466,20 @@ def test_an_in_memory_corpus_without_the_stem_index_is_searched_with_the_one_it_
     assert found["keyword"].rank == 1
 
 
-HEAD = law_chunk("head", text="6 § Bygglov krävs för nybyggnad.")
+def test_an_in_memory_corpus_without_a_keyword_index_runs_semantic_search_only(memory_corpus):
+    """A retriever built for dense search has no BM25 index: keyword and hybrid could not run, the run goes on."""
+    corpus, target = two_plans_without_keyword_index(memory_corpus)
+    found = search_modes.search_question(corpus, natural("byggnadsarea"), target)
+    assert (found["keyword"], found["hybrid"], found["semantic"].rank) == (None, None, 1)
+
+
+def two_plans_without_keyword_index(memory_corpus):
+    target, other = plan_chunk("target"), plan_chunk("other", text="Nockhöjden är högst nio meter.")
+    corpus = memory_corpus({"target": [1.0, 0.0], "other": [0.6, 0.8]}, [target, other], bm25_modes=())
+    return corpus, target
+
+
+HEAD =law_chunk("head", text="6 § Bygglov krävs för nybyggnad.")
 LATER = law_chunk("later", text="Det gäller även tillbyggnad.")
 
 
