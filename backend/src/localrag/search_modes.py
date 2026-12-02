@@ -98,7 +98,17 @@ class CorpusUnavailable(RuntimeError):
 
 
 class QuestionNotWritten(RuntimeError):
-    """The model gave no question for a chunk: the run skips that chunk and counts it."""
+    """The model gave no question for a chunk: the run skips that chunk and counts it. `reason` says why, for the
+    page: the request's error with the API keys removed (llm.public_error), or that the model answered nothing."""
+
+    def __init__(self, message: str, reason: str = ""):
+        super().__init__(message)
+        self.reason = reason
+
+
+class NoQuestionsWritten(RuntimeError):
+    """Every sampled chunk was skipped, so the run has nothing to report. The message is for the page: it names the
+    reason of the last failure, such as an OpenRouter key without credits."""
 
 
 @dataclass(frozen=True)
@@ -214,18 +224,20 @@ def write_natural_question(chunk: dict, client: "OpenAI", model: str) -> str:
     llm.get_openai_client(), so the request runs on the key in force when it was made (llm.openrouter_key); `model`
     is the resolved model name. One model request per call.
 
-    Returns the question on one line, without surrounding whitespace, never empty. Raises QuestionNotWritten when the
-    request fails or the model answers with nothing.
+    Returns the question on one line, without surrounding whitespace, never empty. Raises QuestionNotWritten (with
+    its `reason`) when the request fails or the model answers with nothing.
     """
     try:
         response = create_chat_completion(client, model=model, instructions=_QUESTION_INSTRUCTIONS,
                                           input=chunk_text(chunk), name="search-test.question")
         question = " ".join(get_response_output_text(response).split())
     except Exception as error:
-        logger.warning("Search test: no question for chunk %s: %s", chunk.get("chunk_id"), public_error(error))
-        raise QuestionNotWritten(f"The request for chunk {chunk.get('chunk_id')} failed") from error
+        reason = public_error(error) or type(error).__name__
+        logger.warning("Search test: no question for chunk %s: %s", chunk.get("chunk_id"), reason)
+        raise QuestionNotWritten(f"The request for chunk {chunk.get('chunk_id')} failed", reason) from error
     if not question:
-        raise QuestionNotWritten(f"The model answered with nothing for chunk {chunk.get('chunk_id')}")
+        raise QuestionNotWritten(f"The model answered with nothing for chunk {chunk.get('chunk_id')}",
+                                 "The model answered with nothing.")
     return question
 
 
@@ -459,7 +471,8 @@ def run_search_test(retriever: "DiskRetriever | LocalRetriever", client: "OpenAI
     (search_question), and return the report (build_report).
 
     A chunk whose natural question cannot be written (QuestionNotWritten) is skipped, its reference questions too, and
-    counted; the run goes on.
+    counted; the run goes on. When every sampled chunk is skipped there is nothing to report: NoQuestionsWritten is
+    raised, naming the last failure's reason, so a key without credits is not shown as an empty result.
 
     `on_progress(sampled, chunks_done, questions_done)` is called after the draw, after each question searched and
     after each chunk finished or skipped, so its last call has chunks_done equal to sampled.
@@ -471,6 +484,7 @@ def run_search_test(retriever: "DiskRetriever | LocalRetriever", client: "OpenAI
     chunks = sample_chunks(retriever, count, rng)
     searched: list[tuple[Question, dict, dict[SearchMode, ModeResult | None]]] = []
     skipped = 0
+    last_reason = ""
 
     def progress(chunks_done: int) -> None:
         if on_progress is not None:
@@ -480,11 +494,15 @@ def run_search_test(retriever: "DiskRetriever | LocalRetriever", client: "OpenAI
     for done, chunk in enumerate(chunks):
         try:
             natural = write_natural_question(chunk, client, model)
-        except QuestionNotWritten:
+        except QuestionNotWritten as error:
             skipped += 1
+            last_reason = error.reason
         else:
             for question in (Question(natural, "natural"), *reference_questions(chunk, rng)):
                 searched.append((question, chunk, search_question(retriever, question, chunk)))
                 progress(done)
         progress(done + 1)
+    if chunks and skipped == len(chunks):
+        raise NoQuestionsWritten(f"No question could be written for any of the {len(chunks)} sampled chunks. "
+                                 f"{last_reason}".strip())
     return build_report(searched, skipped)

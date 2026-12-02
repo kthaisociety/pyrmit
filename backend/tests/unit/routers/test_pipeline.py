@@ -458,6 +458,16 @@ def test_the_result_of_a_run_counts_its_skipped_chunks(api):
     assert (run_state["status"], run_state["result"]["skipped"]) == ("done", 1)
 
 
+def test_a_run_whose_every_request_fails_ends_failed_with_the_reason(api):
+    """A bad key or no credits is shown as the reason, not as a finished run with an empty table."""
+    def refuse(request):
+        raise RuntimeError("Payment required: no credits left")
+
+    api.model.answer = refuse
+    run_state = api.run_to_the_end()
+    assert (run_state["status"], run_state["result"], "no credits left" in run_state["message"]) == ("failed", None, True)
+
+
 def test_the_snapshot_command_writes_the_page_with_its_build_date(local_corpus, tmp_path, monkeypatch):
     """`python -m routers.pipeline --snapshot` saves the page of this corpus, marked as a snapshot of it."""
     target = tmp_path / "pipeline-national.json"

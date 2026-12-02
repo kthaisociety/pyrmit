@@ -762,10 +762,19 @@ def test_a_chunk_without_a_natural_question_is_skipped_whole_and_counted():
     assert (report.skipped, totals(report)) == (1, {"natural": 1, "statute": 4})
 
 
-def test_a_run_that_could_write_no_question_still_ends_with_a_result():
-    """Every chunk skipped is a result with nothing searched."""
-    report = run(two_chunk_corpus(), FakeModel(lambda request: ""))
-    assert (report.skipped, report.rows) == (2, [])
+def test_a_run_that_could_write_no_question_fails_instead_of_showing_an_empty_table():
+    """Every chunk skipped leaves nothing to report: the run fails and says why, as a model that answers nothing."""
+    with pytest.raises(search_modes.NoQuestionsWritten, match="any of the 2 sampled chunks. The model answered with nothing"):
+        run(two_chunk_corpus(), FakeModel(lambda request: ""))
+
+
+def test_a_run_whose_requests_all_fail_gives_the_reason_of_the_failure():
+    """A key without credits reaches the user as its message, not as an empty table."""
+    def refuse(request):
+        raise RuntimeError("Payment required: no credits left")
+
+    with pytest.raises(search_modes.NoQuestionsWritten, match="no credits left"):
+        run(two_chunk_corpus(), FakeModel(refuse))
 
 
 def test_progress_starts_at_the_draw():
