@@ -621,6 +621,19 @@ def test_a_public_view_named_chunks_that_is_not_the_corpus_stays():
 
 # --- a smaller corpus: some kommuner and the laws -----------------------------------------------------------------
 
+class RecordingCursor:
+    """The cursor _copy_range writes to: keeps the SQL it ran and the rows it copied."""
+
+    def __init__(self):
+        self.sql, self.copied = [], []
+
+    def execute(self, sql, params=None):
+        self.sql.append(sql)
+
+    def copy_expert(self, sql, buffer):
+        self.copied.extend(csv.reader(buffer))
+
+
 def test_kommun_scope_keeps_the_kommuner_and_the_laws():
     lite = lite_store(COLUMNS, [labelled_row("u", kommun_code="0380"), labelled_row("s", kommun_code="0180"),
                                 labelled_row("g", kommun_code="1480"), labelled_row("law", kommun_code=None)])
