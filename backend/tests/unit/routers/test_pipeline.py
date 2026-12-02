@@ -379,7 +379,16 @@ def test_a_corpus_that_cannot_be_opened_fails_the_run_with_a_message(api):
         raise FileNotFoundError("no store")
 
     api.monkeypatch.setattr(service, "get_retriever", unopenable)
-    assert api.run_to_the_end()["message"] == "The corpus cannot be read: no store"
+    assert api.run_to_the_end()["message"] == "The corpus cannot be read. The backend log has the reason."
+
+
+def test_a_corpus_failure_never_shows_the_drivers_text_on_the_page(api):
+    """Host, user and SQL of a database error stay in the log."""
+    def unopenable():
+        raise ConnectionError('connection to server at "db.internal" (10.0.0.5) failed: password for "pyrmit"')
+
+    api.monkeypatch.setattr(service, "get_retriever", unopenable)
+    assert "db.internal" not in api.run_to_the_end()["message"]
 
 
 def refuse_the_client(api, error):

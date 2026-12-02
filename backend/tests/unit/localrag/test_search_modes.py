@@ -74,6 +74,13 @@ def test_an_empty_or_unreachable_corpus_stops_the_draw(corpus):
         search_modes.sample_chunks(corpus, 4)
 
 
+@pytest.mark.parametrize("count", [0, -1])
+def test_a_draw_of_no_chunks_is_refused(count):
+    """A count below 1 is a mistake, not an empty draw."""
+    with pytest.raises(ValueError, match="at least 1"):
+        search_modes.sample_chunks(FakeCorpus(LAWS + PLANS), count)
+
+
 @pytest.fixture
 def disk_corpus(tmp_path, monkeypatch):
     """A real disk store of three statute and three municipal chunks, built in a temporary folder."""
@@ -261,9 +268,11 @@ def test_a_property_label_on_the_line_after_its_name_counts():
 @pytest.mark.parametrize("text", [
     "Plankarta i skala 1:1000.", "Skala 1:500 (A1)", "Mötet börjar kl. 18:30.", "Enligt PBL 4:2 krävs detaljplan.",
     "Miljöbalken 7:15 gäller.", "Se Plankarta 1:1000.", "Boverket 2010:900 ändras.", "marken ligger 5:2 meter bort.",
-    "Zon A 1:2 berörs.", "Samråd Vallentuna 13:00.",
+    "Zon A 1:2 berörs.", "Samråd Vallentuna 13:00.", "Lutning 1:3 på släntlutning.", "Taklutning 1:3 tillåts.",
+    "Släntlutning 1:2 gäller.", "Förhållandet 1:4 mellan höjd och bredd.",
 ], ids=["lowercase scale", "scale", "time word", "law short name", "law name ending", "map ending",
-        "statute number", "lowercase word", "single letter", "time"])
+        "statute number", "lowercase word", "single letter", "time", "slope", "roof slope", "embankment slope",
+        "ratio"])
 def test_scales_times_and_law_references_are_not_property_labels(text):
     """Only a number written after a property name counts."""
     assert references(plan_chunk("a", text=text)) == []

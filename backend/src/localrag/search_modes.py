@@ -77,9 +77,11 @@ _NOT_PROPERTY_NAMES = {
     "bilaga", "figur", "tabell", "karta", "sida", "sidan", "etapp", "version", "utsnitt", "ritning",
     "bl", "bs", "bbr", "rf", "tf", "ml", "nvl", "vl",
 } | set(_LAW_ABBREVIATIONS)
-# "Miljöbalken 7:15" is a statute reference, "Plankarta 1:1000" a scale, "Måndag 13:30" a time
+# "Miljöbalken 7:15" is a statute reference, "Plankarta 1:1000" a scale, "Måndag 13:30" a time, "Taklutning 1:3" a
+# slope ("lutning" also ends "släntlutning", "vägens lutning" is a lowercase word anyway)
 _NOT_PROPERTY_ENDINGS = ("lag", "lagen", "balk", "balken", "förordning", "förordningen", "stadga", "stadgan",
-                         "skala", "skalan", "karta", "kartan", "dag", "dagar")
+                         "skala", "skalan", "karta", "kartan", "dag", "dagar", "lutning", "lutningen",
+                         "förhållande", "förhållandet")
 _SFS_NUMBER = re.compile(r"(?:1[6-9]|20)\d\d:")  # "2010:900" is a statute number
 _PLAN_ID = re.compile(r"(?<!\w)(?:DP|P)[^\S\n]?((?:1[6-9]|20)\d\d[/-]\d+)(?![\w/-])", re.IGNORECASE)
 
@@ -89,8 +91,10 @@ class CorpusUnavailable(RuntimeError):
 
     @classmethod
     def unreadable(cls, error: Exception) -> "CorpusUnavailable":
-        """The failure of a corpus that cannot be read because of `error`."""
-        return cls(f"The corpus cannot be read: {error}")
+        """The failure of a corpus that cannot be read because of `error`. The page gets a fixed message, never the
+        driver's text (host, user, SQL): `error` goes to the log only."""
+        logger.error("Search test: the corpus cannot be read", exc_info=error)
+        return cls("The corpus cannot be read. The backend log has the reason.")
 
 
 class QuestionNotWritten(RuntimeError):
@@ -128,9 +132,12 @@ def sample_chunks(retriever: "DiskRetriever | LocalRetriever", count: int,
     back only when the corpus holds fewer in all. They come in random order, each a dict as the corpus holds it, with
     the columns of localrag.store.COLUMNS among its keys (chunk_id, kind, title, section, header, text...).
 
-    Reads the corpus only, with no model call. Raises CorpusUnavailable when the corpus cannot be read or holds no
+    Reads the corpus only, with no model call. Raises ValueError when `count` is below 1 (the API accepts 1-200 only).
+    Raises CorpusUnavailable when the corpus cannot be read or holds no
     chunk of either kind.
     """
+    if count < 1:
+        raise ValueError(f"count must be at least 1, got {count}")
     rng = rng or random.Random()
     try:
         store = getattr(retriever, "store", None)
@@ -329,7 +336,8 @@ def search_question(retriever: "DiskRetriever | LocalRetriever", question: Quest
         try:
             found = _search_unless_unembeddable(search, mode, retriever, question.text)
         except Exception as error:
-            raise CorpusUnavailable(f"The corpus cannot be searched: {error}") from error
+            logger.error("Search test: the corpus cannot be searched", exc_info=error)
+            raise CorpusUnavailable("The corpus cannot be searched. The backend log has the reason.") from error
         if found is None:
             break
         results[mode] = _mode_result(found, question, chunk)
