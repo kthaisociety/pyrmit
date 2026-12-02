@@ -456,3 +456,12 @@ def test_the_result_of_a_run_counts_its_skipped_chunks(api):
     api.model.answer = fail_on(PLAN_TEXT)
     run_state = api.run_to_the_end()
     assert (run_state["status"], run_state["result"]["skipped"]) == ("done", 1)
+
+
+def test_the_snapshot_command_writes_the_page_with_its_build_date(local_corpus, tmp_path, monkeypatch):
+    """`python -m routers.pipeline --snapshot` saves the page of this corpus, marked as a snapshot of it."""
+    target = tmp_path / "pipeline-national.json"
+    monkeypatch.setattr(pipeline, "SNAPSHOT_PATH", target)
+    result = pipeline._write_snapshot()
+    saved = json.loads(target.read_text(encoding="utf-8"))
+    assert (saved["snapshot"]["corpus"], saved["snapshot"]["corpus"] == result["corpus"]) == (local_corpus.parent.name, True)
