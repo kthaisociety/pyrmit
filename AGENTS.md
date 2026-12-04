@@ -377,7 +377,8 @@ Frontend (`frontend/.env`):
   `SearchTest` in the section marked `search_test`
 - `frontend/components/SearchTest.tsx` -- the search test (#124): "Chunks to sample" + "Run search test", progress
   polled every 2 s, the table (share found in the top 1 / 5 / 10 per question kind, spelling and mode) and the misses
-  (ranks, top results, keyword tokens with the discarded ones marked); English only (ADR-0012)
+  (ranks, top results, keyword tokens with the discarded ones marked), "Export result" saves a finished run as one
+  JSON file (#148, `search-test-<time>-<chunks sampled>-chunks.json`); English only (ADR-0012)
 - `frontend/components/Sidebar.tsx` -- Session list, new chat, Benchmark / Pipeline / Database / Settings buttons, user info
 - `frontend/components/Settings.tsx` -- Profile / password settings
 - `frontend/components/UserRoleSettings.tsx` -- Settings section for owners: every user with a role select; the last owner and `OWNER_EMAILS` owners are locked, a 409's message is shown (#112)
