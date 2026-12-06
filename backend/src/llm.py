@@ -14,6 +14,7 @@ _CHAT_PROVIDERS = {"openai", "gateway", "openrouter"}
 SYSTEM_ONE_URL = f"{OPENROUTER_BASE_URL}/systemone"
 DEFAULT_DECISION_MODEL = "typesafe/jev-1.14"
 DECISION_TIMEOUT_S = 10.0  # one decision model call; Jev answers in about half a second
+_ERROR_CHARS = 500  # of a refused call's body kept in its error
 _DECISION_RETRY_STATUS = {429, 500, 502, 503, 504, 529}  # answered once more: rate limit or an overloaded server
 
 
@@ -182,4 +183,4 @@ def _provider_error(response: httpx.Response) -> str:
     try:
         return str(response.json()["error"]["message"])
     except (ValueError, KeyError, TypeError):
-        return response.text[:500]
+        return response.text[:_ERROR_CHARS]

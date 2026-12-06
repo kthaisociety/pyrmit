@@ -704,8 +704,9 @@ def measure(reference: dict, cases: list[dict], check: Callable[[str, list, str 
     out = {"options": asdict(options), "version": check_version()}
     for split in SPLITS:
         mine = [one for one in timed if one["row"]["split"] == split]
-        items = [entry for one in mine
-                 for entry in _labelled(one["row"], _judged_items(one["row"]["answer"], one["result"], options.per_sentence))]
+        located = [(one["row"]["id"], entry) for one in mine
+                   for entry in _labelled(one["row"], _judged_items(one["row"]["answer"], one["result"], options.per_sentence))]
+        items = [entry for _, entry in located]
         judged = [entry for entry in items if entry["check"] != "not_checked"]
         known, missed = {}, 0
         wrong = [{"id": case["id"], "kind": case["kind"], "text": case["text"], "verdict": verdict}
@@ -725,10 +726,7 @@ def measure(reference: dict, cases: list[dict], check: Callable[[str, list, str 
         seconds = [one["seconds"] for one in mine]
         split_cases = [(case, verdict) for case, verdict in zip(cases, verdicts, strict=True)
                        if case["split"] == split and verdict != "not_checked"]
-        caught, false_flags, missed_errors = _errors_and_passes(
-            [(one["row"]["id"], entry) for one in mine
-             for entry in _labelled(one["row"], _judged_items(one["row"]["answer"], one["result"], options.per_sentence))],
-            split_cases)
+        caught, false_flags, missed_errors = _errors_and_passes(located, split_cases)
         out[split] = {
             "agreement": _agreement([entry for entry in judged if entry["standing"] == "agreed"]),
             "disputed": sum(entry["standing"] == "disputed" for entry in judged),
@@ -1098,6 +1096,11 @@ def _why_not(result: dict, baseline: dict) -> list[str]:
 
 
 
+def _fraction(stats: dict, part: str, whole: str) -> str:
+    """A share with its count, "67% (2/3)", or a dash when nothing was counted."""
+    return "–" if stats["share"] is None else f"{stats['share']:.0%} ({stats[part]}/{stats[whole]})"
+
+
 def compare_report(result: dict) -> str:
     """A `compare` result as Markdown, the winner's case for review:
     - a validation table with a row for the current check and one per candidate: name, model, supported_at and
@@ -1113,10 +1116,10 @@ def compare_report(result: dict) -> str:
     - the last line: "Make live: <name> (<model>, supported_at=<x>, needs_source_at=<y>), as the CheckOptions
       default.", or "No candidate beats the current check: the live check stays as it is." when none wins."""
     def caught(stats: dict) -> str:
-        return "–" if stats["share"] is None else f"{stats['share']:.0%} ({stats['caught']}/{stats['errors']})"
+        return _fraction(stats, "caught", "errors")
 
     def flags(stats: dict) -> str:
-        return "–" if stats["share"] is None else f"{stats['share']:.0%} ({stats['flagged']}/{stats['passes']})"
+        return _fraction(stats, "flagged", "passes")
 
     rows = [("current check", result["baseline"], "")]
     rows += [(name, run, "yes" if run["wins"] else "no: " + ", ".join(run["why"]))
@@ -1436,6 +1439,15 @@ def _live_check(tools, options: CheckOptions | None = None) -> Callable[[str, li
 
 
 
+_PROBE = ({"claim": "Bygglov krävs för nybyggnad."}, {"probe": {"type": "noul", "instructions": "Is `claim` a sentence?"}})
+
+
+def _refused(status: int) -> bool:
+    """Whether an HTTP status refuses the call itself (a model not served, a bad key), not a rate limit or an
+    overloaded server, which a later call may get past."""
+    return status < 500 and status != 429
+
+
 def _comparing_checks(tools) -> Callable[[CheckOptions], Callable[[str, list, str | None], dict]]:
     """`check_with` for `compare` on the real decision models.
 
@@ -1444,7 +1456,9 @@ def _comparing_checks(tools) -> Callable[[CheckOptions], Callable[[str, list, st
     - The first request of each options (the threshold search) answers a question already asked of the same model
       from a cache: the questions do not depend on the thresholds, so the whole search costs about one run's calls.
       A later request of the same options (each validation run, the baseline's second run) asks the model again, so
-      runs differ as the model does. Checks run one measure at a time, so the mode is set per check."""
+      runs differ as the model does. Checks run one measure at a time, so the mode is set per check.
+
+    It replaces agentic.claim_check's decision model call for the whole process, so only the compare command calls it."""
     import httpx
 
     from agentic import claim_check
@@ -1465,16 +1479,14 @@ def _comparing_checks(tools) -> Callable[[CheckOptions], Callable[[str, list, st
             cache[key] = answers
         return answers
 
-    claim_check.ask_decision_model = ask  # this process only measures
+    claim_check.ask_decision_model = ask
 
     def check_with(options: CheckOptions):
         if options.model not in probed:
             try:
-                ask_decision_model({"claim": "Bygglov krävs för nybyggnad."},
-                                   {"probe": {"type": "noul", "instructions": "Is `claim` a sentence?"}},
-                                   model=options.model)
+                ask_decision_model(*_PROBE, model=options.model)
             except httpx.HTTPStatusError as exc:
-                if exc.response.status_code < 500 and exc.response.status_code != 429:
+                if _refused(exc.response.status_code):
                     raise RuntimeError(f"{options.model}: {exc}") from exc
             probed.add(options.model)
         first = options not in requested
