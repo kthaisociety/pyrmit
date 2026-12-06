@@ -270,8 +270,9 @@ def test_the_measure_counts_flagged_agreed_passes_as_false_flags():
 def test_the_measure_leaves_a_disputed_stretch_out_of_errors_and_passes():
     """A stretch the referees dispute is neither a real error nor something that should pass."""
     reference = compare_reference()
-    reference["rows"][1]["items"].append(labelled("Bygglov behövs för en altan", [H], referee=YES, second=NO))
-    reference["rows"][1]["answer"] += f" Bygglov behövs för en altan [c:{H}]."
+    # first in the answer: after the uncited sentences closing it, the stretch would take them in
+    reference["rows"][1]["items"].insert(0, labelled("Bygglov behövs för en altan", [H], referee=YES, second=NO))
+    reference["rows"][1]["answer"] = f"Bygglov behövs för en altan [c:{H}]. " + reference["rows"][1]["answer"]
     result = claim_referee.measure(reference, [], scripted_check(FLAG_JEV_MISS), workers=1)["validation"]
     assert (result["caught"]["errors"], result["false_flags"]["passes"]) == (3, 4)
 

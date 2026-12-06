@@ -3,7 +3,6 @@ Live claim check of a chat answer (issue #82), by the decision model Jev (llm.as
 claim of the agent's answer is put to it with the full text of the sources the claim cites, and it says whether they
 back it. What they do not back is flagged in the answer; nothing is rewritten.
 
-    DECISION_MODEL=typesafe/jev-1.14   # the decision model (llm.py)
     CLAIM_CHECK_TIMEOUT_S=20           # the whole check
 
 A claim is the text of a line from its start (or the previous claim) to the end of the sentence that holds a citation
@@ -396,7 +395,7 @@ def _ask_about(text: str, chunks: list[dict], place: str | None, options: CheckO
         }
     sources = [*(chunk_text(chunk) for chunk in chunks), *([place] if place else [])]
     started.append(None)
-    answers = ask_decision_model({"claim": text, "sources": sources}, questions)
+    answers = ask_decision_model({"claim": text, "sources": sources}, questions, model=options.model)
 
     def yes(name: str, at: float = _YES_AT) -> bool:
         return name in questions and float(answers[name]["noul"]) >= at
@@ -457,13 +456,13 @@ def _needs_source(uncited: list[Stretch], place: str | None, options: CheckOptio
                                          "instructions": f"Is `sentence_{index}` a hedge rather than a statement of fact?"}
                       for index in range(len(uncited))}
     started.append(None)
-    answers = ask_decision_model(state, questions)
+    answers = ask_decision_model(state, questions, model=options.model)
 
     def verdict(index: int) -> Verdict | None:
         if options.skip_hedges and float(answers[f"hedge_{index}"]["noul"]) >= _HEDGE_AT:
             return "skipped"
         backed = place and float(answers[f"place_{index}"]["noul"]) >= options.supported_at
-        return "uncited" if float(answers[f"needs_{index}"]["noul"]) >= SUPPORTED_AT and not backed else None
+        return "uncited" if float(answers[f"needs_{index}"]["noul"]) >= options.needs_source_at and not backed else None
     return [Claim(text=stretch.text, verdict=found) for index, stretch in enumerate(uncited)
             if (found := verdict(index))]
 
