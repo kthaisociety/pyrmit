@@ -326,9 +326,9 @@ def test_the_claims_are_checked_on_the_users_own_key(jev, monkeypatch):
     fake = jev(supported={HOUSE: 0.9})
     keys = []
 
-    def asking(state, questions, timeout_s=20.0):
+    def asking(state, questions, *, model, timeout_s=20.0):
         keys.append(llm.openrouter_api_key())
-        return fake(state, questions, timeout_s)
+        return fake(state, questions, model=model, timeout_s=timeout_s)
 
     monkeypatch.setattr(claim_check, "ask_decision_model", asking)
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-shared")

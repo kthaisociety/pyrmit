@@ -25,9 +25,9 @@ def test_the_decision_model_is_asked_through_openrouters_system_one(monkeypatch)
 
     monkeypatch.setenv("OPENROUTER_KEY", "sk-or-test")
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    monkeypatch.delenv("DECISION_MODEL", raising=False)
     monkeypatch.setattr(llm.httpx, "post", post)
-    answers = llm.ask_decision_model({"claim": "x"}, {"supported": {"type": "noul", "instructions": "?"}})
+    answers = llm.ask_decision_model({"claim": "x"}, {"supported": {"type": "noul", "instructions": "?"}},
+                                     model=llm.DEFAULT_DECISION_MODEL)
     assert answers == {"supported": {"type": "noul", "noul": 0.9}}
     assert (sent["url"], sent["body"]["model"], sent["auth"]) == (
         "https://openrouter.ai/api/v1/systemone", "typesafe/jev-1.14", "Bearer sk-or-test")
@@ -39,7 +39,7 @@ def test_the_decision_model_needs_an_openrouter_key(monkeypatch):
     monkeypatch.delenv("OPENROUTER_KEY", raising=False)
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     with pytest.raises(RuntimeError):
-        llm.ask_decision_model({}, {})
+        llm.ask_decision_model({}, {}, model=llm.DEFAULT_DECISION_MODEL)
 
 
 def test_the_decision_model_is_asked_once_more_after_a_rate_limit(monkeypatch):
@@ -60,7 +60,7 @@ def test_the_decision_model_is_asked_once_more_after_a_rate_limit(monkeypatch):
 
     monkeypatch.setenv("OPENROUTER_KEY", "sk-or-test")
     monkeypatch.setattr(llm.httpx, "post", lambda *args, **kwargs: Response())
-    assert llm.ask_decision_model({}, {"q": {}}) == {"q": {"type": "noul", "noul": 0.7}}
+    assert llm.ask_decision_model({}, {"q": {}}, model=llm.DEFAULT_DECISION_MODEL) == {"q": {"type": "noul", "noul": 0.7}}
 
 
 # --- the user's own OpenRouter key (issue #108) ------------------------------------------------------------------------
@@ -146,8 +146,8 @@ def test_the_decision_model_runs_on_the_users_own_key(openrouter, monkeypatch):
 
     monkeypatch.setattr(llm.httpx, "post", post)
     with llm.openrouter_key(USER_KEY):
-        llm.ask_decision_model({}, {})
-    llm.ask_decision_model({}, {})
+        llm.ask_decision_model({}, {}, model=llm.DEFAULT_DECISION_MODEL)
+    llm.ask_decision_model({}, {}, model=llm.DEFAULT_DECISION_MODEL)
     assert sent == [f"Bearer {USER_KEY}", f"Bearer {SHARED_KEY}"]
 
 

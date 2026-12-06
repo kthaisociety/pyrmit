@@ -62,7 +62,7 @@ class FakeJev:
         self.calls: list[tuple] = []
         self._lock = threading.Lock()
 
-    def __call__(self, state, questions, timeout_s: float = 20.0) -> dict:
+    def __call__(self, state, questions, *, model: str = "", timeout_s: float = 20.0) -> dict:
         with self._lock:
             self.calls.append((state, questions))
         if self.delay:

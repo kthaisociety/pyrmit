@@ -466,6 +466,14 @@ def test_a_candidate_need_not_catch_every_real_error_to_win():
     assert result["winner"] == "Alfa"
 
 
+def test_agreement_never_decides_who_wins():
+    """A candidate catching more real errors wins though its agreement with the referees is lower: it catches a
+    number-changed case (outside the agreement) and flags a pass (inside it) where the baseline does neither."""
+    result = compared({JEV: {**JEV_VALIDATION, WRONG: 0.9}, ALFA: {**ALL_CAUGHT, V_ERR: 0.9, V_OK: 0.6, WRONG: 0.6}},
+                      cases=[known("number", WRONG, "flagged")])
+    assert result["winner"] == "Alfa"
+
+
 def test_with_no_candidate_beating_the_baseline_nothing_is_made_live():
     """No winner: no options to make live."""
     result = compared({ALFA: JEV_VALIDATION | {V_ERR: 0.9}})
@@ -524,10 +532,20 @@ def report(*args, **kwargs) -> str:
     return claim_referee.compare_report(compared(*args, **kwargs))
 
 
+def row_of(text: str, name: str) -> str:
+    return next(line for line in text.splitlines() if line.startswith(f"| {name} |"))
+
+
 def test_the_report_has_a_row_for_the_current_check_and_each_candidate():
     """The current check and every candidate are in the report."""
     text = report({ALFA: ALL_CAUGHT, BETA: ALL_CAUGHT}, candidates={"Alfa": ALFA, "Beta": BETA})
     assert all(name in text for name in ("current check", "Alfa", "Beta"))
+
+
+def test_the_report_shows_each_runs_own_numbers_side_by_side():
+    """Each run's validation row carries its own caught share: 2 of 3 for the current check, 3 of 3 for Alfa."""
+    text = report({ALFA: ALL_CAUGHT})
+    assert ("(2/3)" in row_of(text, "current check"), "(3/3)" in row_of(text, "Alfa")) == (True, True)
 
 
 def test_the_report_ends_by_naming_the_winner_to_make_live():
