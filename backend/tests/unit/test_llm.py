@@ -4,11 +4,16 @@ import pytest
 
 # --- the decision model (Jev) ------------------------------------------------------------------------------------------
 
-def test_the_decision_model_is_asked_through_openrouters_system_one(monkeypatch):
-    """A question goes to OpenRouter's System One endpoint with the OpenRouter key, and its answers come back."""
+JEV_ANSWERS = {"supported": {"type": "noul", "noul": 0.9}}
+
+
+@pytest.fixture
+def decision_post(monkeypatch):
+    """OpenRouter's System One endpoint, faked: the dict returned fills with the URL, body and key of the call, which
+    answers JEV_ANSWERS. The key is sk-or-test."""
     import llm
 
-    sent = {}
+    sent: dict = {}
 
     class Response:
         status_code = 200
@@ -17,7 +22,7 @@ def test_the_decision_model_is_asked_through_openrouters_system_one(monkeypatch)
             return None
 
         def json(self):
-            return {"answers": {"supported": {"type": "noul", "noul": 0.9}}}
+            return {"answers": JEV_ANSWERS}
 
     def post(url, json, headers, timeout):
         sent.update(url=url, body=json, auth=headers["Authorization"])
@@ -26,11 +31,71 @@ def test_the_decision_model_is_asked_through_openrouters_system_one(monkeypatch)
     monkeypatch.setenv("OPENROUTER_KEY", "sk-or-test")
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.setattr(llm.httpx, "post", post)
+    return sent
+
+
+def test_the_decision_model_is_asked_through_openrouters_system_one(decision_post):
+    """A question goes to OpenRouter's System One endpoint with the OpenRouter key."""
+    import llm
+
+    llm.ask_decision_model({"claim": "x"}, {"supported": {"type": "noul", "instructions": "?"}},
+                           model=llm.DEFAULT_DECISION_MODEL)
+    assert (decision_post["url"], decision_post["auth"]) == ("https://openrouter.ai/api/v1/systemone", "Bearer sk-or-test")
+
+
+def test_the_decision_models_answers_come_back(decision_post):
+    import llm
+
     answers = llm.ask_decision_model({"claim": "x"}, {"supported": {"type": "noul", "instructions": "?"}},
                                      model=llm.DEFAULT_DECISION_MODEL)
-    assert answers == {"supported": {"type": "noul", "noul": 0.9}}
-    assert (sent["url"], sent["body"]["model"], sent["auth"]) == (
-        "https://openrouter.ai/api/v1/systemone", "typesafe/jev-1.14", "Bearer sk-or-test")
+    assert answers == JEV_ANSWERS
+
+
+def test_the_decision_model_call_sends_the_model_it_is_given(decision_post):
+    import llm
+
+    llm.ask_decision_model({}, {}, model="m/alfa")
+    assert decision_post["body"]["model"] == "m/alfa"
+
+
+def test_no_environment_variable_chooses_the_decision_model(decision_post, monkeypatch):
+    """A DECISION_MODEL in the environment has no say over the model a call is given."""
+    import llm
+
+    monkeypatch.setenv("DECISION_MODEL", "m/beta")
+    llm.ask_decision_model({}, {}, model="m/alfa")
+    assert decision_post["body"]["model"] == "m/alfa"
+
+
+def test_a_model_the_provider_does_not_serve_raises_with_the_providers_error(monkeypatch):
+    """The provider's error message about a model it does not serve is kept in the raised exception."""
+    import httpx
+
+    import llm
+
+    def post(url, json, headers, timeout):
+        return httpx.Response(404, json={"error": {"message": "No endpoints found for m/nowhere"}},
+                              request=httpx.Request("POST", url))
+
+    monkeypatch.setenv("OPENROUTER_KEY", "sk-or-test")
+    monkeypatch.setattr(llm.httpx, "post", post)
+    with pytest.raises(httpx.HTTPError, match="No endpoints found for m/nowhere"):
+        llm.ask_decision_model({}, {}, model="m/nowhere")
+
+
+def test_a_refused_call_without_an_error_message_keeps_the_start_of_its_body(monkeypatch):
+    """A refused call whose body is not OpenRouter's JSON error raises with the body's text."""
+    import httpx
+
+    import llm
+
+    def post(url, json, headers, timeout):
+        return httpx.Response(403, text="Forbidden by policy", request=httpx.Request("POST", url))
+
+    monkeypatch.setenv("OPENROUTER_KEY", "sk-or-test")
+    monkeypatch.setattr(llm.httpx, "post", post)
+    with pytest.raises(httpx.HTTPError, match="Forbidden by policy"):
+        llm.ask_decision_model({}, {}, model="m/nowhere")
 
 
 def test_the_decision_model_needs_an_openrouter_key(monkeypatch):

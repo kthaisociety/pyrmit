@@ -368,6 +368,34 @@ def test_the_support_threshold_leaves_when_a_sentence_needs_a_source_unchanged(j
     assert verdicts(result).get(FEE) != "uncited"
 
 
+def test_a_lower_needs_source_threshold_flags_an_uncited_sentence_the_live_one_leaves(jev):
+    """With needs_source_at lowered to 0.3, an uncited sentence Jev says needs a source at 0.4 is flagged uncited."""
+    jev(supported={HOUSE: 0.9}, needs_source={FEE: 0.4})
+    result = check(f"{HOUSE} [c:{A}]. {FEE}.", options=CheckOptions(needs_source_at=0.3))
+    assert verdicts(result).get(FEE) == "uncited"
+
+
+def test_a_higher_needs_source_threshold_leaves_an_uncited_sentence_unflagged(jev):
+    """With needs_source_at raised to 0.7, an uncited sentence Jev says needs a source at 0.6 is not flagged."""
+    jev(supported={HOUSE: 0.9}, needs_source={FEE: 0.6})
+    result = check(f"{HOUSE} [c:{A}]. {FEE}.", options=CheckOptions(needs_source_at=0.7))
+    assert verdicts(result) == {HOUSE: "supported"}
+
+
+def test_every_call_of_a_check_asks_the_decision_model_its_options_name(jev):
+    """Each decision model call of a check, cited claims and uncited sentences alike, asks CheckOptions.model."""
+    fake = jev(supported={HOUSE: 0.9})
+    check(f"{HOUSE} [c:{A}]. {FEE}.", options=CheckOptions(model="m/beta"))
+    assert set(fake.models) == {"m/beta"}
+
+
+def test_the_chats_check_asks_the_default_decision_model(jev):
+    """A check given no options, as the chat runs it, asks the model CheckOptions defaults to."""
+    fake = jev(supported={HOUSE: 0.9})
+    check(f"{HOUSE} [c:{A}]. {FEE}.")
+    assert set(fake.models) == {CheckOptions().model}
+
+
 def test_a_cited_hedge_is_skipped_when_hedges_are_skipped(jev):
     """With skip_hedges, a cited hedge is kept in the result with verdict "skipped", whatever its sources say."""
     jev(supported={}, hedge={HEDGE: 0.9})

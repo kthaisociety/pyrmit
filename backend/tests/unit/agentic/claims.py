@@ -47,7 +47,7 @@ class FakeJev:
     its sources state at least part of it (a "part" question; 0 when absent). The
     sentence choice picks the first sentence. `error` is raised on every call, and a RuntimeError on the call
     about the claim `fail_on`; `delay` (s) stalls each.
-    `calls` holds every (state, questions) sent."""
+    `calls` holds every (state, questions) sent, `models` the model each call asked."""
 
     def __init__(self, supported=None, needs_source=None, place_backs=None, hedge=None,
                  error: BaseException | None = None, delay: float = 0.0, fail_on: str | None = None,
@@ -60,11 +60,13 @@ class FakeJev:
         self.fail_on = fail_on
         self.error, self.delay = error, delay
         self.calls: list[tuple] = []
+        self.models: list[str] = []
         self._lock = threading.Lock()
 
     def __call__(self, state, questions, *, model: str = "", timeout_s: float = 20.0) -> dict:
         with self._lock:
             self.calls.append((state, questions))
+            self.models.append(model)
         if self.delay:
             time.sleep(self.delay)
         if self.error or (self.fail_on is not None and state.get("claim") == self.fail_on):
