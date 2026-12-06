@@ -33,13 +33,14 @@ from dataclasses import asdict, dataclass, field
 from typing import Literal
 
 from agentic.service import CITATION
-from llm import ask_decision_model
+from llm import DEFAULT_DECISION_MODEL, ask_decision_model
 
 logger = logging.getLogger(__name__)
 
 Verdict = Literal["supported", "unsupported", "uncited", "skipped"]
 _DEFAULT_TIMEOUT_S = 20.0
 SUPPORTED_AT = 0.5  # Jev's yes probability from which the sources count as backing the claim
+NEEDS_SOURCE_AT = 0.5  # Jev's yes probability from which an uncited sentence needs a source
 _HEDGE_AT = 0.5  # Jev's yes probability from which a claim or sentence counts as a hedge
 _YES_AT = 0.5  # Jev's yes probability from which a claim adds to its sources, states a fact, or is backed in part
 _MAX_SENTENCES = 255  # the most options a choice question takes
@@ -127,7 +128,12 @@ class CheckOptions:
     - `levels` (#129): each cited claim judged gets a `level`: "full" when supported; when unsupported "partly" or
       "none". With `each_sentence` on a claim judged by sentence: "partly" when the sources back at least one of its
       fact-stating sentences. Otherwise Jev is asked, in the same call, whether the sources state at least part of
-      what the claim says ("partly" from 0.5). The verdict stays "unsupported" either way (ADR-0024)."""
+      what the claim says ("partly" from 0.5). The verdict stays "unsupported" either way (ADR-0024).
+    - `model` (#150): the decision model every call of the check asks, an OpenRouter System One model id. No
+      environment variable chooses it (ADR-0019); the default is the live check's model, llm.DEFAULT_DECISION_MODEL.
+    - `needs_source_at` (#150): the decision model's yes probability from which a sentence without a citation needs a
+      source, and is flagged "uncited" unless the pinned place's data backs it (that backing still at
+      `supported_at`). A lower value flags more uncited sentences; a higher `supported_at` flags more cited claims."""
 
     question: Literal["strict", "core"] = "strict"
     supported_at: float = SUPPORTED_AT
@@ -136,6 +142,8 @@ class CheckOptions:
     each_sentence: bool = True
     additions: bool = False
     levels: bool = False
+    model: str = DEFAULT_DECISION_MODEL
+    needs_source_at: float = NEEDS_SOURCE_AT
 
 
 @dataclass

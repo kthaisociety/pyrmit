@@ -89,6 +89,14 @@ TUNE_VARIANTS = {"core": CheckOptions(question="core"), "threshold_0.3": CheckOp
 
 # The changes `improve` measures from the command line (#129), each one field of CheckOptions off its default
 IMPROVE_VARIANTS = {"additions": CheckOptions(additions=True), "levels": CheckOptions(levels=True)}
+# The decision models the model comparison measures (#150), by name. The ids other than Jev's are guesses, not
+# checked against OpenRouter's System One list: correct them before the real run (a model not served only stops its
+# own candidate)
+CANDIDATES = {"Jev 1.14": "typesafe/jev-1.14", "d1.3-ultra": "typesafe/d1.3-ultra",
+              "GPT-6 Luna Decisions": "openai/gpt-6-luna-decisions", "Solar Decide Flash": "upstage/solar-decide-flash"}
+THRESHOLD_GRID = tuple(round(0.05 * step, 2) for step in range(1, 20))  # 0.05 .. 0.95, each threshold searched
+MAX_FALSE_FLAGS = 0.25  # a candidate flagging a larger share of what should pass cannot win
+COMPARE_RUNS = 2  # validation runs per candidate; the worse is kept on each measure
 
 REFEREE_INSTRUCTIONS = """You referee claims taken from an assistant's answer about Swedish planning and building law.
 
@@ -660,6 +668,18 @@ def measure(reference: dict, cases: list[dict], check: Callable[[str, list, str 
     - "levels" (#129): {"claims", "match", "share"}, the three-level match: over the cited stretches the two referees
       give the same label ("yes" / "partly" / "no") and the check gave a `level`, how many levels equal that label
       ("full" / "partly" / "none"). {"claims": 0, "match": 0, "share": None} for a check that gives no levels.
+    - "caught" (#150): {"errors", "caught", "share"} over the real errors the check judged (CONTEXT.md): the agreed
+      cited claims both referees call "partly" or "no", the agreed uncited sentences both say needed a source, and
+      the "number" and "source" known-answer cases; one is caught when the check flags it ("unsupported" or
+      "uncited"). share None without any;
+    - "false_flags" (#150): {"passes", "flagged", "share"} over what should pass that the check judged: the agreed
+      cited claims both call "yes", the agreed uncited sentences both say needed no source, and the "untouched"
+      cases; flagged as above. share None without any;
+    - "missed" (#150): [{"id", "kind", "text"}] for each real error the check judged and did not flag, kind "cited",
+      "uncited", "number" or "source", id the answer's row id for a stretch and the case id for a case; stretches in
+      answer order first, then cases in the order of `cases`;
+    - "failed" (#150): the answers whose check failed as a whole (status "failed"); their stretches are in
+      "not_checked".
 
     The reference and the cases are not changed."""
     options = options or CheckOptions()
@@ -892,6 +912,68 @@ def improve_report(result: dict) -> str:
         lines.append(f"Make live: {live} ({_changes(result['options'])}), as the CheckOptions default.")
     return "\n".join(lines) + "\n"
 
+
+
+# --- the decision model (#150) --------------------------------------------------------------------------------------
+
+def compare(reference: dict, cases: list[dict],
+            check_with: Callable[[CheckOptions], Callable[[str, list, str | None], dict]], *,
+            candidates: dict[str, str] | None = None, grid: tuple[float, ...] = THRESHOLD_GRID,
+            runs: int = COMPARE_RUNS, workers: int = 4) -> dict:
+    """Compare decision models for the claim check on caught real errors (ADR-0025), each at its own thresholds.
+
+    `check_with(options)` gives the claim check run with those options (CheckOptions.model is the decision model
+    asked); it may be called many times with the same options. `candidates` (None: CANDIDATES) maps a name to a
+    model id. Every measure is `measure` on `reference` and `cases`.
+
+    - Baseline: CheckOptions(), the live check, measured `runs` times on validation; per measure the worse run is kept.
+    - Thresholds: for each candidate, every pair (supported_at, needs_source_at) of `grid` x `grid` is measured on the
+      tuning split with the candidate's model, the other options at their defaults. Of the pairs that catch every
+      real error of tuning, the one with the smallest share of false flags there is taken; with none, the pair with
+      the highest caught share, then the smallest share of false flags. A tie goes to the lower supported_at, then
+      the higher needs_source_at (the more lenient pair).
+    - Validation: the candidate at those thresholds is measured `runs` times on validation, one answer at a time as
+      `measure` does; per measure the worse run is kept: the lower caught share, agreement and cases right, the
+      higher false-flag share, seconds (median, max), calls per answer, not_checked and failed; "missed" is every real
+      error missed in any run, without repeats, in `measure`'s order.
+    - Wins: a candidate wins when, on validation, it judged everything (not_checked and failed 0), flags at most
+      MAX_FALSE_FLAGS of what should pass, has a median of at most SLOW_SECONDS per answer, and catches a larger share
+      of the real errors than the baseline, or the same share with a smaller share of false flags. Agreement and cases
+      right never decide. Among winners: the higher caught share, then the smaller false-flag share, then the first
+      in `candidates`.
+    - A candidate whose check_with(options) or check raises (a model the provider does not serve) stops there: its
+      "error" is the exception's text, it does not win, and the others are measured. The baseline raising propagates.
+
+    Returns {"baseline": {"model", "options", "validation": split}, "candidates": {name: {"model", "options",
+    "tuning": {"supported_at", "needs_source_at", "caught", "false_flags", "every_error"}, "validation": split,
+    "wins", "why", "error"}}, "winner": name or None, "options": the winner's options as a dict, None without one}:
+    - split: `measure`'s validation split, each measure the worse of the runs as above;
+    - "options": asdict of the CheckOptions measured (the candidate's with its thresholds); "every_error": whether
+      the chosen pair caught every real error of tuning; "caught" / "false_flags" as in `measure`;
+    - "why": the reasons it does not win, in this order, of "error", "not_checked", "false_flags", "slow",
+      "not_better" (empty when it wins); "error": None unless it stopped, and then "options", "tuning" and
+      "validation" are None.
+
+    The reference and the cases are not changed. Making the winner live is done by hand: its model and thresholds as
+    the CheckOptions defaults."""
+    raise NotImplementedError
+
+
+def compare_report(result: dict) -> str:
+    """A `compare` result as Markdown, the winner's case for review:
+    - a validation table with a row for the current check and one per candidate: name, model, supported_at and
+      needs_source_at, real errors caught, false flags, seconds per answer (median, max), calls per answer, not
+      checked (with the failed answers), then agreement and cases right "for reading only", and "Wins" (yes, or no
+      with the reasons of "why");
+    - a tuning table: each candidate's thresholds, caught share, false flags and whether they caught every real error;
+    - a line under the tables for each candidate whose model id begins with SECOND_REFEREE_MODEL: the second referee
+      is of its family, so its agreement may be flattered; the rule never reads agreement;
+    - each stopped candidate with its error;
+    - "Real errors still missed": every real error the winner (without one, the current check) missed on validation,
+      with its kind, id and text; "None." when it missed none;
+    - the last line: "Make live: <name> (<model>, supported_at=<x>, needs_source_at=<y>), as the CheckOptions
+      default.", or "No candidate beats the current check: the live check stays as it is." when none wins."""
+    raise NotImplementedError
 
 # --- the recheck ---------------------------------------------------------------------------------------------------
 
@@ -1216,6 +1298,12 @@ def main() -> None:
     better.add_argument("cases", type=Path)
     better.add_argument("--out", type=Path, required=True)
     better.add_argument("--workers", type=int, default=4)
+    versus = sub.add_parser("compare", help="compare the decision models on caught real errors (decision model calls)")
+    versus.add_argument("path", type=Path)
+    versus.add_argument("cases", type=Path)
+    versus.add_argument("--out", type=Path, required=True)
+    versus.add_argument("--runs", type=int, default=COMPARE_RUNS)
+    versus.add_argument("--workers", type=int, default=4)
     for command in (again, asked):
         command.add_argument("--core", action="store_true", help="ask Jev the core question")
         command.add_argument("--supported-at", type=float, default=CheckOptions().supported_at)
@@ -1299,6 +1387,8 @@ def main() -> None:
                          workers=args.workers)
         args.out.write_text(improve_report(result), encoding="utf-8")
         print(f"won {result['won'] or 'none'}, live {result['live']} -> {args.out}")
+    elif args.command == "compare":
+        raise NotImplementedError  # compare() with each candidate checked by _live_check, compare_report -> --out
     elif args.command == "measure":
         data = _load(args.path)
         result = measure(data, _load(args.cases)["cases"], _live_check(tools), workers=args.workers)

@@ -189,6 +189,14 @@ A claim or uncited sentence the **Referee** and the **Second referee** label dif
 A claim whose right verdict is known by construction, built by rule from a claim both referees call supported: the claim untouched (should pass), with a number changed, or with its source swapped (should be flagged). Used to measure the **Claim check** without trusting a referee.
 _Avoid_: synthetic claim, test claim
 
+**Real error**:
+What the **Claim check** must flag, as its measure counts it: an agreed cited claim both referees call not supported ("partly" or "no"), an agreed uncited sentence both say needed a source, and every **Known-answer case** with a number changed or its source swapped. The share of them flagged is the check's caught share.
+_Avoid_: true positive (in prose), mistake
+
+**False flag**:
+What the **Claim check** flags that it should not: an agreed cited claim both referees call supported, an agreed uncited sentence both say needed no source, or an untouched **Known-answer case**.
+_Avoid_: false positive (in prose), false alarm
+
 **Partly supported claim**:
 A **Claim** whose sources state some of what it says and not the rest, often a conclusion or advice added on top of a rule the source does state. The **Claim check** flags it like an unsupported one; when asked for levels it also says full, partly or none, and when it judges a claim sentence by sentence it names the sentences its sources do not back.
 _Avoid_: half-true claim

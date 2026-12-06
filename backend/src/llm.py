@@ -157,13 +157,16 @@ def decision_model() -> str:
     return os.getenv("DECISION_MODEL", "").strip() or DEFAULT_DECISION_MODEL
 
 
-def ask_decision_model(state: Any, questions: dict[str, dict],
+def ask_decision_model(state: Any, questions: dict[str, dict], *, model: str,
                        timeout_s: float = DECISION_TIMEOUT_S) -> dict[str, dict]:
-    """Ask the decision model `questions` about `state` (System One format: a question's `instructions` name state
-    fields in backticks; types "noul" (yes/no), "choice" and "score") and return its answers by question name, e.g.
-    {"supported": {"type": "noul", "noul": 0.87}}. A rate limit or server error (429, 5xx) is asked once more.
-    Runs on the user's own key inside openrouter_key(), else the shared one. Raises RuntimeError without an OpenRouter
-    key and httpx.HTTPError when the call fails or takes longer than `timeout_s`."""
+    """Ask the decision model `model` (an OpenRouter System One model id, e.g. DEFAULT_DECISION_MODEL) `questions`
+    about `state` (System One format: a question's `instructions` name state fields in backticks; types "noul"
+    (yes/no), "choice" and "score") and return its answers by question name, e.g.
+    {"supported": {"type": "noul", "noul": 0.87}}. `model` is sent as given: no environment variable overrides it
+    (#150; the claim check takes it from CheckOptions.model). A rate limit or server error (429, 5xx) is asked once
+    more. Runs on the user's own key inside openrouter_key(), else the shared one. Raises RuntimeError without an
+    OpenRouter key and httpx.HTTPError when the call fails (a model the provider does not serve included: its error
+    text kept in the exception) or takes longer than `timeout_s`."""
     key = openrouter_api_key()
     if not key:
         raise RuntimeError("OPENROUTER_API_KEY is required for the decision model")
