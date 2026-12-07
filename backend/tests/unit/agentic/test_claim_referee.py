@@ -1429,8 +1429,8 @@ def test_each_candidate_is_measured_with_its_own_model():
     assert ALFA in {options.model for options in seen}
 
 
-def test_the_thresholds_are_the_most_lenient_that_catch_every_real_error_on_tuning():
-    """On tuning, the pair taken catches every real error with the fewest false flags."""
+def test_on_tuning_ties_at_the_target_go_to_the_most_lenient_pair():
+    """On tuning, among the pairs reaching the target with the fewest false flags, the most lenient is taken."""
     assert thresholds_of(compared({ALFA: ALL_CAUGHT})) == (0.7, 0.5)
 
 
