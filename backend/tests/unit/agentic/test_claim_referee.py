@@ -1267,8 +1267,8 @@ GRID = (0.3, 0.5, 0.7, 0.95)
 # Every model's yes probabilities on tuning: with GRID, supported_at 0.7 is the most lenient that flags T_ERR (0.6)
 # and no pass (T_OK2 0.7 still passes), needs_source_at 0.5 the most lenient that flags T_NEED (0.6) and not T_FINE
 TUNING = {T_ERR: 0.6, T_OK: 0.9, T_OK2: 0.7, T_NEED: 0.6, T_FINE: 0.4}
-# Jev on validation at today's 0.5 / 0.5: misses V_ERR (0.6 is backed), catches V_ERR2 and V_NEED, flags no pass
-JEV_VALIDATION = {V_ERR: 0.6, V_ERR2: 0.3, V_NEED: 0.6}
+# Jev on validation at the live 0.65 / 0.25: misses V_ERR (0.7 is backed), catches V_ERR2 and V_NEED, flags no pass
+JEV_VALIDATION = {V_ERR: 0.7, V_ERR2: 0.3, V_NEED: 0.6}
 # A candidate at its tuned 0.7 / 0.5 catching all three validation errors and flagging no pass
 ALL_CAUGHT = {V_ERR: 0.6, V_ERR2: 0.3, V_NEED: 0.6}
 
@@ -1553,7 +1553,7 @@ def test_a_candidate_catching_less_does_not_win_on_fewer_false_flags():
 
 def test_among_winners_the_higher_caught_share_is_picked():
     """Two candidates beat the baseline: the one catching more wins, even with a false flag more."""
-    result = compared({JEV: {**JEV_VALIDATION, V_ERR2: 0.6}, ALFA: {**ALL_CAUGHT, V_OK: 0.6},
+    result = compared({JEV: {**JEV_VALIDATION, V_ERR2: 0.7}, ALFA: {**ALL_CAUGHT, V_OK: 0.6},
                        BETA: {**ALL_CAUGHT, V_ERR: 0.9}}, candidates={"Beta": BETA, "Alfa": ALFA})
     assert result["winner"] == "Alfa"
 
@@ -1607,7 +1607,7 @@ def test_reaching_the_target_with_fewer_false_flags_beats_catching_more():
 
 def test_a_candidate_reaching_the_target_beats_a_baseline_below_it_whatever_it_flags():
     """Catching 10 of 10 with 1 of 4 flagged beats a baseline catching 8 of 10 with nothing flagged."""
-    scores = target_scores(**{JEV: {**JEV_VALIDATION, V_ERR2: 0.6}, ALFA: {**ALL_CAUGHT, V_OK: 0.6}})
+    scores = target_scores(**{JEV: {**JEV_VALIDATION, V_ERR2: 0.7}, ALFA: {**ALL_CAUGHT, V_OK: 0.6}})
     assert compared(scores, cases=target_cases())["winner"] == "Alfa"
 
 
@@ -1620,7 +1620,7 @@ def test_with_the_baseline_at_the_target_a_candidate_must_flag_fewer():
 
 def test_a_candidate_need_not_catch_every_real_error_to_win():
     """No candidate catches all validation errors: the one beating the baseline still wins."""
-    result = compared({JEV: {**JEV_VALIDATION, V_ERR2: 0.6}, ALFA: {**ALL_CAUGHT, V_ERR: 0.9}})
+    result = compared({JEV: {**JEV_VALIDATION, V_ERR2: 0.7}, ALFA: {**ALL_CAUGHT, V_ERR: 0.9}})
     assert result["winner"] == "Alfa"
 
 
@@ -1720,7 +1720,7 @@ def test_the_report_ends_saying_the_live_check_stays_when_none_wins():
 
 def test_the_report_lists_every_real_error_still_missed():
     """A real error the winner still misses is listed after the "Real errors still missed" heading."""
-    text = compared_report({JEV: {**JEV_VALIDATION, V_ERR2: 0.6}, ALFA: {**ALL_CAUGHT, V_ERR: 0.9}})
+    text = compared_report({JEV: {**JEV_VALIDATION, V_ERR2: 0.7}, ALFA: {**ALL_CAUGHT, V_ERR: 0.9}})
     assert V_ERR in text.split("Real errors still missed", 1)[1]
 
 

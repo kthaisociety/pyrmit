@@ -244,8 +244,8 @@ def test_a_failed_check_is_saved_as_failed():
     assert ClaimCheck(status="failed").as_event() == {"status": "failed", "claims": []}
 
 
-@pytest.mark.parametrize("probability, verdict", [(0.5, "supported"), (0.49, "unsupported")])
-def test_a_claim_counts_as_supported_from_an_even_chance(jev, probability, verdict):
+@pytest.mark.parametrize("probability, verdict", [(0.65, "supported"), (0.64, "unsupported")])
+def test_a_claim_counts_as_supported_from_the_live_threshold(jev, probability, verdict):
     jev(supported={HOUSE: probability})
     assert check(f"{HOUSE} [c:{A}].").claims[0].verdict == verdict
 
@@ -361,17 +361,17 @@ def test_the_support_threshold_also_sets_when_the_place_backs_an_uncited_sentenc
 
 
 def test_the_support_threshold_leaves_when_a_sentence_needs_a_source_unchanged(jev):
-    """With supported_at lowered, an uncited sentence Jev says needs a source below the live 0.5 is still not
+    """With supported_at lowered, an uncited sentence Jev says needs a source below the live 0.25 is still not
     flagged: the threshold sets when sources back a claim, not when a sentence needs one."""
-    jev(needs_source={FEE: 0.4})
+    jev(needs_source={FEE: 0.2})
     result = check(f"{HOUSE} [c:{A}]. {FEE}.", options=CheckOptions(supported_at=0.3))
     assert verdicts(result).get(FEE) != "uncited"
 
 
 def test_a_lower_needs_source_threshold_flags_an_uncited_sentence_the_live_one_leaves(jev):
-    """With needs_source_at lowered to 0.3, an uncited sentence Jev says needs a source at 0.4 is flagged uncited."""
-    jev(supported={HOUSE: 0.9}, needs_source={FEE: 0.4})
-    result = check(f"{HOUSE} [c:{A}]. {FEE}.", options=CheckOptions(needs_source_at=0.3))
+    """With needs_source_at lowered to 0.1, an uncited sentence Jev says needs a source at 0.2 is flagged uncited."""
+    jev(supported={HOUSE: 0.9}, needs_source={FEE: 0.2})
+    result = check(f"{HOUSE} [c:{A}]. {FEE}.", options=CheckOptions(needs_source_at=0.1))
     assert verdicts(result).get(FEE) == "uncited"
 
 

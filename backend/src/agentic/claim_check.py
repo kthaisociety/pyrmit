@@ -38,8 +38,10 @@ logger = logging.getLogger(__name__)
 
 Verdict = Literal["supported", "unsupported", "uncited", "skipped"]
 _DEFAULT_TIMEOUT_S = 20.0
-SUPPORTED_AT = 0.5  # Jev's yes probability from which the sources count as backing the claim
-NEEDS_SOURCE_AT = 0.5  # Jev's yes probability from which an uncited sentence needs a source
+# Jev's yes probability from which the sources count as backing the claim, and from which an uncited sentence needs
+# a source: the pair the decision model comparison picked (#150, reports/claim_check_compare.md, 2026-12-07)
+SUPPORTED_AT = 0.65
+NEEDS_SOURCE_AT = 0.25
 _HEDGE_AT = 0.5  # Jev's yes probability from which a claim or sentence counts as a hedge
 _YES_AT = 0.5  # Jev's yes probability from which a claim adds to its sources, states a fact, or is backed in part
 _MAX_SENTENCES = 255  # the most options a choice question takes
