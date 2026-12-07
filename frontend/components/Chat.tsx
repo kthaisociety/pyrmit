@@ -870,16 +870,25 @@ function PinConfirmBar({ place, canConfirm, onConfirm }: {
   const { t } = useLanguage();
   return (
     <div role="group" aria-label={t('chat.pinBar')}
-         className={`absolute inset-x-3 bottom-3 z-30 flex items-center gap-2 rounded-xl px-3 py-2 ${GLASS}`}>
-      <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-zinc-900 dark:text-zinc-50">
-        {place ?? t('place.clickToPin')}
+         className={`absolute inset-x-3 bottom-3 z-30 flex items-center gap-3 rounded-2xl p-2.5 pl-3 shadow-[0_12px_40px_rgba(0,0,0,0.22)] ${GLASS}`}>
+      <span className="grid size-9 shrink-0 place-items-center rounded-full bg-blue-500/10 text-blue-600 dark:bg-blue-400/15 dark:text-blue-300">
+        <MapPin size={18} aria-hidden />
       </span>
+      <div className="min-w-0 flex-1">
+        <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">{t('chat.pinBar')}</p>
+        <p className={place
+          ? 'truncate text-[14px] font-semibold text-zinc-900 dark:text-zinc-50'
+          : 'text-[13px] leading-snug text-zinc-500 dark:text-zinc-400'}>
+          {place ?? t('place.clickToPin')}
+        </p>
+      </div>
       <button
         type="button"
         onClick={onConfirm}
         disabled={!canConfirm}
-        className="rounded-lg bg-blue-500 px-3 py-1 text-[13px] font-semibold text-white shadow-sm transition-transform duration-100 hover:bg-blue-600 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-blue-500 px-4 text-[14px] font-semibold text-white shadow-sm transition duration-100 hover:bg-blue-600 active:scale-95 disabled:cursor-not-allowed disabled:bg-zinc-200 disabled:text-zinc-400 disabled:shadow-none dark:disabled:bg-zinc-700 dark:disabled:text-zinc-500"
       >
+        <Check size={16} strokeWidth={2.5} aria-hidden />
         {t('chat.confirmPin')}
       </button>
     </div>
