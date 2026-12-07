@@ -860,33 +860,30 @@ function takesEnter(target: EventTarget | null): boolean {
 }
 
 /**
- * The foot of the map's place sheet while the agent's question card waits for a pin (#151): the place the pin will answer with
- * (`place`, null before a pin is placed) and Confirm, enabled by `canConfirm`.
+ * The top of the map's place sheet while the agent's question card waits for a pin (#151): the place the pin will
+ * answer with (`place`, null before a pin is placed) and Confirm, enabled by `canConfirm`.
  */
 function PinConfirmBar({ place, canConfirm, onConfirm }: {
   place: string | null; canConfirm: boolean; onConfirm: () => void;
 }) {
   const { t } = useLanguage();
   return (
-    <div role="group" aria-label={t('chat.pinBar')} className="flex items-center gap-3">
-      <span className="grid size-9 shrink-0 place-items-center rounded-full bg-blue-500/10 text-blue-600 dark:bg-blue-400/15 dark:text-blue-300">
-        <MapPin size={18} aria-hidden />
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">{t('chat.pinBar')}</p>
-        <p className={place
-          ? 'truncate text-[14px] font-semibold text-zinc-900 dark:text-zinc-50'
-          : 'text-[13px] leading-snug text-zinc-500 dark:text-zinc-400'}>
-          {place ?? t('place.clickToPin')}
-        </p>
-      </div>
+    <div role="group" aria-label={t('chat.pinBar')} className="space-y-2">
+      <p className="truncate text-[12px] text-zinc-500 dark:text-zinc-400">
+        {place ? (
+          <>
+            {t('chat.pinBar')}:{' '}
+            <span className="font-semibold text-zinc-900 dark:text-zinc-50">{place}</span>
+          </>
+        ) : t('place.clickToPin')}
+      </p>
       <button
         type="button"
         onClick={onConfirm}
         disabled={!canConfirm}
-        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-blue-500 px-4 text-[14px] font-semibold text-white shadow-sm transition duration-100 hover:bg-blue-600 active:scale-95 disabled:cursor-not-allowed disabled:bg-zinc-200 disabled:text-zinc-400 disabled:shadow-none dark:disabled:bg-zinc-700 dark:disabled:text-zinc-500"
+        className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-blue-500 text-[15px] font-semibold text-white transition duration-100 hover:bg-blue-600 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-zinc-200 disabled:text-zinc-400 dark:disabled:bg-zinc-700 dark:disabled:text-zinc-500"
       >
-        <Check size={16} strokeWidth={2.5} aria-hidden />
+        <Check size={17} strokeWidth={2.5} aria-hidden />
         {t('chat.confirmPin')}
       </button>
     </div>
@@ -1401,7 +1398,7 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
     {mapOpen && (
       <PlacePanel pin={pin} onPinChange={movePin} onClose={closeMap}
                   onProfile={(profile) => setPinLabel(placeLabel(profile))}
-                  footer={awaitingPin && (
+                  action={awaitingPin && (
                     <PinConfirmBar place={awaitingPin.placed ? pinnedPlace : null} canConfirm={canConfirmPin}
                                    onConfirm={confirmPin} />
                   )} />
