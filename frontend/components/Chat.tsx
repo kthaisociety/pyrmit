@@ -33,7 +33,7 @@ import CitedMarkdown, { type ClaimFlag } from '@/components/CitedMarkdown';
 import PlaceChip from '@/components/place/PlaceChip';
 import PlacePanel from '@/components/place/PlacePanel';
 import { GLASS } from '@/components/place/glass';
-import { placeFromHistory, placeLabel, type Pin } from '@/lib/place';
+import { placeFromHistory, placeLabel, pointLabel, type Pin } from '@/lib/place';
 
 interface Message {
   id?: number;
@@ -1030,7 +1030,7 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
   // The pin placed after "Pin it on the map" goes back to the agent as the answer once the user confirms it, named
   // by its place, or by its point until (or unless) the place is looked up. A pin confirmed while an answer is on its
   // way would be lost, so Confirm waits for it.
-  const pinnedPlace = pin ? pinLabel ?? `${pin.lat.toFixed(5)}, ${pin.lon.toFixed(5)}` : null;
+  const pinnedPlace = pin ? pinLabel ?? pointLabel(pin) : null;
   const canConfirmPin = awaitingPin?.placed === true && pinnedPlace !== null && !busy;
   const confirmPin = () => {
     if (!canConfirmPin || pinnedPlace === null) return;
