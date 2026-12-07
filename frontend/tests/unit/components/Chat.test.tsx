@@ -374,7 +374,8 @@ describe('confirming the pin that answers a question card', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Click Kungsängen' }));
     await screen.findByText(/Could not look up this place/);
 
-    expect(screen.getByText('59.85050, 17.64100')).toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: 'Place to send as your answer' }))
+      .getByText('59.85050, 17.64100')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Confirm place' }));
 
     await waitFor(() => expect(sent).toHaveLength(1));
