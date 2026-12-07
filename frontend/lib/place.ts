@@ -95,13 +95,6 @@ export interface PlaceProfile {
   notes: string[];
 }
 
-export interface PlaceCoverage {
-  code: string;
-  name: string;
-  bbox: [number, number, number, number]; // west, south, east, north
-  fetched: string;
-}
-
 async function getJson<T>(url: string): Promise<T> {
   const response = await authFetch(url);
   if (!response.ok) {
@@ -118,11 +111,6 @@ async function getJson<T>(url: string): Promise<T> {
 export async function fetchPlaceProfile(pin: Pin, language: Language = 'en'): Promise<PlaceProfile> {
   const query = new URLSearchParams({ lat: String(pin.lat), lon: String(pin.lon), language });
   return getJson<PlaceProfile>(`/api/place/profile?${query}`);
-}
-
-/** The pilot kommuner the map covers, for its first view. Throws an Error when the lookup fails. */
-export async function fetchPlaceCoverage(): Promise<PlaceCoverage[]> {
-  return getJson<PlaceCoverage[]>('/api/place/coverage');
 }
 
 // --- the review mode: which kommuner have plan polygons and which polygons have a document ---------------------

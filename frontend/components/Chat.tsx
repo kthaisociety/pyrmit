@@ -32,7 +32,6 @@ import SourceViewer, { type Citation } from '@/components/SourceViewer';
 import CitedMarkdown, { type ClaimFlag } from '@/components/CitedMarkdown';
 import PlaceChip from '@/components/place/PlaceChip';
 import PlacePanel from '@/components/place/PlacePanel';
-import { GLASS } from '@/components/place/glass';
 import { placeFromHistory, placeLabel, pointLabel, type Pin } from '@/lib/place';
 
 interface Message {
@@ -861,7 +860,7 @@ function takesEnter(target: EventTarget | null): boolean {
 }
 
 /**
- * The bar over the map while the agent's question card waits for a pin (#151): the place the pin will answer with
+ * The foot of the map's place sheet while the agent's question card waits for a pin (#151): the place the pin will answer with
  * (`place`, null before a pin is placed) and Confirm, enabled by `canConfirm`.
  */
 function PinConfirmBar({ place, canConfirm, onConfirm }: {
@@ -869,8 +868,7 @@ function PinConfirmBar({ place, canConfirm, onConfirm }: {
 }) {
   const { t } = useLanguage();
   return (
-    <div role="group" aria-label={t('chat.pinBar')}
-         className={`absolute inset-x-3 bottom-3 z-30 flex items-center gap-3 rounded-2xl p-2.5 pl-3 shadow-[0_12px_40px_rgba(0,0,0,0.22)] ${GLASS}`}>
+    <div role="group" aria-label={t('chat.pinBar')} className="flex items-center gap-3">
       <span className="grid size-9 shrink-0 place-items-center rounded-full bg-blue-500/10 text-blue-600 dark:bg-blue-400/15 dark:text-blue-300">
         <MapPin size={18} aria-hidden />
       </span>
@@ -1401,14 +1399,12 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
       </div>
     </div>
     {mapOpen && (
-      <div className="relative h-full shrink-0">
-        <PlacePanel pin={pin} onPinChange={movePin} onClose={closeMap}
-                    onProfile={(profile) => setPinLabel(placeLabel(profile))} />
-        {awaitingPin && (
-          <PinConfirmBar place={awaitingPin.placed ? pinnedPlace : null} canConfirm={canConfirmPin}
-                         onConfirm={confirmPin} />
-        )}
-      </div>
+      <PlacePanel pin={pin} onPinChange={movePin} onClose={closeMap}
+                  onProfile={(profile) => setPinLabel(placeLabel(profile))}
+                  footer={awaitingPin && (
+                    <PinConfirmBar place={awaitingPin.placed ? pinnedPlace : null} canConfirm={canConfirmPin}
+                                   onConfirm={confirmPin} />
+                  )} />
     )}
     </div>
   );
