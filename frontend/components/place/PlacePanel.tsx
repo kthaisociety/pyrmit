@@ -18,7 +18,7 @@ export interface PlacePanelProps {
   onPinChange: (pin: Pin) => void;
   onClose: () => void;
   onProfile?: (profile: PlaceProfile) => void; // the profile of the pin, once it is looked up
-  footer?: ReactNode; // shown at the foot of the place sheet, under the card (the chat's confirm bar, #151)
+  action?: ReactNode; // shown at the top of the place sheet, above the card (the chat's Confirm, #151)
 }
 
 type Lookup = { pin: Pin; profile: PlaceProfile | null; error: string | null };
@@ -43,19 +43,19 @@ function outlinesOf(profile: PlaceProfile | null): PlaceOutline[] {
 }
 
 // The share of the panel the card covers: expanded from 38 % of the height, collapsed or empty a strip (a wider one
-// with a footer)
-function sheetCover(hasCard: boolean, expanded: boolean, hasFooter: boolean): number {
+// with an action)
+function sheetCover(hasCard: boolean, expanded: boolean, hasAction: boolean): number {
   if (hasCard && expanded) return 0.6;
   const strip = hasCard ? 0.16 : 0.1;
-  return hasFooter ? strip + 0.08 : strip;
+  return hasAction ? strip + 0.1 : strip;
 }
 
-// Where the sheet's top sits: from 38 % of the height expanded, else a strip; with a footer and no card, as tall as
-// the footer needs
-function sheetTop(hasCard: boolean, expanded: boolean, hasFooter: boolean): string {
+// Where the sheet's top sits: from 38 % of the height expanded, else a strip; with an action and no card, as tall as
+// the action needs
+function sheetTop(hasCard: boolean, expanded: boolean, hasAction: boolean): string {
   if (hasCard && expanded) return 'top-[38%]';
-  if (hasCard) return hasFooter ? 'top-[calc(100%-11.5rem)]' : 'top-[calc(100%-7.5rem)]';
-  return hasFooter ? '' : 'top-[calc(100%-4.25rem)]';
+  if (hasCard) return hasAction ? 'top-[calc(100%-12rem)]' : 'top-[calc(100%-7.5rem)]';
+  return hasAction ? '' : 'top-[calc(100%-4.25rem)]';
 }
 
 // A search match on the map, waiting for "Pin here" before the pin moves
@@ -134,7 +134,7 @@ function ReviewCard({ coverage, plans, zoomedIn, error }: {
  * The map panel beside the conversation (labelled "Map"): a click on the map moves the pin, and the place card of
  * the pin is fetched and shown in a sheet over the map, with the property, plans and zones outlined on it.
  */
-export default function PlacePanel({ pin, onPinChange, onClose, onProfile, footer }: PlacePanelProps) {
+export default function PlacePanel({ pin, onPinChange, onClose, onProfile, action }: PlacePanelProps) {
   const { language, t } = useLanguage();
   const [lookup, setLookup] = useState<Lookup | null>(null);
   const onProfileRef = useRef(onProfile);
@@ -220,7 +220,7 @@ export default function PlacePanel({ pin, onPinChange, onClose, onProfile, foote
     >
       <div className="absolute inset-0">
         <PlaceMap pin={pin} outlines={outlines} bounds={FIRST_VIEW}
-                  bottomInset={sheetCover(hasCard, expanded, Boolean(footer))}
+                  bottomInset={sheetCover(hasCard, expanded, Boolean(action))}
                   proposal={proposal} review={review} onMapClick={onPinChange} onViewChange={setView} />
       </div>
 
@@ -269,7 +269,7 @@ export default function PlacePanel({ pin, onPinChange, onClose, onProfile, foote
 
       <div
         className={`absolute inset-x-2 bottom-2 z-10 flex flex-col overflow-hidden rounded-[22px] transition-[top] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${GLASS} ${
-          sheetTop(hasCard, expanded, Boolean(footer))
+          sheetTop(hasCard, expanded, Boolean(action))
         }`}
       >
         <button
@@ -282,8 +282,9 @@ export default function PlacePanel({ pin, onPinChange, onClose, onProfile, foote
         >
           <span className="h-[5px] w-9 rounded-full bg-zinc-400/60 dark:bg-zinc-500/60" />
         </button>
+        {action && <div className="shrink-0 px-4 pb-3">{action}</div>}
         <div className="flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
-          {!pin && !footer && (
+          {!pin && !action && (
             <p className="py-1 text-[13px] text-zinc-500 dark:text-zinc-400">{t('place.clickToPin')}</p>
           )}
           {pin && !settled && (
@@ -300,9 +301,6 @@ export default function PlacePanel({ pin, onPinChange, onClose, onProfile, foote
             </div>
           )}
         </div>
-        {footer && (
-          <div className="shrink-0 border-t border-black/5 px-3 pb-3 pt-2.5 dark:border-white/10">{footer}</div>
-        )}
       </div>
     </aside>
   );

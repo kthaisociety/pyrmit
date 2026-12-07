@@ -154,7 +154,7 @@ Note: `docker-compose.yml` still defines a local `db` pgvector container (seeded
 | GET    | `/api/benchmark/run/{job_id}`      | Progress and result of that job (polled) |
 | GET    | `/api/pipeline`                    | Measures of each corpus-building step (crawl coverage, PDF filter errors, OCR benchmark, checks, retrieval eval, plans, tool latency) read from the files the steps write; cached until one changes. Without a corpus: the national snapshot `data/agentic/pipeline-national.json` |
 | GET    | `/api/place/profile?lat=&lon=&language=` | Place profile of a pinned point, its notes and permits in the page language (`sv`/`en`, default `en`, ADR-0013): property (live), plans with their documents, zones, plans in progress, inside / outside detaljplan (no model call, ADR-0003) |
-| GET    | `/api/place/coverage`              | Every kommun with a snapshot, pilot or plan-layer (code, name, bbox, fetch date); the map no longer reads it, it opens on central Uppsala (`PlacePanel.FIRST_VIEW`) |
+| GET    | `/api/place/coverage`              | Every kommun with a snapshot, pilot or plan-layer (code, name, bbox, fetch date); the map no longer reads it, it opens straight on central Uppsala (`PlacePanel.FIRST_VIEW`, set before its first frame) |
 | GET    | `/api/place/review/coverage`       | Every registry kommun and snapshot as a GeoJSON outline: covered, polygons, matched, fetch date, why not (review mode) |
 | GET    | `/api/place/review/plans?bbox=`    | The plan polygons in a box of at most 2° by 1°, at most 4,000, with their match level and `truncated`; 422 for a wider or malformed box (ADR-0008) |
 | GET    | `/api/place/search?q=`             | Address / place search for the map (the pilot kommun's address register, else Nominatim at 1 request/s); 503 when Nominatim is down |
@@ -765,7 +765,7 @@ each turn's tool results so the card stays in the user's language. The chat save
 event `{questions, offer_pin}` (an open question too) and skips the claim check; `frontend/components/QuestionCard.tsx`
 shows it with an "Other" field per question, one reply message for the whole card, locked once answered (old saved
 `{options}` cards still read). Its "Pin it on the map" opens the map and waits for a pin: map clicks and "Pin here"
-only move it, the foot of the map's place sheet (`PlacePanel`'s `footer`) names the place (its coordinates until it is looked up, or when the lookup fails) and
+only move it, the top of the map's place sheet (`PlacePanel`'s `action`) names the place (its coordinates until it is looked up, or when the lookup fails) and
 its Confirm (or Enter outside a text field) sends it as the answer; closing the map ends the wait, sending nothing
 (#151). A message typed below an open card is sent with `answer_to_question`, so the agent
 answers instead of asking again: such a run (`allow_ask=False`) gets `ANSWERED_GUIDE` in place of the asking rule `ASK_GUIDE`, since the rule alone

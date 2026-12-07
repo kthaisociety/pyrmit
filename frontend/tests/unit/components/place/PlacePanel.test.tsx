@@ -65,15 +65,19 @@ describe('map panel', () => {
     expect(screen.getByTestId('map')).toHaveAttribute('data-bounds', FIRST_VIEW.join(','));
   });
 
-  it('shows a footer at the foot of the place sheet', async () => {
-    /** A footer handed to the panel sits in the sheet under the card, and stands in for the sheet's empty hint. */
-    render(createElement(PlacePanel, {
-      pin: null, onPinChange: () => undefined, onClose: () => undefined,
-      footer: createElement('p', null, 'Confirm here'),
-    }), { wrapper: LanguageProvider });
-
+  it('shows an action at the top of the place sheet', async () => {
+    /** An action handed to the panel sits in the sheet above the card, and stands in for the sheet's empty hint. */
+    const props = { pin: null as Pin | null, onPinChange: () => undefined, onClose: () => undefined,
+                    action: createElement('p', null, 'Confirm here') };
+    const view = render(createElement(PlacePanel, props), { wrapper: LanguageProvider });
     expect(screen.getByText('Confirm here')).toBeInTheDocument();
     expect(screen.queryByText('Click the map to pin a place in Uppsala.')).not.toBeInTheDocument();
+
+    view.rerender(createElement(PlacePanel, { ...props, pin: { lat: 59.8505, lon: 17.641 } }));
+    const card = await screen.findByRole('heading', { name: 'Uppsala Kungsängen 7:8' });
+
+    expect(screen.getByText('Confirm here').compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING)
+      .toBeTruthy();
   });
 
   it('places a pin where the map is clicked and shows the place card', async () => {
