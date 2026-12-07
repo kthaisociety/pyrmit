@@ -229,6 +229,32 @@ describe('questions with options', () => {
     expect(await screen.findByTestId('map')).toBeInTheDocument();
   });
 
+  it('answers with the place once the user has pinned it from the button', async () => {
+    /** "Pin it on the map" opens the map; the pin then goes back to the agent, with the place, on its own. */
+    let sent: { messages: { role: string; content: string }[]; place?: unknown } | null = null;
+    server.use(
+      http.get('*/api/sessions/s3', () => HttpResponse.json([
+        ASKED[0],
+        { ...ASKED[1], session_id: 's3',
+          trace: [{ type: 'pipeline', stage: 'choices', data: { options: ['Answer generally'], offer_pin: true } }] },
+      ])),
+      http.post('*/api/chat/stream', async ({ request }) => {
+        sent = (await request.json()) as typeof sent;
+        return sse({ type: 'session_id', session_id: 's3' }, { type: 'done', session_id: 's3' });
+      }),
+    );
+    chat('s3');
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Pin it on the map' }));
+    expect(screen.getByText(/click the map to pin the place/i)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Click Kungsängen' }));
+
+    await waitFor(() => expect(sent).not.toBeNull());
+    expect(sent!.messages.at(-1)!.content).toMatch(/Uppsala Kungsängen 7:8/);
+    expect(sent!.place).toEqual({ lat: 59.8505, lon: 17.641, label: 'Uppsala Kungsängen 7:8' });
+    expect((sent as unknown as { answer_to_question?: boolean }).answer_to_question).toBe(true);
+  });
+
   it('shows no options under an earlier answer', async () => {
     /** Once the user has answered, the old question's buttons are gone. */
     server.use(http.get('*/api/sessions/s2', () => HttpResponse.json([
@@ -241,199 +267,6 @@ describe('questions with options', () => {
 
     await screen.findByText(/In Södermalm/);
     expect(screen.queryByRole('button', { name: 'The pinned Uppsala property' })).not.toBeInTheDocument();
-  });
-});
-
-// --- confirming the pin that answers a question card (#151) ----------------------------------------
-
-describe('confirming the pin that answers a question card', () => {
-  const PIN_CARD = [
-    { id: 1, role: 'user', content: 'Can I build a house on my plot?', session_id: 's5',
-      created_at: '2026-10-25T10:00:00Z' },
-    { id: 2, role: 'assistant', content: 'Which plot do you mean?', session_id: 's5',
-      created_at: '2026-10-25T10:00:05Z', status: 'done',
-      trace: [{ type: 'pipeline', stage: 'choices',
-                data: { questions: [{ question: 'Which plot do you mean?', options: [] }], offer_pin: true } }] },
-  ];
-  const KUNGSANGEN = 'Uppsala Kungsängen 7:8';
-  type Sent = { messages: { role: string; content: string }[]; place?: unknown; answer_to_question?: boolean };
-  let view: ReturnType<typeof chat> | null = null;
-
-  // The chat on the card, the stream recorded: `sent` holds every question the chat sent
-  function onCard(history: object[] = PIN_CARD) {
-    const sent: Sent[] = [];
-    server.use(
-      http.get('*/api/sessions/s5', () => HttpResponse.json(history)),
-      http.post('*/api/chat/stream', async ({ request }) => {
-        sent.push((await request.json()) as Sent);
-        return sse({ type: 'session_id', session_id: 's5' }, { type: 'done', session_id: 's5' });
-      }),
-    );
-    view = chat('s5');
-    return sent;
-  }
-
-  async function askForPin() {
-    await userEvent.click(await screen.findByRole('button', { name: 'Pin it on the map' }));
-  }
-
-  async function clickKungsangen() {
-    await userEvent.click(screen.getByRole('button', { name: 'Click Kungsängen' }));
-    await screen.findByRole('heading', { name: KUNGSANGEN });
-  }
-
-  it('sends nothing when the map is clicked', async () => {
-    /** A map click after "Pin it on the map" moves the pin and sends nothing. */
-    const sent = onCard();
-    await askForPin();
-
-    await clickKungsangen();
-    await userEvent.click(screen.getByRole('button', { name: 'Click Kåbo' }));
-    await screen.findByRole('heading', { name: 'Uppsala Kåbo 1:1' });
-
-    expect(screen.queryByText(/I pinned the place on the map/)).not.toBeInTheDocument();
-    expect(sent).toEqual([]);
-    expect(screen.getByTestId('map')).toHaveAttribute('data-pin', '59.88,17.68');
-  });
-
-  it('sends nothing when a search match is pinned', async () => {
-    /** "Pin here" from the search moves the pin and sends nothing. */
-    const sent = onCard();
-    server.use(http.get('*/api/place/search', () => HttpResponse.json([
-      { label: 'Kåbovägen 1, Uppsala', lat: 59.88, lon: 17.68, kind: 'house', kommun: 'Uppsala kommun', in_pilot: true },
-    ])));
-    await askForPin();
-
-    await userEvent.type(screen.getByRole('searchbox', { name: 'Search for a place' }), 'kåbovägen 1{Enter}');
-    await userEvent.click(await screen.findByRole('button', { name: /Kåbovägen 1, Uppsala/ }));
-    await userEvent.click(screen.getByRole('button', { name: 'Pin here' }));
-    await screen.findByRole('heading', { name: 'Uppsala Kåbo 1:1' });
-
-    expect(screen.queryByText(/I pinned the place on the map/)).not.toBeInTheDocument();
-    expect(sent).toEqual([]);
-  });
-
-  it('enables Confirm only once a pin is placed after the request', async () => {
-    /** The pin already on the map does not answer the card: Confirm waits for a new one. */
-    onCard();
-    await userEvent.click(await screen.findByRole('button', { name: 'Open map' }));
-    await clickKungsangen();
-    await askForPin();
-
-    expect(screen.getByRole('button', { name: 'Confirm place' })).toBeDisabled();
-    await userEvent.click(screen.getByRole('button', { name: 'Click Kåbo' }));
-
-    expect(screen.getByRole('button', { name: 'Confirm place' })).toBeEnabled();
-  });
-
-  it('sends the pinned place as the answer when Confirm is clicked', async () => {
-    /** Confirm sends the place, with its name, as the answer to the card, and the wait ends. */
-    const sent = onCard();
-    await askForPin();
-    await clickKungsangen();
-
-    await userEvent.click(screen.getByRole('button', { name: 'Confirm place' }));
-
-    await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0].messages.at(-1)!.content).toMatch(/Uppsala Kungsängen 7:8/);
-    expect(sent[0].place).toEqual({ lat: 59.8505, lon: 17.641, label: KUNGSANGEN });
-    expect(sent[0].answer_to_question).toBe(true);
-    expect(screen.queryByRole('button', { name: 'Confirm place' })).not.toBeInTheDocument();
-  });
-
-  it('confirms on Enter outside a text field', async () => {
-    /** Enter pressed while no text field has the focus confirms the pin. */
-    const sent = onCard();
-    await askForPin();
-    await clickKungsangen();
-
-    (document.activeElement as HTMLElement).blur();
-    await userEvent.keyboard('{Enter}');
-
-    await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0].messages.at(-1)!.content).toMatch(/Uppsala Kungsängen 7:8/);
-  });
-
-  it('does not confirm on Enter in a text field', async () => {
-    /** Enter in the map's search field searches, it does not confirm the pin. */
-    const sent = onCard();
-    await askForPin();
-    await clickKungsangen();
-
-    await userEvent.type(screen.getByRole('searchbox', { name: 'Search for a place' }), 'kåbo{Enter}');
-
-    expect(sent).toEqual([]);
-    expect(screen.getByRole('button', { name: 'Confirm place' })).toBeInTheDocument();
-  });
-
-  it('sends the coordinates when the place could not be looked up', async () => {
-    /** A failed lookup does not block Confirm: the place is named by its coordinates. */
-    const sent = onCard();
-    server.use(http.get('*/api/place/profile', () =>
-      HttpResponse.json({ detail: 'The place lookup is unavailable.' }, { status: 503 })));
-    await askForPin();
-    await userEvent.click(screen.getByRole('button', { name: 'Click Kungsängen' }));
-    await screen.findByText(/Could not look up this place/);
-
-    expect(within(screen.getByRole('group', { name: 'Place to send as your answer' }))
-      .getByText('59.85050, 17.64100')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Confirm place' }));
-
-    await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0].messages.at(-1)!.content).toMatch(/59\.85050, 17\.64100/);
-    expect(sent[0].answer_to_question).toBe(true);
-  });
-
-  it('ends the wait without sending when the map is closed', async () => {
-    /** Closing the map before confirming sends nothing and keeps the pin; the card's button asks again. */
-    const sent = onCard();
-    await askForPin();
-    await userEvent.click(screen.getByRole('button', { name: 'Click Kungsängen' }));
-
-    await userEvent.click(screen.getByRole('button', { name: 'Close map' }));
-
-    expect(sent).toEqual([]);
-    expect(screen.queryByText(/then confirm/i)).not.toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: /Uppsala Kungsängen 7:8/ })).toBeInTheDocument();
-    await askForPin();
-    expect(screen.getByRole('button', { name: 'Confirm place' })).toBeDisabled();
-  });
-
-  it('ends the wait when the card is answered another way', async () => {
-    /** An answer typed in the chat answers the card: the pin no longer waits to be confirmed. */
-    const sent = onCard();
-    await askForPin();
-    await clickKungsangen();
-
-    await userEvent.type(screen.getByPlaceholderText('Ask about building permits...'), 'The plot by the river{Enter}');
-
-    await waitFor(() => expect(sent).toHaveLength(1));
-    expect(screen.queryByRole('group', { name: 'Place to send as your answer' })).not.toBeInTheDocument();
-  });
-
-  it('ends the wait when another chat is opened', async () => {
-    /** The wait belongs to its chat: opening another chat leaves no Confirm that would answer there. */
-    onCard();
-    await askForPin();
-    await clickKungsangen();
-
-    view!.rerender(createElement(Chat, { sessionId: null, onSessionCreated: () => undefined, user: { name: 'anna' } }));
-
-    await waitFor(() =>
-      expect(screen.queryByRole('group', { name: 'Place to send as your answer' })).not.toBeInTheDocument());
-  });
-
-  it('holds Confirm while an answer is still being written', async () => {
-    /** Confirm is disabled while an answer is on its way, so the pin is not lost. */
-    onCard([
-      { id: 9, role: 'assistant', content: 'An earlier answer', session_id: 's5', created_at: '2026-10-25T09:59:00Z',
-        status: 'streaming' },
-      ...PIN_CARD,
-    ]);
-    await askForPin();
-    await clickKungsangen();
-
-    expect(screen.getByRole('button', { name: 'Confirm place' })).toBeDisabled();
   });
 });
 

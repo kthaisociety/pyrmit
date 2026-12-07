@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Layers, Loader2, X } from 'lucide-react';
 
 import PlaceCard from '@/components/place/PlaceCard';
@@ -8,8 +8,8 @@ import { GLASS } from '@/components/place/glass';
 import PlaceMap, { type MapView, type PlaceOutline, type ReviewLayers } from '@/components/place/PlaceMap';
 import PlaceSearch from '@/components/place/PlaceSearch';
 import {
-  COVERAGE_COLOURS, MATCH_COLOURS, fetchPlaceProfile, fetchPlansInView, fetchReviewCoverage,
-  type BBox, type Pin, type PlaceProfile, type PlaceSearchResult, type ReviewCoverage, type ReviewPlans,
+  COVERAGE_COLOURS, MATCH_COLOURS, fetchPlaceCoverage, fetchPlaceProfile, fetchPlansInView, fetchReviewCoverage,
+  type Pin, type PlaceProfile, type PlaceSearchResult, type ReviewCoverage, type ReviewPlans,
 } from '@/lib/place';
 import { fill, useLanguage } from '@/lib/i18n';
 
@@ -18,7 +18,6 @@ export interface PlacePanelProps {
   onPinChange: (pin: Pin) => void;
   onClose: () => void;
   onProfile?: (profile: PlaceProfile) => void; // the profile of the pin, once it is looked up
-  action?: ReactNode; // shown at the top of the place sheet, above the card (the chat's Confirm, #151)
 }
 
 type Lookup = { pin: Pin; profile: PlaceProfile | null; error: string | null };
@@ -26,9 +25,6 @@ type Lookup = { pin: Pin; profile: PlaceProfile | null; error: string | null };
 // The zoom from which the review mode fetches the plans in view (about a kommun's size, see ADR-0008); below it the
 // map shows the kommuner coloured by coverage only
 export const REVIEW_PLANS_ZOOM = 10;
-
-// The map's first view without a pin: central Uppsala, the pilot kommun
-export const FIRST_VIEW: BBox = [17.58, 59.83, 17.7, 59.89];
 
 // The system font (SF Pro on Apple devices), as in Apple Maps
 const SYSTEM_FONT = '[font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif]';
@@ -42,20 +38,10 @@ function outlinesOf(profile: PlaceProfile | null): PlaceOutline[] {
   ];
 }
 
-// The share of the panel the card covers: expanded from 38 % of the height, collapsed or empty a strip (a wider one
-// with an action)
-function sheetCover(hasCard: boolean, expanded: boolean, hasAction: boolean): number {
-  if (hasCard && expanded) return 0.6;
-  const strip = hasCard ? 0.16 : 0.1;
-  return hasAction ? strip + 0.1 : strip;
-}
-
-// Where the sheet's top sits: from 38 % of the height expanded, else a strip; with an action and no card, as tall as
-// the action needs
-function sheetTop(hasCard: boolean, expanded: boolean, hasAction: boolean): string {
-  if (hasCard && expanded) return 'top-[38%]';
-  if (hasCard) return hasAction ? 'top-[calc(100%-12rem)]' : 'top-[calc(100%-7.5rem)]';
-  return hasAction ? '' : 'top-[calc(100%-4.25rem)]';
+// The share of the panel the card covers: expanded from 38 % of the height, collapsed or empty a strip
+function sheetCover(hasCard: boolean, expanded: boolean): number {
+  if (!hasCard) return 0.1;
+  return expanded ? 0.6 : 0.16;
 }
 
 // A search match on the map, waiting for "Pin here" before the pin moves
@@ -130,14 +116,23 @@ function ReviewCard({ coverage, plans, zoomedIn, error }: {
   );
 }
 
+function union(boxes: [number, number, number, number][]): [number, number, number, number] | null {
+  if (boxes.length === 0) return null;
+  return [
+    Math.min(...boxes.map((box) => box[0])), Math.min(...boxes.map((box) => box[1])),
+    Math.max(...boxes.map((box) => box[2])), Math.max(...boxes.map((box) => box[3])),
+  ];
+}
+
 /**
  * The map panel beside the conversation (labelled "Map"): a click on the map moves the pin, and the place card of
  * the pin is fetched and shown in a sheet over the map, with the property, plans and zones outlined on it.
  */
-export default function PlacePanel({ pin, onPinChange, onClose, onProfile, action }: PlacePanelProps) {
+export default function PlacePanel({ pin, onPinChange, onClose, onProfile }: PlacePanelProps) {
   const { language, t } = useLanguage();
   const [lookup, setLookup] = useState<Lookup | null>(null);
   const onProfileRef = useRef(onProfile);
+  const [bounds, setBounds] = useState<[number, number, number, number] | null>(null);
   const [expanded, setExpanded] = useState(true);
   // A search match waiting for the user's confirmation: the current pin and card stay until then
   const [proposal, setProposal] = useState<PlaceSearchResult | null>(null);
@@ -149,6 +144,12 @@ export default function PlacePanel({ pin, onPinChange, onClose, onProfile, actio
   // The backend's error messages; the panel words them in the page language when it shows them
   const [coverageError, setCoverageError] = useState<string | null>(null);
   const [plansError, setPlansError] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetchPlaceCoverage()
+      .then((kommuner) => setBounds(union(kommuner.map((kommun) => kommun.bbox))))
+      .catch(() => setBounds(null)); // the map then opens on all of Sweden
+  }, []);
 
   useEffect(() => {
     onProfileRef.current = onProfile;
@@ -219,8 +220,7 @@ export default function PlacePanel({ pin, onPinChange, onClose, onProfile, actio
       className={`place-map relative h-full w-[440px] shrink-0 overflow-hidden border-l border-zinc-200 bg-zinc-100 ${SYSTEM_FONT} motion-safe:animate-[slide-in-right_280ms_cubic-bezier(0.32,0.72,0,1)] dark:border-zinc-800 dark:bg-zinc-900`}
     >
       <div className="absolute inset-0">
-        <PlaceMap pin={pin} outlines={outlines} bounds={FIRST_VIEW}
-                  bottomInset={sheetCover(hasCard, expanded, Boolean(action))}
+        <PlaceMap pin={pin} outlines={outlines} bounds={bounds} bottomInset={sheetCover(hasCard, expanded)}
                   proposal={proposal} review={review} onMapClick={onPinChange} onViewChange={setView} />
       </div>
 
@@ -269,7 +269,7 @@ export default function PlacePanel({ pin, onPinChange, onClose, onProfile, actio
 
       <div
         className={`absolute inset-x-2 bottom-2 z-10 flex flex-col overflow-hidden rounded-[22px] transition-[top] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${GLASS} ${
-          sheetTop(hasCard, expanded, Boolean(action))
+          hasCard ? (expanded ? 'top-[38%]' : 'top-[calc(100%-7.5rem)]') : 'top-[calc(100%-4.25rem)]'
         }`}
       >
         <button
@@ -282,9 +282,8 @@ export default function PlacePanel({ pin, onPinChange, onClose, onProfile, actio
         >
           <span className="h-[5px] w-9 rounded-full bg-zinc-400/60 dark:bg-zinc-500/60" />
         </button>
-        {action && <div className="shrink-0 px-4 pb-3">{action}</div>}
         <div className="flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
-          {!pin && !action && (
+          {!pin && (
             <p className="py-1 text-[13px] text-zinc-500 dark:text-zinc-400">{t('place.clickToPin')}</p>
           )}
           {pin && !settled && (
