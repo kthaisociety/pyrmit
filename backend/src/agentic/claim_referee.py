@@ -96,6 +96,7 @@ CANDIDATES = {"Jev 1.14": "typesafe/jev-1.14", "d1.3-ultra": "typesafe/d1.3-ultr
               "GPT-6 Luna Decisions": "openai/gpt-6-luna-decisions", "Solar Decide Flash": "upstage/solar-decide-flash"}
 THRESHOLD_GRID = tuple(round(0.05 * step, 2) for step in range(1, 20))  # 0.05 .. 0.95, each threshold searched
 MAX_FALSE_FLAGS = 0.25  # a candidate flagging a larger share of what should pass cannot win
+TARGET_CAUGHT = 0.9  # the share of the real errors to catch; at or above it, fewer false flags come first
 COMPARE_RUNS = 2  # validation runs per candidate; the worse is kept on each measure
 
 REFEREE_INSTRUCTIONS = """You referee claims taken from an assistant's answer about Swedish planning and building law.
@@ -964,19 +965,20 @@ def compare(reference: dict, cases: list[dict],
 
     - Baseline: CheckOptions(), the live check, measured `runs` times on validation; per measure the worse run is kept.
     - Thresholds: for each candidate, every pair (supported_at, needs_source_at) of `grid` x `grid` is measured on the
-      tuning split with the candidate's model, the other options at their defaults. Of the pairs that catch every
-      real error of tuning, the one with the smallest share of false flags there is taken; with none, the pair with
-      the highest caught share, then the smallest share of false flags. A tie goes to the lower supported_at, then
-      the higher needs_source_at (the more lenient pair).
+      tuning split with the candidate's model, the other options at their defaults. Of the pairs that catch at least
+      TARGET_CAUGHT of the real errors of tuning, the one with the smallest share of false flags there is taken, then
+      the higher caught share; with none, the pair with the highest caught share, then the smallest share of false
+      flags. A tie goes to the lower supported_at, then the higher needs_source_at (the more lenient pair).
     - Validation: the candidate at those thresholds is measured `runs` times on validation, one answer at a time as
       `measure` does; per measure the worse run is kept: the lower caught share, agreement and cases right, the
       higher false-flag share, seconds (median, max), calls per answer, not_checked and failed; "missed" is every real
       error missed in any run, without repeats, in `measure`'s order.
     - Wins: a candidate wins when, on validation, it judged everything (not_checked and failed 0), flags at most
-      MAX_FALSE_FLAGS of what should pass, has a median of at most SLOW_SECONDS per answer, and catches a larger share
-      of the real errors than the baseline, or the same share with a smaller share of false flags. Agreement and cases
-      right never decide. Among winners: the higher caught share, then the smaller false-flag share, then the first
-      in `candidates`.
+      MAX_FALSE_FLAGS of what should pass, has a median of at most SLOW_SECONDS per answer, and does better than the
+      baseline by the same order as the thresholds: catching at least TARGET_CAUGHT of the real errors beats catching
+      less; two that reach it, the smaller share of false flags wins, then the larger caught share; two below it, the
+      larger caught share wins, then the smaller share of false flags. Agreement and cases right never decide. Among
+      winners: the best by that order, then the first in `candidates`.
     - A candidate whose check_with(options) or check raises (a model the provider does not serve) stops there: its
       "error" is the exception's text, it does not win, and the others are measured. The baseline raising propagates.
 
@@ -1014,9 +1016,7 @@ def compare(reference: dict, cases: list[dict],
         measured[name] = result
     order = list(measured)
     won = [name for name in order if measured[name]["wins"]]
-    winner = max(won, key=lambda name: (_share(measured[name]["validation"]["caught"]),
-                                        -_share(measured[name]["validation"]["false_flags"]), -order.index(name)),
-                 default=None)
+    winner = max(won, key=lambda name: (*_standing(measured[name]["validation"]), -order.index(name)), default=None)
     return {"baseline": baseline, "candidates": measured, "winner": winner,
             "options": measured[winner]["options"] if winner else None}
 
@@ -1028,14 +1028,14 @@ def _share(stats: dict, empty: float = 0.0) -> float:
 
 def _thresholds(reference: dict, cases: list[dict], check_with: Callable, model: str, grid: tuple[float, ...],
                 workers: int) -> tuple[dict, CheckOptions]:
-    """The most lenient (supported_at, needs_source_at) of `grid` x `grid` that catches every real error of tuning
-    with the fewest false flags, else the highest caught share (see `compare`): (its "tuning" entry, its options)."""
+    """The (supported_at, needs_source_at) of `grid` x `grid` that does best on tuning by `_standing`, the most
+    lenient of equals (see `compare`): (its "tuning" entry, its options)."""
     best = None
     for supported_at in grid:
         for needs_source_at in grid:
             options = replace(CheckOptions(), model=model, supported_at=supported_at, needs_source_at=needs_source_at)
             tuning = measure(reference, cases, check_with(options), options=options, workers=workers)["tuning"]
-            key = (_share(tuning["caught"], 1.0), -_share(tuning["false_flags"]), -supported_at, needs_source_at)
+            key = (*_standing(tuning), -supported_at, needs_source_at)
             if best is None or key > best[0]:
                 best = (key, options, tuning)
     _, options, tuning = best
@@ -1076,6 +1076,14 @@ def _worse(splits: list[dict]) -> dict:
     return out
 
 
+def _standing(split: dict) -> tuple:
+    """How well a split of `measure` does, higher better: catching at least TARGET_CAUGHT of the real errors comes
+    first; at or above it, the smaller share of false flags, then the larger caught share; below it, the larger caught
+    share, then the smaller share of false flags."""
+    caught, flagged = _share(split["caught"], 1.0), _share(split["false_flags"])
+    return (True, -flagged, caught) if caught >= TARGET_CAUGHT else (False, caught, -flagged)
+
+
 def _why_not(result: dict, baseline: dict) -> list[str]:
     """The reasons a measured candidate does not win against the baseline (see `compare`)."""
     if result["error"] is not None:
@@ -1088,9 +1096,7 @@ def _why_not(result: dict, baseline: dict) -> list[str]:
         why.append("false_flags")
     if mine["seconds"]["median"] is not None and mine["seconds"]["median"] > SLOW_SECONDS:
         why.append("slow")
-    caught, base_caught = _share(mine["caught"]), _share(base["caught"])
-    if not (caught > base_caught or (caught == base_caught
-                                     and _share(mine["false_flags"]) < _share(base["false_flags"]))):
+    if _standing(mine) <= _standing(base):
         why.append("not_better")
     return why
 
@@ -1134,9 +1140,10 @@ def compare_report(result: dict) -> str:
                      _right(_known_right(block)), won])
     lines = ["# The claim check's decision model", "",
              f"- check: {check_version()}",
-             (f"- A candidate wins when, on validation and as the worse of {COMPARE_RUNS} runs, it catches a larger share "
-              "of the real errors than the current check, or the same share with a smaller share of false flags; it "
-              f"must judge everything, flag at most {MAX_FALSE_FLAGS:.0%} of what should pass and take at most "
+             (f"- A candidate wins when, on validation and as the worse of {COMPARE_RUNS} runs, it does better than the "
+              f"current check: catching at least {TARGET_CAUGHT:.0%} of the real errors beats catching less; at or above "
+              f"it, fewer false flags win, below it a larger caught share; the thresholds are picked on tuning the same "
+              f"way. It must judge everything, flag at most {MAX_FALSE_FLAGS:.0%} of what should pass and take at most "
               f"{SLOW_SECONDS:g} s per answer (median). Agreement and cases right are for reading only."), "",
              "## Validation", "",
              _table(["Run", "Model", "supported_at", "needs_source_at", "Real errors caught", "False flags",
@@ -1454,7 +1461,8 @@ def _comparing_checks(tools) -> Callable[[CheckOptions], Callable[[str, list, st
     - A model is asked one probe question first: a refusal other than a rate limit or server error (a model the
       provider does not serve) raises with the provider's error, which stops that candidate.
     - The first request of each options (the threshold search) answers a question already asked of the same model
-      from a cache: the questions do not depend on the thresholds, so the whole search costs about one run's calls.
+      from a cache, a refused question with the same error: the questions do not depend on the thresholds, so the
+      whole search costs about one run's calls.
       A later request of the same options (each validation run, the baseline's second run) asks the model again, so
       runs differ as the model does. Checks run one measure at a time, so the mode is set per check.
 
@@ -1464,7 +1472,7 @@ def _comparing_checks(tools) -> Callable[[CheckOptions], Callable[[str, list, st
     from agentic import claim_check
     from llm import ask_decision_model
 
-    cache: dict[tuple, dict] = {}
+    cache: dict[tuple, dict | Exception] = {}
     lock, cached, probed, requested = threading.Lock(), [False], set(), set()
 
     def ask(state, questions, *, model, **kwargs):
@@ -1472,12 +1480,17 @@ def _comparing_checks(tools) -> Callable[[CheckOptions], Callable[[str, list, st
             return ask_decision_model(state, questions, model=model, **kwargs)
         key = (model, json.dumps(state, sort_keys=True, ensure_ascii=False), json.dumps(questions, sort_keys=True))
         with lock:
-            if key in cache:
-                return cache[key]
-        answers = ask_decision_model(state, questions, model=model, **kwargs)
-        with lock:
-            cache[key] = answers
-        return answers
+            found = cache.get(key)
+        if found is None:
+            try:
+                found = ask_decision_model(state, questions, model=model, **kwargs)
+            except Exception as exc:  # noqa: BLE001 -- kept and raised again for the same question
+                found = exc
+            with lock:
+                cache[key] = found
+        if isinstance(found, Exception):
+            raise found
+        return found
 
     claim_check.ask_decision_model = ask
 

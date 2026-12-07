@@ -1463,6 +1463,32 @@ def test_the_thresholds_are_found_on_tuning_only():
     assert thresholds_of(compared({ALFA: {**ALL_CAUGHT, V_OK: 0.65}})) == (0.7, 0.5)
 
 
+def numbers_wrong(split: str, count: int) -> list[dict]:
+    """`count` number-changed known-answer cases of `split`: real errors every model flags (yes probability 0.1)."""
+    return [known("number", f"En byggnad får vara högst {40 + n} meter hög", "flagged", split=split) for n in range(count)]
+
+
+def passing(split: str, count: int) -> list[dict]:
+    """`count` untouched known-answer cases of `split`: things to pass that no model flags."""
+    return [known("untouched", f"Ett plank får vara högst {n + 1} meter", "passed", split=split) for n in range(count)]
+
+
+FLAGGED = 0.1  # every model's yes probability on numbers_wrong(): flagged at every threshold of GRID
+
+
+def test_on_tuning_the_pair_catching_the_target_share_with_the_fewest_false_flags_is_taken():
+    """Pairs catching 9 of 10 tuning errors with no false flag beat the pair catching all 10 with 2 of 13 flagged."""
+    cases = [*numbers_wrong("tuning", 8), *passing("tuning", 10)]
+    scores = {ALFA: {**ALL_CAUGHT, T_ERR: 0.92, **{case["text"]: FLAGGED for case in cases[:8]}}}
+    assert thresholds_of(compared(scores, cases=cases)) == (0.3, 0.5)
+
+
+def test_on_tuning_below_the_target_the_highest_caught_share_is_taken():
+    """No pair reaching 90 % of the tuning errors: the pair catching the most is taken, whatever it flags."""
+    scores = {ALFA: {**ALL_CAUGHT, T_ERR: 0.92}}
+    assert thresholds_of(compared(scores)) == (0.95, 0.5)
+
+
 # --- the comparison: two validation runs, the worse kept --------------------------------------------------------------
 
 def test_validation_keeps_the_lower_caught_share_of_two_runs():
@@ -1559,6 +1585,37 @@ def test_a_candidate_slower_than_two_seconds_median_cannot_win():
     """A median over 2 s per answer on validation rules a candidate out."""
     result = compared({ALFA: ALL_CAUGHT}, seconds={ALFA: 2.5})
     assert (result["winner"], "slow" in result["candidates"]["Alfa"]["why"]) == (None, True)
+
+
+def target_cases() -> list[dict]:
+    return numbers_wrong("validation", 7)
+
+
+def target_scores(**models) -> dict:
+    """Validation scores with target_cases() flagged by every model: 10 real errors in all."""
+    wrong = {case["text"]: FLAGGED for case in target_cases()}
+    return {model: {**table, **wrong} for model, table in models.items()}
+
+
+def test_reaching_the_target_with_fewer_false_flags_beats_catching_more():
+    """Alfa catches 10 of 10 and flags 1 of 4, Beta 9 of 10 and flags none: both reach 90 %, so Beta wins."""
+    scores = target_scores(**{JEV: {**JEV_VALIDATION, V_OK: 0.4}, ALFA: {**ALL_CAUGHT, V_OK: 0.6},
+                              BETA: {**ALL_CAUGHT, V_ERR: 0.9}})
+    result = compared(scores, candidates={"Alfa": ALFA, "Beta": BETA}, cases=target_cases())
+    assert result["winner"] == "Beta"
+
+
+def test_a_candidate_reaching_the_target_beats_a_baseline_below_it_whatever_it_flags():
+    """Catching 10 of 10 with 1 of 4 flagged beats a baseline catching 8 of 10 with nothing flagged."""
+    scores = target_scores(**{JEV: {**JEV_VALIDATION, V_ERR2: 0.6}, ALFA: {**ALL_CAUGHT, V_OK: 0.6}})
+    assert compared(scores, cases=target_cases())["winner"] == "Alfa"
+
+
+def test_with_the_baseline_at_the_target_a_candidate_must_flag_fewer():
+    """The baseline catches 9 of 10 and flags none: a candidate catching 10 of 10 that flags one does not win."""
+    scores = target_scores(**{JEV: JEV_VALIDATION, ALFA: {**ALL_CAUGHT, V_OK: 0.6}})
+    result = compared(scores, cases=target_cases())
+    assert (result["winner"], result["candidates"]["Alfa"]["why"]) == (None, ["not_better"])
 
 
 def test_a_candidate_need_not_catch_every_real_error_to_win():
@@ -1685,3 +1742,27 @@ def test_the_report_says_none_is_missed_when_the_winner_catches_every_real_error
     """A winner that misses no real error on validation leaves "None." under the "Real errors still missed" heading."""
     text = compared_report({ALFA: ALL_CAUGHT})
     assert text.split("Real errors still missed", 1)[1].split("\n\n")[1].strip() == "None."
+
+
+# --- the comparison on the real decision models (check_with of the command line) ----------------------------------------
+
+def test_the_threshold_search_asks_a_failing_question_only_once(monkeypatch):
+    """A question the model refuses is not asked again by the next threshold pair of the search."""
+    from types import SimpleNamespace
+
+    import llm
+
+    asked = []
+
+    def ask(state, questions, *, model, **kwargs):
+        if "probe" in questions:
+            return {"probe": {"type": "noul", "noul": 0.9}}
+        asked.append(state["claim"])
+        raise RuntimeError("refused")
+
+    monkeypatch.setattr(llm, "ask_decision_model", ask)
+    monkeypatch.setattr(claim_check, "ask_decision_model", claim_check.ask_decision_model)  # restored after the test
+    check_with = claim_referee._comparing_checks(SimpleNamespace(get_chunk=get_chunk))
+    for supported_at in (0.3, 0.5):
+        check_with(CheckOptions(model=ALFA, supported_at=supported_at))(f"{HOUSE} [c:{A}].", [A], None)
+    assert asked == [HOUSE]

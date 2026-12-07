@@ -1,0 +1,518 @@
+{
+ "grid": {
+  "0.1/0.1": [
+   0.6275862068965518,
+   0.10989010989010989
+  ],
+  "0.1/0.2": [
+   0.6275862068965518,
+   0.054945054945054944
+  ],
+  "0.1/0.3": [
+   0.6275862068965518,
+   0.03296703296703297
+  ],
+  "0.1/0.4": [
+   0.6206896551724138,
+   0.02564102564102564
+  ],
+  "0.1/0.5": [
+   0.6068965517241379,
+   0.02197802197802198
+  ],
+  "0.1/0.6": [
+   0.6,
+   0.018315018315018316
+  ],
+  "0.1/0.7": [
+   0.6,
+   0.014652014652014652
+  ],
+  "0.1/0.8": [
+   0.5862068965517241,
+   0.014652014652014652
+  ],
+  "0.1/0.9": [
+   0.5586206896551724,
+   0.014652014652014652
+  ],
+  "0.2/0.1": [
+   0.6896551724137931,
+   0.11721611721611722
+  ],
+  "0.2/0.2": [
+   0.6896551724137931,
+   0.06227106227106227
+  ],
+  "0.2/0.3": [
+   0.6896551724137931,
+   0.040293040293040296
+  ],
+  "0.2/0.4": [
+   0.6827586206896552,
+   0.03296703296703297
+  ],
+  "0.2/0.5": [
+   0.6620689655172414,
+   0.029304029304029304
+  ],
+  "0.2/0.6": [
+   0.6551724137931034,
+   0.02197802197802198
+  ],
+  "0.2/0.7": [
+   0.6551724137931034,
+   0.018315018315018316
+  ],
+  "0.2/0.8": [
+   0.6413793103448275,
+   0.018315018315018316
+  ],
+  "0.2/0.9": [
+   0.6137931034482759,
+   0.014652014652014652
+  ],
+  "0.3/0.1": [
+   0.7586206896551724,
+   0.12454212454212454
+  ],
+  "0.3/0.2": [
+   0.7586206896551724,
+   0.0695970695970696
+  ],
+  "0.3/0.3": [
+   0.7586206896551724,
+   0.04395604395604396
+  ],
+  "0.3/0.4": [
+   0.7517241379310344,
+   0.03663003663003663
+  ],
+  "0.3/0.5": [
+   0.7310344827586207,
+   0.03296703296703297
+  ],
+  "0.3/0.6": [
+   0.7172413793103448,
+   0.02564102564102564
+  ],
+  "0.3/0.7": [
+   0.7172413793103448,
+   0.02197802197802198
+  ],
+  "0.3/0.8": [
+   0.7034482758620689,
+   0.02197802197802198
+  ],
+  "0.3/0.9": [
+   0.6689655172413793,
+   0.014652014652014652
+  ],
+  "0.4/0.1": [
+   0.8137931034482758,
+   0.13553113553113552
+  ],
+  "0.4/0.2": [
+   0.8137931034482758,
+   0.07692307692307693
+  ],
+  "0.4/0.3": [
+   0.8137931034482758,
+   0.05128205128205128
+  ],
+  "0.4/0.4": [
+   0.8068965517241379,
+   0.04395604395604396
+  ],
+  "0.4/0.5": [
+   0.7862068965517242,
+   0.040293040293040296
+  ],
+  "0.4/0.6": [
+   0.7724137931034483,
+   0.03296703296703297
+  ],
+  "0.4/0.7": [
+   0.7655172413793103,
+   0.029304029304029304
+  ],
+  "0.4/0.8": [
+   0.7517241379310344,
+   0.029304029304029304
+  ],
+  "0.4/0.9": [
+   0.7172413793103448,
+   0.02197802197802198
+  ],
+  "0.5/0.1": [
+   0.8482758620689655,
+   0.14285714285714285
+  ],
+  "0.5/0.2": [
+   0.8482758620689655,
+   0.08424908424908426
+  ],
+  "0.5/0.3": [
+   0.8482758620689655,
+   0.05860805860805861
+  ],
+  "0.5/0.4": [
+   0.8413793103448276,
+   0.05128205128205128
+  ],
+  "0.5/0.5": [
+   0.8206896551724138,
+   0.047619047619047616
+  ],
+  "0.5/0.6": [
+   0.8068965517241379,
+   0.040293040293040296
+  ],
+  "0.5/0.7": [
+   0.8,
+   0.03663003663003663
+  ],
+  "0.5/0.8": [
+   0.7862068965517242,
+   0.03663003663003663
+  ],
+  "0.5/0.9": [
+   0.7517241379310344,
+   0.029304029304029304
+  ],
+  "0.6/0.1": [
+   0.8689655172413793,
+   0.15384615384615385
+  ],
+  "0.6/0.2": [
+   0.8689655172413793,
+   0.08791208791208792
+  ],
+  "0.6/0.3": [
+   0.8689655172413793,
+   0.06227106227106227
+  ],
+  "0.6/0.4": [
+   0.8620689655172413,
+   0.054945054945054944
+  ],
+  "0.6/0.5": [
+   0.8413793103448276,
+   0.047619047619047616
+  ],
+  "0.6/0.6": [
+   0.8275862068965517,
+   0.040293040293040296
+  ],
+  "0.6/0.7": [
+   0.8206896551724138,
+   0.03663003663003663
+  ],
+  "0.6/0.8": [
+   0.8068965517241379,
+   0.03663003663003663
+  ],
+  "0.6/0.9": [
+   0.7724137931034483,
+   0.029304029304029304
+  ],
+  "0.7/0.1": [
+   0.9172413793103448,
+   0.20146520146520147
+  ],
+  "0.7/0.2": [
+   0.9172413793103448,
+   0.12087912087912088
+  ],
+  "0.7/0.3": [
+   0.903448275862069,
+   0.08791208791208792
+  ],
+  "0.7/0.4": [
+   0.896551724137931,
+   0.07692307692307693
+  ],
+  "0.7/0.5": [
+   0.8758620689655172,
+   0.0695970695970696
+  ],
+  "0.7/0.6": [
+   0.8551724137931035,
+   0.06227106227106227
+  ],
+  "0.7/0.7": [
+   0.8482758620689655,
+   0.05860805860805861
+  ],
+  "0.7/0.8": [
+   0.8344827586206897,
+   0.05860805860805861
+  ],
+  "0.7/0.9": [
+   0.8,
+   0.05128205128205128
+  ],
+  "0.8/0.1": [
+   0.9241379310344827,
+   0.304029304029304
+  ],
+  "0.8/0.2": [
+   0.9241379310344827,
+   0.2087912087912088
+  ],
+  "0.8/0.3": [
+   0.9103448275862069,
+   0.17582417582417584
+  ],
+  "0.8/0.4": [
+   0.903448275862069,
+   0.16483516483516483
+  ],
+  "0.8/0.5": [
+   0.8827586206896552,
+   0.1575091575091575
+  ],
+  "0.8/0.6": [
+   0.8620689655172413,
+   0.15018315018315018
+  ],
+  "0.8/0.7": [
+   0.8551724137931035,
+   0.14652014652014653
+  ],
+  "0.8/0.8": [
+   0.8413793103448276,
+   0.14652014652014653
+  ],
+  "0.8/0.9": [
+   0.8068965517241379,
+   0.1391941391941392
+  ],
+  "0.9/0.1": [
+   0.9586206896551724,
+   0.5054945054945055
+  ],
+  "0.9/0.2": [
+   0.9586206896551724,
+   0.4065934065934066
+  ],
+  "0.9/0.3": [
+   0.9448275862068966,
+   0.37362637362637363
+  ],
+  "0.9/0.4": [
+   0.9379310344827586,
+   0.3626373626373626
+  ],
+  "0.9/0.5": [
+   0.9172413793103448,
+   0.3553113553113553
+  ],
+  "0.9/0.6": [
+   0.8896551724137931,
+   0.34798534798534797
+  ],
+  "0.9/0.7": [
+   0.8758620689655172,
+   0.34065934065934067
+  ],
+  "0.9/0.8": [
+   0.8620689655172413,
+   0.34065934065934067
+  ],
+  "0.9/0.9": [
+   0.8275862068965517,
+   0.3333333333333333
+  ]
+ },
+ "capped": [
+  0.8,
+  0.2
+ ],
+ "validation": {
+  "agreement": {
+   "cited": {
+    "claims": 58,
+    "agree": 46,
+    "share": 0.7931034482758621
+   },
+   "uncited": {
+    "claims": 38,
+    "agree": 33,
+    "share": 0.868421052631579
+   },
+   "all": {
+    "claims": 96,
+    "agree": 79,
+    "share": 0.8229166666666666
+   }
+  },
+  "disputed": 44,
+  "single": 0,
+  "known": {
+   "untouched": {
+    "cases": 37,
+    "right": 25,
+    "share": 0.6756756756756757
+   },
+   "number": {
+    "cases": 15,
+    "right": 14,
+    "share": 0.9333333333333333
+   },
+   "source": {
+    "cases": 25,
+    "right": 25,
+    "share": 1.0
+   }
+  },
+  "not_checked": 0,
+  "answers": 14,
+  "wrong": [
+   {
+    "id": "dalbysaby-bastu:pin#4:untouched",
+    "kind": "untouched",
+    "text": "Bygglovsbefrielse tar **inte** bort strandskyddet. Inom strandskydd f\u00e5r nya byggnader inte uppf\u00f6ras utan dispens; det g\u00e4ller \u00e4ven f\u00f6rberedande gr\u00e4vning och liknande",
+    "verdict": "unsupported"
+   },
+   {
+    "id": "dalbysaby-bastu:pin#7:untouched",
+    "kind": "untouched",
+    "text": "Ekoln \u00e4r riksintresse. Uppsala kommuns \u00f6versiktsplan s\u00e4ger att obebyggda str\u00e4nder ska h\u00e5llas fria fr\u00e5n tillkommande privatiserande eller landskapsp\u00e5verkande bebyggelse och avsk\u00e4rmande anl\u00e4ggningar. Det talar emot en ny bastu p\u00e5 en hittills obebyggd strand",
+    "verdict": "unsupported"
+   },
+   {
+    "id": "dalbysaby-bastu:pin#9:untouched",
+    "kind": "untouched",
+    "text": "Om den ligger inom strandskydd: s\u00f6k dispens **innan** du bygger eller g\u00f6r markarbeten. Kommunen vill bland annat ha situationsplan och en redog\u00f6relse f\u00f6r s\u00e4rskilda sk\u00e4l",
+    "verdict": "unsupported"
+   },
+   {
+    "id": "dalbysaby-bastu:address#4:untouched",
+    "kind": "untouched",
+    "text": "En ny byggnad kr\u00e4ver som utg\u00e5ngspunkt bygglov. En komplementbyggnad kan vara bygglovsbefriad om den bland annat h\u00e5ller sig inom storleks-, h\u00f6jd- och sammanlagd-area-gr\u00e4nserna och kompletterar en annan byggnad p\u00e5 tomten. Gr\u00e4nserna skiljer sig mellan detaljplanerat och icke detaljplanerat omr\u00e5de",
+    "verdict": "unsupported"
+   },
+   {
+    "id": "dalbysaby-bastu:address#8:untouched",
+    "kind": "untouched",
+    "text": "Om bastun hamnar inom strandskydd: s\u00f6k dispens innan du bygger. Kommunen pr\u00f6var dispens\u00e4renden, men l\u00e4nsstyrelsen beslutar om omr\u00e5det ocks\u00e5 \u00e4r statligt skyddat, exempelvis naturreservat",
+    "verdict": "unsupported"
+   },
+   {
+    "id": "general-07:general#2:untouched",
+    "kind": "untouched",
+    "text": "Inom detaljplan kan byggnadsarean vara h\u00f6gst **30 m\u00b2** och nockh\u00f6jden h\u00f6gst **4,0 m**. Utanf\u00f6r detaljplan \u00e4r gr\u00e4nserna **50 m\u00b2** respektive **4,5 m**. I b\u00e5da fallen ska byggnaden vara mindre \u00e4n byggnaden den kompletterar och st\u00e5 inom tomten. Den sammanlagda arean f\u00f6r s\u00e5dana byggnader p\u00e5 tomten f\u00e5r vara h\u00f6gst **45 m\u00b2 inom detaljplan** eller **65 m\u00b2 utanf\u00f6r**; \u00e4ven \u00e4ldre lovbefriade byggnader r\u00e4knas in. PBL 9 kap. 4\u20135 \u00a7\u00a7",
+    "verdict": "unsupported"
+   },
+   {
+    "id": "general-07:general#3:untouched",
+    "kind": "untouched",
+    "text": "En tillbyggnad av en byggnad som inte \u00e4r en komplementbyggnad kan vara bygglovsfri upp till **30 m\u00b2 bruttoarea/\u00f6ppenarea sammanlagt**, om den inte g\u00e5r \u00f6ver byggnadens taknock. PBL 9 kap. 10 \u00a7",
+    "verdict": "unsupported"
+   },
+   {
+    "id": "general-07:general#4:untouched",
+    "kind": "untouched",
+    "text": "Samma areagr\u00e4nser och h\u00f6jdgr\u00e4nser som f\u00f6r ny komplementbyggnad g\u00e4ller, liksom kravet att byggnaden ska vara mindre \u00e4n den byggnad den kompletterar och ligga inom tomten. PBL 9 kap. 11\u201312 \u00a7\u00a7",
+    "verdict": "unsupported"
+   },
+   {
+    "id": "general-07:general#5:number",
+    "kind": "number",
+    "text": "Det kr\u00e4vs normalt inte bygglov f\u00f6r att inreda ytterligare en bostad i ett enbostadshus. Bygglov kr\u00e4vs dock i vissa s\u00e4rskilt v\u00e4rdefulla byggnader eller omr\u00e5den. PBL 9 kap. 25 och 37 \u00a7\u00a7",
+    "verdict": "supported"
+   },
+   {
+    "id": "general-07:general#7:untouched",
+    "kind": "untouched",
+    "text": "Kommunen rekommenderar att du f\u00f6rst kontrollerar om fastigheten ligger inom detaljplan eller omr\u00e5desbest\u00e4mmelser, vad som redan byggts p\u00e5 tomten, och om \u00e5tg\u00e4rden ligger n\u00e4rmare \u00e4n **4,5 m fr\u00e5n gr\u00e4ns** eller **30 m fr\u00e5n j\u00e4rnv\u00e4g**. Kontrollera ocks\u00e5 om platsen ber\u00f6r riksintresse f\u00f6r totalf\u00f6rsvaret eller s\u00e4rskilt v\u00e4rdefull bebyggelse. \u00c4ven bygglovsbefriade \u00e5tg\u00e4rder ska uppfylla till\u00e4mpliga krav; strandskyddsdispens eller avloppstillst\u00e5nd kan ocks\u00e5 beh\u00f6vas",
+    "verdict": "unsupported"
+   },
+   {
+    "id": "general-10:general#3:untouched",
+    "kind": "untouched",
+    "text": "men l\u00e4mna in det till kommunen. Uppsala kommun anger att s\u00f6kande, granne eller annan sak\u00e4gare som inte \u00e4r n\u00f6jd kan \u00f6verklaga skriftligen",
+    "verdict": "unsupported"
+   },
+   {
+    "id": "general-15:general#4:untouched",
+    "kind": "untouched",
+    "text": "Utanf\u00f6r detaljplan kr\u00e4vs rivningslov bland annat om omr\u00e5desbest\u00e4mmelser anger det, eller om byggnaden eller omr\u00e5det omfattas av skydd f\u00f6r s\u00e4rskilt v\u00e4rdefulla byggnader eller milj\u00f6er. PBL 9 kap. 44 \u00a7",
+    "verdict": "unsupported"
+   },
+   {
+    "id": "kungsgatan-pabyggnad:pin#5:untouched",
+    "kind": "untouched",
+    "text": "Fastigheten ligger ocks\u00e5 inom vattenskyddsomr\u00e5de. Om \u00e5tg\u00e4rden omfattas av omr\u00e5dets skyddsf\u00f6reskrifter kan dispens beh\u00f6vas; vilka krav som tr\u00e4ffar just en p\u00e5byggnad beh\u00f6ver kontrolleras med ansvarig myndighet",
+    "verdict": "unsupported"
+   },
+   {
+    "id": "dalbysaby-bastu:pin#5:untouched",
+    "kind": "untouched",
+    "text": "Uppsala kommun anger att strandskydd normalt g\u00e4ller 100 meter fr\u00e5n stranden och p\u00e5 vissa platser \u00e4r ut\u00f6kat till 300 meter. Kommunens \u00f6versiktsplan anger ut\u00f6kat strandskydd p\u00e5 300 meter kring Ekoln, med 100 meter mellan Vreta och Flottsund. Den exakta gr\u00e4nsen vid den t\u00e4nkta placeringen \u00e4r inte fastst\u00e4lld h\u00e4r",
+    "verdict": "unsupported"
+   },
+   {
+    "id": "librobak-bostader:address#3:untouched",
+    "kind": "untouched",
+    "text": "Plankartan visar anv\u00e4ndningen **JKLG**: industri, kontor, odling och bilservice. Bost\u00e4der finns inte med bland de till\u00e5tna anv\u00e4ndningarna i den zonen",
+    "verdict": "unsupported"
+   }
+  ],
+  "caught": {
+   "errors": 73,
+   "caught": 67,
+   "share": 0.9178082191780822
+  },
+  "false_flags": {
+   "passes": 100,
+   "flagged": 23,
+   "share": 0.23
+  },
+  "missed": [
+   {
+    "id": "kungsgatan-pabyggnad:pin",
+    "kind": "uncited",
+    "text": "Kommunen pr\u00f6var bland annat plan\u00f6verensst\u00e4mmelse och kulturmilj\u00f6h\u00e4nsyn; kontrollera \u00e4ven med L\u00e4nsstyrelsen om vattenskyddsf\u00f6reskrifter eller fornl\u00e4mningen ber\u00f6rs"
+   },
+   {
+    "id": "falhagen-fasad:address",
+    "kind": "cited",
+    "text": "Uppsala kommun anger att fasad\u00e4ndring p\u00e5 flerbostadshus mot allm\u00e4n plats inom detaljplan kr\u00e4ver bygglov, och att s\u00e4rskilt v\u00e4rdefulla byggnader eller omr\u00e5den kan omfattas \u00e4ven annars"
+   },
+   {
+    "id": "librobak-bostader:pin",
+    "kind": "uncited",
+    "text": "Fastigheten Uppsala Librob\u00e4ck 19:7 ligger helt inom detaljplanen *Librob\u00e4ck industriomr\u00e5de* och \u00e4r planlagd f\u00f6r industri, s\u00e5 bost\u00e4der m\u00e5ste pr\u00f6vas mot planens best\u00e4mmelser innan det g\u00e5r att s\u00e4ga om de kan godk\u00e4nnas"
+   },
+   {
+    "id": "librobak-bostader:pin",
+    "kind": "uncited",
+    "text": "Detaljplanen g\u00e4ller f\u00f6r hela fastigheten, med markanv\u00e4ndningen"
+   },
+   {
+    "id": "librobak-bostader:address",
+    "kind": "cited",
+    "text": "Be Uppsala kommuns stadsbyggnadsf\u00f6rvaltning bekr\u00e4fta vilken fastighetsbeteckning och detaljplan som g\u00e4ller f\u00f6r just Ullforsgatan 5E. Kommunens sida anger kontaktcenter p\u00e5 018-727 00 00 och stadsbyggnadsforvaltningen@uppsala.se"
+   },
+   {
+    "id": "general-07:general#5:number",
+    "kind": "number",
+    "text": "Det kr\u00e4vs normalt inte bygglov f\u00f6r att inreda ytterligare en bostad i ett enbostadshus. Bygglov kr\u00e4vs dock i vissa s\u00e4rskilt v\u00e4rdefulla byggnader eller omr\u00e5den. PBL 9 kap. 25 och 37 \u00a7\u00a7"
+   }
+  ],
+  "failed": 0,
+  "levels": {
+   "claims": 0,
+   "match": 0,
+   "share": null
+  },
+  "seconds": {
+   "median": 0.5984722910000073,
+   "max": 1.4357337910000751
+  },
+  "calls": 12.785714285714286,
+  "slow": []
+ }
+}
