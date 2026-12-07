@@ -257,6 +257,7 @@ describe('confirming the pin that answers a question card', () => {
   ];
   const KUNGSANGEN = 'Uppsala Kungsängen 7:8';
   type Sent = { messages: { role: string; content: string }[]; place?: unknown; answer_to_question?: boolean };
+  let view: ReturnType<typeof chat> | null = null;
 
   // The chat on the card, the stream recorded: `sent` holds every question the chat sent
   function onCard(history: object[] = PIN_CARD) {
@@ -268,7 +269,7 @@ describe('confirming the pin that answers a question card', () => {
         return sse({ type: 'session_id', session_id: 's5' }, { type: 'done', session_id: 's5' });
       }),
     );
-    chat('s5');
+    view = chat('s5');
     return sent;
   }
 
@@ -396,6 +397,30 @@ describe('confirming the pin that answers a question card', () => {
     expect(await screen.findByRole('button', { name: /Uppsala Kungsängen 7:8/ })).toBeInTheDocument();
     await askForPin();
     expect(screen.getByRole('button', { name: 'Confirm place' })).toBeDisabled();
+  });
+
+  it('ends the wait when the card is answered another way', async () => {
+    /** An answer typed in the chat answers the card: the pin no longer waits to be confirmed. */
+    const sent = onCard();
+    await askForPin();
+    await clickKungsangen();
+
+    await userEvent.type(screen.getByPlaceholderText('Ask about building permits...'), 'The plot by the river{Enter}');
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(screen.queryByRole('group', { name: 'Place to send as your answer' })).not.toBeInTheDocument();
+  });
+
+  it('ends the wait when another chat is opened', async () => {
+    /** The wait belongs to its chat: opening another chat leaves no Confirm that would answer there. */
+    onCard();
+    await askForPin();
+    await clickKungsangen();
+
+    view!.rerender(createElement(Chat, { sessionId: null, onSessionCreated: () => undefined, user: { name: 'anna' } }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole('group', { name: 'Place to send as your answer' })).not.toBeInTheDocument());
   });
 
   it('holds Confirm while an answer is still being written', async () => {

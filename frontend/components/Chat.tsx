@@ -974,6 +974,7 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
 
   useEffect(() => {
     followLatest();
+    setAwaitingPin(null); // a pin waits to answer its own chat's card only
     if (streamsRef.current.size > 0 && sessionId !== streamSessionRef.current) {
       streamsRef.current.forEach((controller) => controller.abort());
       streamsRef.current.clear();
@@ -1034,7 +1035,6 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
   const canConfirmPin = awaitingPin?.placed === true && pinnedPlace !== null && !busy;
   const confirmPin = () => {
     if (!canConfirmPin || pinnedPlace === null) return;
-    setAwaitingPin(null);
     void send(fill(t('chat.pinnedMessage'), { place: pinnedPlace }), true);
   };
   const confirmPinRef = useRef(confirmPin);
@@ -1055,6 +1055,7 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
   const send = async (text: string, answer = false) => {
     const trimmedInput = text.trim();
     if (!trimmedInput || busy) return;
+    if (answer) setAwaitingPin(null); // the card is answered: no pin waits to answer it any more
 
     followLatest();
     const userMsg: Message = { role: 'user', content: trimmedInput };
