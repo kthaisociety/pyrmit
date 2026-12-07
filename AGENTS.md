@@ -764,7 +764,10 @@ A specific question a general rule answers (windows, a pond) gets that rule, the
 each turn's tool results so the card stays in the user's language. The chat saves the card as the `choices` pipeline
 event `{questions, offer_pin}` (an open question too) and skips the claim check; `frontend/components/QuestionCard.tsx`
 shows it with an "Other" field per question, one reply message for the whole card, locked once answered (old saved
-`{options}` cards still read). A message typed below an open card is sent with `answer_to_question`, so the agent
+`{options}` cards still read). Its "Pin it on the map" opens the map and waits for a pin: map clicks and "Pin here"
+only move it, a bar over the map names the place (its coordinates until it is looked up, or when the lookup fails) and
+its Confirm (or Enter outside a text field) sends it as the answer; closing the map ends the wait, sending nothing
+(#151). A message typed below an open card is sent with `answer_to_question`, so the agent
 answers instead of asking again: such a run (`allow_ask=False`) gets `ANSWERED_GUIDE` in place of the asking rule `ASK_GUIDE`, since the rule alone
 made it ask again in plain text.
 Missing-info eval: `python -m agentic.bench --cases-file cases_missing_info.jsonl --explore-effort medium --repeats 2

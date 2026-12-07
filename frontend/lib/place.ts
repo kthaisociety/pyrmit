@@ -184,10 +184,15 @@ export interface PinnedPlace extends Pin {
   label: string | null;
 }
 
+/** A point named by its coordinates, "59.85050, 17.64100": the label of a place not (yet) looked up. */
+export function pointLabel(point: Pin): string {
+  return `${point.lat.toFixed(5)}, ${point.lon.toFixed(5)}`;
+}
+
 /** The chip's label for a place profile: the property and kommun ("Uppsala Kungsängen 7:8"), else the point. */
 export function placeLabel(profile: PlaceProfile): string {
   if (profile.property) return profile.property.designation;
-  return `${profile.point.lat.toFixed(5)}, ${profile.point.lon.toFixed(5)}`;
+  return pointLabel(profile.point);
 }
 
 /**
