@@ -73,7 +73,10 @@ class ToolResult:
     chunk_ids: list[str] = field(default_factory=list)
     image_png: bytes | None = None
     # Why the call returned nothing usable: unknown_id (an id the corpus does not have), bad_args, not_found (no such
-    # kommun / section / label), no_data (nothing to show). Recorded in the steps: the benchmark counts them per tool
+    # kommun / section / label), no_data (nothing to show). Recorded in the steps: the benchmark counts them per tool.
+    # A search, grep or listing that ran and matched nothing is an answer, not a failure: error stays "" (#153).
+    # The chat reads a failed call from the first words of its text (Chat.tsx TOOL_ERROR): a new failure opens with
+    # words it knows, "Bad arguments ..." or "Unknown ..."
     error: str = ""
 
 
@@ -356,6 +359,9 @@ class CorpusTools:
     # --- tools --------------------------------------------------------------------
 
     def find_kommun(self, place: str) -> ToolResult:
+        """The kommuner a place name (kommun, town, village) can mean, the one named outright first, each with its
+        code, county, website and the documents the corpus holds of it by type. A lookup: its lines cannot be cited
+        and it returns no chunk ids. not_found when no kommun matches, with what to try."""
         codes = detect_kommuner(place) or detect_kommuner(place.title()) or self.retriever.places.detect(place)
         if not codes:
             return _failed("not_found", f"No kommun found for '{place}'. Try the kommun name or a nearby town.")
@@ -382,7 +388,15 @@ class CorpusTools:
     def search(self, query: str, scope: str = "all", kommun: str | None = None, k: int = 8, doc_types=None,
                title_contains: str | None = None) -> ToolResult:
         """Semantic search (Swedish query works best). scope: law | kommun | all. doc_types / title_contains narrow
-        the kommun documents searched (not the statutes)."""
+        the kommun documents searched (not the statutes). At most `k` hits per pool (default 8, never more than 15),
+        each tagged [c:<id>].
+
+        Guarantees (#153):
+        - a scope other than law, kommun or all: bad_args naming the three, never read as 'all';
+        - a `kommun` no kommun matches: not_found naming find_kommun, never a search over every kommun. With
+          scope='law' the kommun is not needed and is ignored;
+        - no hit: the text says "No results." and what to try (other Swedish terms, grep, fewer filters). Not a
+          failure: error stays ""."""
         k = max(1, min(int(k or 8), 15))
         try:
             types = parse_doc_types(doc_types)
@@ -410,7 +424,20 @@ class CorpusTools:
     def grep(self, pattern: str, kommun: str | None = None, scope: str = "all", max_results: int = 15,
              doc_types=None, title_contains: str | None = None, output: str = "chunks") -> ToolResult:
         """Case-insensitive regex over chunk texts: exact terms, plan numbers, property designations.
-        output='documents': which documents match and how often (one line each) instead of the passages."""
+        output='documents': which documents match and how often (one line each) instead of the passages. Shows
+        `max_results` passages or documents (default 15, never more than 40), each tagged [c:<id>]. Needs a kommun,
+        or scope='law'.
+
+        Guarantees (#153):
+        - an empty or blank pattern, a scope other than law, kommun or all, an output other than chunks or
+          documents: bad_args naming what is accepted, never read as the default;
+        - with scope='law' the kommun is not needed and is ignored, also one no kommun matches;
+        - the first line starts "<n> matching chunks"; "<n> matching chunks or more" when the count stopped at the
+          corpus's scan limit (_DiskCorpus.GREP_SCAN_LIMIT);
+        - more matching chunks than shown: the text says "<n> more not shown" and how to reach them (max_results up to
+          its cap, a narrower pattern or filter, output='documents');
+        - no match: the first line starts "0 matching chunks" and the text says what to try (search for the meaning,
+          another spelling). Not a failure: error stays ""."""
         try:
             regex = re.compile(pattern, re.IGNORECASE)
             types = parse_doc_types(doc_types)
@@ -455,6 +482,17 @@ class CorpusTools:
 
     def list_documents(self, kommun: str, doc_type=None, title_contains: str | None = None, limit: int = 40,
                        offset: int = 0, doc_types=None) -> ToolResult:
+        """A kommun's documents by title, `limit` per page (default 40, never more than 100) from `offset`; the first
+        line says how many there are, which are shown and the offset of the next page. `doc_type` is the old name of
+        `doc_types`, kept for stored calls and not told to the agent. A listing: its lines cannot be cited and it
+        returns no chunk ids.
+
+        Guarantees (#153):
+        - a `kommun` no kommun matches: not_found naming find_kommun;
+        - the filter matches no document: the first line starts "0 documents" and the text says how many documents
+          of each type the corpus holds of the kommun. Not a failure: error stays "";
+        - an offset at or past the number of matching documents, when there are some: bad_args saying how many
+          there are."""
         codes = set(self._kommun_codes(kommun) or [])
         if not codes:
             return _failed("not_found", f"Unknown kommun '{kommun}'.")
@@ -472,7 +510,16 @@ class CorpusTools:
                           + "\n".join(lines))
 
     def read(self, chunk_id: str | None = None, doc_id: str | None = None, start: int = 0, count: int = 4) -> ToolResult:
-        """Read a chunk with its neighbours, or a document from chunk position `start`."""
+        """Read a chunk with its neighbours, or a document from chunk position `start`: `count` chunks (default 4,
+        never more than 12) and at most READ_LIMIT characters, each chunk tagged [c:<id>] with its position.
+
+        Guarantees (#153):
+        - neither chunk_id nor doc_id: bad_args saying one of them is needed;
+        - a call that succeeds returns at least one chunk, also one longer than READ_LIMIT;
+        - when the document has chunks after the last one shown, the text ends with the call that continues,
+          "More to read: read(doc_id='<doc_id>', start=<position>)"; following it reads every chunk once;
+        - an id the corpus does not hold: unknown_id, saying where a chunk_id comes from (as printed, [c:<id>]) and
+          that the doc_id comes from search, grep or list_documents."""
         if not chunk_id and doc_id and self.corpus.doc(self._doc_id(doc_id)) is None:
             chunk_id, doc_id = doc_id, None  # a chunk id passed as doc_id ("c:371d66b20e844cf5")
         if chunk_id:
@@ -515,7 +562,10 @@ class CorpusTools:
         return ToolResult(header + "\n" + "\n".join(parts), selected[:len(parts)])
 
     def law_section(self, law: str, section: str) -> ToolResult:
-        """Exact statute text, e.g. law='PBL', section='9 kap. 4 §'."""
+        """Exact statute text, e.g. law='PBL', section='9 kap. 4 §', every chunk of the section tagged [c:<id>].
+        `law` is an abbreviation (LAW_ALIASES) or words of the title, with or without Swedish diacritics, in either
+        form ('Miljobalken' for 'miljöbalken', #153). not_found names the laws there are, or the law it took `law`
+        for, and how sections are written."""
         wanted = _fold(LAW_ALIASES.get(law.strip().lower(), law.strip().lower()))
         # Match on the title without diacritics, then query by that exact title
         titles = [t for t in self.corpus.law_titles() if wanted in _fold(t)]
@@ -542,7 +592,8 @@ class CorpusTools:
         Reads the corpus store only: no local file, snapshot, link table or plan registry, so it works on an install
         that has nothing but the hosted corpus (ADR-0010). An id the corpus does not hold is named in the text and
         skipped. Errors, as ToolResult.error: bad_args (no ids, or `start` past the end), unknown_id (no id is in the
-        corpus), not_found (no heading contains `section`; the text lists the headings there are)."""
+        corpus; the text says to copy the ids as the pinned place lists them, or to find the plan's documents with
+        list_documents, #153), not_found (no heading contains `section`; the text lists the headings there are)."""
         written = [doc_ids] if isinstance(doc_ids, str) else list(doc_ids or [])
         ids = list(dict.fromkeys(self._doc_id(part) for item in written for part in str(item).split(",") if part.strip()))
         if not ids:
@@ -593,8 +644,24 @@ class CorpusTools:
             self._plan_registry = registry
         return self._plan_registry
 
-    def plans(self, kommun: str, query: str | None = None, status: str | None = None, limit: int = 25) -> ToolResult:
-        """The kommun's detaljplaner from the registry, filtered by words of the name / document titles."""
+    def plans(self, kommun: str, query: str | None = None, status: str | None = None, limit: int = 25,
+              offset: int = 0) -> ToolResult:
+        """The kommun's detaljplaner from the registry, filtered by words of the name / document titles: `limit` plans
+        per page (default 25, never more than 50) from `offset`, plans with provisions and plans in force first. A
+        listing: its lines cannot be cited and it returns no chunk ids.
+
+        Guarantees (#153):
+        - the first line reads "<n> of <m> plans (showing <a>-<b>; next page: offset=<k>; ...": n matching of the m
+          the registry holds of the kommun, without the next-page part on the last page. Following the offsets lists
+          every matching plan once;
+        - a `kommun` no kommun matches: not_found naming find_kommun;
+        - a status other than in_force, adopted, review, consultation, in_progress or unknown: bad_args naming them.
+          'all' and 'any' mean no filter;
+        - no plan matches: the first line starts "0 of <m> plans" and the text says what to try (fewer words,
+          list_documents). Not a failure: error stays "";
+        - an offset at or past the number of matching plans, when there are some: bad_args saying how many there are;
+        - a plan line shows at most 4 of its documents, then "+<n> more" for the rest (plan_rules lists them all);
+        - a plan with no PDF shows the doc_id of its web page instead."""
         codes = self._kommun_codes(kommun)
         if not codes:
             return _failed("not_found", f"Unknown kommun '{kommun}'.")
@@ -617,7 +684,16 @@ class CorpusTools:
                           f"review, consultation, in_progress, unknown):\n" + ("\n".join(lines) or "No match."))
 
     def plan_rules(self, plan_id: str, topic: str | None = None) -> ToolResult:
-        """A plan's planbestämmelser as extracted from its plankarta (or planbeskrivning), citeable."""
+        """A plan's planbestämmelser as extracted from its plankarta (or planbeskrivning), each tagged with the chunk
+        it was read from, after the plan's status and its documents (the doc_id of its web page too, when it has one).
+
+        Guarantees (#153):
+        - a topic that is not one of corpus.plans.TOPICS: bad_args naming them. 'all' and 'any' mean no filter;
+        - a topic none of the plan's provisions has, in a plan that has provisions: not_found, naming the topics its
+          provisions do have. Never the text of a plan without provisions;
+        - a plan without provisions: no_data, "No provisions extracted ...", as before;
+        - a provision the registry ties to no chunk: listed without a [c:...] tag and marked "(no source id: ...)"
+          with where to check it; chunk_ids holds real ids only."""
         plan = next((p for plans in self._plans().values() for p in plans if p["plan_id"] == plan_id), None)
         if plan is None:
             return _failed("unknown_id", f"Unknown plan_id {plan_id}; get ids from the plans tool.")
@@ -685,7 +761,13 @@ class CorpusTools:
     def view_map_area(self, doc_id: str, around: str, page: int = 1, size: str = "medium") -> ToolResult:
         """Zoom on a plankarta around a label (property designation such as '5:125', a street, a code), and list
         the codes printed in that area with their meaning: which zone rules apply to a given property. Scanned
-        plankartor: the label is looked up in the words corpus.ocr read (with their positions)."""
+        plankartor: the label is looked up in the words corpus.ocr read (with their positions). The text is tagged
+        with the document's first chunk, and each code with the chunk that defines it.
+
+        Guarantees (#153):
+        - a doc_id written as read accepts it (without its 'pdf:' prefix, with "doc "): the same text, code meanings
+          and chunk ids as for the id as stored;
+        - a label that is not on the page: not_found, saying how many pages the document has."""
         stored = self._doc_id(doc_id)
         if split_doc_id(stored) is None:
             return _failed("bad_args", "Only crawled PDFs (doc_id 'pdf:<code>:<id>') can be viewed.")
@@ -754,7 +836,10 @@ class CorpusTools:
         return ToolResult(text, chunk_ids, image_png=png)
 
     def view_pdf_page(self, doc_id: str, page: int = 1) -> ToolResult:
-        """Render a PDF page as an image (plankarta maps, tables, scanned pages)."""
+        """Render a PDF page as an image (plankarta maps, tables, scanned pages). The text is tagged with the
+        document's first chunk, [c:<id>], which is also its chunk_ids: the source to cite for what is read on the
+        image (#153). A document the corpus holds no chunk of: the text says there is nothing to cite. A failure says
+        what to try instead (read for a web page or a PDF whose file is missing)."""
         stored = self._doc_id(doc_id)
         if split_doc_id(stored) is None:
             return _failed("bad_args", "Only crawled PDFs (doc_id 'pdf:<code>:<id>') can be viewed.")
@@ -774,6 +859,11 @@ class CorpusTools:
         return ToolResult(f"Page {page_index + 1}/{len(pdf)} of {doc_id} attached as an image.", image_png=png)
 
 
+# What the agent reads about each tool (#153). A description says what the tool needs, what it gives back, whether its
+# lines can be cited, and where it stops: how much one call returns, with the numbers the tool applies, and how to get
+# the rest. The three lookups (find_kommun, list_documents, plans) say their lines cannot be cited and name the tool
+# that gives a citeable source. `properties` are the tool function's parameters, all of them and no other
+# (list_documents' old `doc_type` aside), and a parameter with a fixed list of values carries it as `enum`.
 TOOL_SCHEMAS = [
     {"type": "function", "name": "find_kommun",
      "description": "Resolve a place name (kommun, town, village) to its kommun code and see which document types the corpus has for it.",
@@ -844,6 +934,11 @@ TOOL_SCHEMAS = [
 
 
 def run_tool(tools: CorpusTools, name: str, arguments: dict) -> ToolResult:
+    """Run the tool `name` with `arguments`. Never raises: every failure is a ToolResult with `error` set and a text
+    the agent can act on (#153).
+    - a name that is no tool: bad_args, naming the tools there are;
+    - arguments the tool does not take, or a required one missing: bad_args, naming the parameters the tool takes;
+    - an exception inside the tool: "exception", with the tool's name."""
     handlers = {
         "find_kommun": tools.find_kommun, "search": tools.search, "grep": tools.grep,
         "list_documents": tools.list_documents, "read": tools.read, "law_section": tools.law_section,
