@@ -83,14 +83,19 @@ def normalize_section(section: str) -> str:
 
 @dataclass
 class ToolResult:
+    """What a tool call gives back: `text` for the model, `chunk_ids` the chunks it showed (what the answer may
+    cite), `image_png` an image for the next step, and `error`, the failure mark.
+
+    `error` is "" for a call that worked, else why it returned nothing usable: unknown_id (an id the corpus does not
+    have), bad_args, not_found (no such kommun / section / label), no_data (nothing to show), exception (a bug inside
+    the tool, set by run_tool). It is recorded in the steps and the benchmark counts it per tool. A search, grep or
+    listing that ran and matched nothing is an answer, not a failure: error stays "" (#153).
+
+    The chat's process line does not read `error`: it shows a call as failed when its text opens with one of the
+    phrases of Chat.tsx TOOL_ERROR ("Bad arguments ...", "Unknown ...")."""
     text: str
     chunk_ids: list[str] = field(default_factory=list)
     image_png: bytes | None = None
-    # Why the call returned nothing usable: unknown_id (an id the corpus does not have), bad_args, not_found (no such
-    # kommun / section / label), no_data (nothing to show). Recorded in the steps: the benchmark counts them per tool.
-    # A search, grep or listing that ran and matched nothing is an answer, not a failure: error stays "" (#153).
-    # The chat reads a failed call from the first words of its text (Chat.tsx TOOL_ERROR): a new failure opens with
-    # words it knows, "Bad arguments ..." or "Unknown ..."
     error: str = ""
 
 
@@ -98,10 +103,28 @@ def _failed(kind: str, text: str) -> ToolResult:
     return ToolResult(text, error=kind)
 
 
+NO_FILTER = ("all", "any")  # what the model writes in a filter to mean "do not filter"
+
+
 def _choice(value) -> str | None:
-    """A filter as the model writes it: lower case, and None for 'all' / 'any', which mean no filter."""
+    """A filter as the model writes it: lower case, and None when empty or one of NO_FILTER."""
     value = str(value or "").strip().lower()
-    return None if value in ("", "all", "any") else value
+    return None if not value or value in NO_FILTER else value
+
+
+def _words(value: str | None) -> str | None:
+    """A text filter as the model sends it: None when empty or blank."""
+    return (value or "").strip() or None
+
+
+def _capped(value, default: int, cap: int) -> int:
+    """How many results a call shows: `value`, `default` when it is missing or 0, never under 1 or over `cap`."""
+    return max(1, min(int(value or default), cap))
+
+
+def _next_page(offset: int, page_size: int, total: int) -> str:
+    """The first-line note of a paged listing: where the next page starts, nothing on the last page."""
+    return f"; next page: offset={offset + page_size}" if offset + page_size < total else ""
 
 
 def _not_one_of(tool: str, name: str, value, allowed) -> ToolResult:
@@ -114,14 +137,20 @@ def _unknown_kommun(kommun: str) -> ToolResult:
                                 "a place is in.")
 
 
-NOTHING_TO_CITE = "(The corpus holds no text of this document, so what you read on the image cannot be cited: say so.) "
-NOT_A_PDF = ("Only crawled PDFs (doc_id 'pdf:<code>:<id>') can be viewed: read the text of a web page or a statute "
+_NOTHING_TO_CITE = "(The corpus holds no text of this document, so what you read on the image cannot be cited: say so.) "
+_NOT_A_PDF = ("Only crawled PDFs (doc_id 'pdf:<code>:<id>') can be viewed: read the text of a web page or a statute "
              "with read(doc_id).")
 
 
 def _no_pdf_file(doc_id: str) -> ToolResult:
     return _failed("no_data", f"PDF file missing for {doc_id} (not downloadable from its URL): read its text with "
                               "read(doc_id).")
+
+
+def _cite_tag(chunk_ids: list[str]) -> str:
+    """What opens the text of an image result. An image has no id of its own: what is read on it is cited with the
+    document's first chunk, or said to be uncitable when the corpus holds no text of the document."""
+    return f"[c:{chunk_ids[0]}] " if chunk_ids else _NOTHING_TO_CITE
 
 
 # corpus/extract.py document types: the filter of search, grep and list_documents
@@ -338,6 +367,9 @@ class _DiskCorpus:
 
 
 class CorpusTools:
+    """The agent's tools over one corpus: each public method below that TOOL_SCHEMAS names is a tool and returns a
+    ToolResult. `retriever` gives the search and, through its store or its chunks, the corpus the other tools read."""
+
     def __init__(self, retriever):
         self.retriever = retriever
         self.corpus = _DiskCorpus(retriever.store) if hasattr(retriever, "store") else _MemoryCorpus(retriever.chunks)
@@ -369,11 +401,16 @@ class CorpusTools:
 
     # --- helpers ------------------------------------------------------------------
 
+    @staticmethod
+    def _source(chunk: dict) -> str:
+        """Where a chunk is from, as a result line names it: the statute's title, or the kommun and the document's."""
+        return chunk["title"] if chunk["kind"] == "law" else f"{chunk.get('kommun')} – {chunk['title']}"
+
     def _line(self, chunk: dict, snippet: str | None = None) -> str:
         text = snippet if snippet is not None else " ".join(chunk["text"].split())[:SNIPPET]
         where = chunk["section"] if chunk["kind"] == "law" else (chunk.get("section") or "")
-        source = chunk["title"] if chunk["kind"] == "law" else f"{chunk.get('kommun')} – {chunk['title']}"
-        return f"[c:{chunk['chunk_id']}] {source}{f' | {where}' if where else ''} (doc {chunk['doc_id']})\n    {text}"
+        return (f"[c:{chunk['chunk_id']}] {self._source(chunk)}{f' | {where}' if where else ''} "
+                f"(doc {chunk['doc_id']})\n    {text}")
 
     def _doc_id(self, doc_id: str | None) -> str | None:
         """The doc_id as stored: the model sometimes drops the 'pdf:' / 'page:' prefix ('0115:be42...') or copies the
@@ -425,11 +462,11 @@ class CorpusTools:
                 ([f"title contains '{title_contains}'"] if title_contains else [])
         return f"; documents: {'; '.join(parts)}" if parts else ""
 
-    def search(self, query: str, scope: str = "all", kommun: str | None = None, k: int = 8, doc_types=None,
+    def search(self, query: str, scope: str = "all", kommun: str | None = None, k: int = SEARCH_K, doc_types=None,
                title_contains: str | None = None) -> ToolResult:
         """Semantic search (Swedish query works best). scope: law | kommun | all. doc_types / title_contains narrow
-        the kommun documents searched (not the statutes). At most `k` hits per pool (default 8, never more than 15),
-        each tagged [c:<id>].
+        the kommun documents searched (not the statutes). At most `k` hits per pool (SEARCH_K by default, never more
+        than SEARCH_MAX_K), each tagged [c:<id>].
 
         Guarantees (#153):
         - a scope other than law, kommun or all: bad_args naming the three, never read as 'all';
@@ -440,12 +477,12 @@ class CorpusTools:
         scope = scope or "all"
         if scope not in SCOPES:
             return _not_one_of("search", "scope", scope, SCOPES)
-        k = max(1, min(int(k or SEARCH_K), SEARCH_MAX_K))
+        k = _capped(k, SEARCH_K, SEARCH_MAX_K)
         try:
             types = parse_doc_types(doc_types)
         except ValueError as exc:
             return _failed("bad_args", str(exc))
-        title_contains = (title_contains or "").strip() or None
+        title_contains = _words(title_contains)
         codes = self._kommun_codes(kommun)
         if kommun and not codes and scope != "law":
             return _unknown_kommun(kommun)
@@ -467,12 +504,12 @@ class CorpusTools:
                    "doc_types / title_contains); find_kommun shows what the corpus holds for a kommun.")
         return ToolResult(header + "\n" + ("\n".join(lines) or nothing), ids)
 
-    def grep(self, pattern: str, kommun: str | None = None, scope: str = "all", max_results: int = 15,
+    def grep(self, pattern: str, kommun: str | None = None, scope: str = "all", max_results: int = GREP_RESULTS,
              doc_types=None, title_contains: str | None = None, output: str = "chunks") -> ToolResult:
         """Case-insensitive regex over chunk texts: exact terms, plan numbers, property designations.
         output='documents': which documents match and how often (one line each) instead of the passages. Shows
-        `max_results` passages or documents (default 15, never more than 40), each tagged [c:<id>]. Needs a kommun,
-        or scope='law'.
+        `max_results` passages or documents (GREP_RESULTS by default, never more than GREP_MAX_RESULTS), each tagged
+        [c:<id>]. Needs a kommun, or scope='law'.
 
         Guarantees (#153):
         - an empty or blank pattern, a scope other than law, kommun or all, an output other than chunks or
@@ -496,7 +533,7 @@ class CorpusTools:
             types = parse_doc_types(doc_types)
         except (re.error, ValueError) as exc:
             return _failed("bad_args", f"Invalid regex: {exc}" if isinstance(exc, re.error) else str(exc))
-        title_contains = (title_contains or "").strip() or None
+        title_contains = _words(title_contains)
         codes = set(self._kommun_codes(kommun) or [])
         if kommun and not codes and scope != "law":
             return _unknown_kommun(kommun)
@@ -504,13 +541,13 @@ class CorpusTools:
         if not codes and scope != "law":
             return _failed("bad_args", "grep needs a kommun (name or 4-digit code), or scope='law' for the statutes only. "
                               "To search every kommun, use search.")
-        max_results = max(1, min(int(max_results or GREP_RESULTS), GREP_MAX_RESULTS))
+        max_results = _capped(max_results, GREP_RESULTS, GREP_MAX_RESULTS)
         by_document = output == "documents"
         total, hits = self.corpus.grep(regex, scope, codes, _DiskCorpus.GREP_SCAN_LIMIT if by_document else max_results,
                                        types, title_contains)
         note = self._filter_note(types, title_contains)
-        # The disk and hosted corpora stop counting at the scan limit: the count is then a floor
-        counted = f"{total} matching chunks{' or more' if total >= _DiskCorpus.GREP_SCAN_LIMIT else ''}"
+        count_is_a_floor = total >= _DiskCorpus.GREP_SCAN_LIMIT
+        counted = f"{total} matching chunks{' or more' if count_is_a_floor else ''}"
         nothing = ("No match. Check the spelling, try a looser pattern (a word stem, alternatives with |), drop doc_types "
                    "/ title_contains, or use search to find it by meaning.")
         narrow = (f"raise max_results (max {GREP_MAX_RESULTS}), narrow the pattern, or keep to some documents (doc_types, "
@@ -525,9 +562,8 @@ class CorpusTools:
                 chunk, match = matches[0]
                 text = " ".join(chunk_text(chunk).split())
                 start = max(0, match.start() - 60)
-                source = chunk["title"] if chunk["kind"] == "law" else f"{chunk.get('kommun')} – {chunk['title']}"
-                lines.append(f"{chunk['doc_id']} | {chunk.get('doc_type') or 'law'} | {source} | {len(matches)} matching "
-                             f"chunk(s), first [c:{chunk['chunk_id']}] …{text[start:start + 160]}…")
+                lines.append(f"{chunk['doc_id']} | {chunk.get('doc_type') or 'law'} | {self._source(chunk)} | "
+                             f"{len(matches)} matching chunk(s), first [c:{chunk['chunk_id']}] …{text[start:start + 160]}…")
                 ids.append(chunk["chunk_id"])
             if len(documents) > len(lines):
                 lines.append(f"{len(documents) - len(lines)} more documents not shown: {narrow}.")
@@ -540,14 +576,14 @@ class CorpusTools:
             lines.append(self._line(chunk, "…" + text[start:start + SNIPPET] + "…"))
             ids.append(chunk["chunk_id"])
         if total > len(ids):
-            lines.append(f"{total - len(ids)}{' or' if total >= _DiskCorpus.GREP_SCAN_LIMIT else ''} more not shown: "
+            lines.append(f"{total - len(ids)}{' or' if count_is_a_floor else ''} more not shown: "
                          f"{narrow}; output='documents' shows which documents hold them.")
         return ToolResult(f"{counted}{note} (showing {len(ids)}):\n" + ("\n".join(lines) if ids else nothing), ids)
 
-    def list_documents(self, kommun: str, doc_type=None, title_contains: str | None = None, limit: int = 40,
+    def list_documents(self, kommun: str, doc_type=None, title_contains: str | None = None, limit: int = LIST_PAGE,
                        offset: int = 0, doc_types=None) -> ToolResult:
-        """A kommun's documents by title, `limit` per page (default 40, never more than 100) from `offset`; the first
-        line says how many there are, which are shown and the offset of the next page. `doc_type` is the old name of
+        """A kommun's documents by title, `limit` per page (LIST_PAGE by default, never more than LIST_MAX_PAGE) from
+        `offset`; the first line says how many there are, which are shown and the offset of the next page. `doc_type` is the old name of
         `doc_types`, kept for stored calls and not told to the agent. A listing: its lines cannot be cited and it
         returns no chunk ids.
 
@@ -564,7 +600,7 @@ class CorpusTools:
             types = parse_doc_types(doc_types or doc_type)
         except ValueError as exc:
             return _failed("bad_args", str(exc))
-        title_contains = (title_contains or "").strip() or None
+        title_contains = _words(title_contains)
         docs = self.corpus.documents(codes, types, title_contains)
         if not docs:
             held = {doc_type: count for code in sorted(codes) for doc_type, count in self.corpus.doc_type_counts(code).items()}
@@ -572,19 +608,21 @@ class CorpusTools:
             return ToolResult(f"0 documents{f' ({asked})' if asked else ''}. " + (
                 f"The corpus holds of this kommun: {held}. Change or drop the filter." if held else
                 "The corpus holds no document of this kommun: only the statutes apply to it here."))
-        offset, limit = max(0, int(offset or 0)), max(1, min(int(limit or LIST_PAGE), LIST_MAX_PAGE))
+        offset, limit = max(0, int(offset or 0)), _capped(limit, LIST_PAGE, LIST_MAX_PAGE)
         if offset >= len(docs):
             return _failed("bad_args", f"Bad arguments for list_documents: offset {offset} is past the end, there are "
                                        f"{len(docs)} documents (offsets 0-{len(docs) - 1}).")
         lines = [f"{d['doc_id']} | {d['doc_type']} | {d['kind']} | {d['title'][:110]} ({d['chunks']} chunks)"
                  for d in docs[offset:offset + limit]]
-        more = f"; next page: offset={offset + limit}" if offset + limit < len(docs) else ""
+        more = _next_page(offset, limit, len(docs))
         return ToolResult(f"{len(docs)} documents (showing {offset + 1}-{offset + len(lines)}{more}). doc_types: "
                           f"{', '.join(DOC_TYPES)}\n" + "\n".join(lines))
 
-    def read(self, chunk_id: str | None = None, doc_id: str | None = None, start: int = 0, count: int = 4) -> ToolResult:
-        """Read a chunk with its neighbours, or a document from chunk position `start`: `count` chunks (default 4,
-        never more than 12) and at most READ_LIMIT characters, each chunk tagged [c:<id>] with its position.
+    def read(self, chunk_id: str | None = None, doc_id: str | None = None, start: int = 0,
+             count: int = READ_CHUNKS) -> ToolResult:
+        """Read a chunk with its neighbours, or a document from chunk position `start`: `count` chunks (READ_CHUNKS by
+        default, never more than READ_MAX_CHUNKS) and at most READ_LIMIT characters, each chunk tagged [c:<id>] with
+        its position.
 
         Guarantees (#153):
         - neither chunk_id nor doc_id: bad_args saying one of them is needed;
@@ -627,7 +665,7 @@ class CorpusTools:
         start = max(0, int(start or 0))
         if start >= len(ids):
             return _failed("bad_args", f"{doc_id} has {len(ids)} chunks (positions 0-{len(ids) - 1}); start {start} is past the end.")
-        selected = ids[start:start + max(1, min(int(count or READ_CHUNKS), READ_MAX_CHUNKS))]
+        selected = ids[start:start + _capped(count, READ_CHUNKS, READ_MAX_CHUNKS)]
         parts, size = [], 0
         for position, chunk_id_ in enumerate(selected, start=start):
             text = chunk_text(self.corpus.chunk(chunk_id_))
@@ -733,11 +771,30 @@ class CorpusTools:
         page = plan.get("page") or {}
         return f"web page {page['doc_id']}" if page.get("doc_id") else ""
 
-    def plans(self, kommun: str, query: str | None = None, status: str | None = None, limit: int = 25,
+    @staticmethod
+    def _plan_topics(plan: dict) -> list[str]:
+        """The topics the plan's provisions are on, sorted."""
+        return sorted({topic for rule in plan["provisions"] for topic in rule["topics"]})
+
+    def _plan_line(self, plan: dict) -> str:
+        """A plan as the plans tool lists it: id, name, status, rules and topics, then its first PLAN_DOCUMENTS
+        documents and how many were left out, or its web page."""
+        topics = self._plan_topics(plan)
+        roles = ", ".join(f"{d['role']}{' (scanned)' if d['scanned'] else ''} {d['doc_id']}"
+                          for d in plan["documents"][:PLAN_DOCUMENTS])
+        if len(plan["documents"]) > PLAN_DOCUMENTS:
+            roles += f", +{len(plan['documents']) - PLAN_DOCUMENTS} more (plan_rules lists them)"
+        date = f" laga kraft {plan['laga_kraft']}" if plan.get("laga_kraft") else ""
+        return (f"{plan['plan_id']} | {plan['name'][:90]} | {plan['status']}{date}"
+                f"{' | nr ' + plan['plan_number'] if plan.get('plan_number') else ''} | "
+                f"{len(plan['provisions'])} rules {topics if topics else ''} | "
+                f"{roles or self._plan_page(plan) or 'no document in the corpus'}")
+
+    def plans(self, kommun: str, query: str | None = None, status: str | None = None, limit: int = PLANS_PAGE,
               offset: int = 0) -> ToolResult:
         """The kommun's detaljplaner from the registry, filtered by words of the name / document titles: `limit` plans
-        per page (default 25, never more than 50) from `offset`, plans with provisions and plans in force first. A
-        listing: its lines cannot be cited and it returns no chunk ids.
+        per page (PLANS_PAGE by default, never more than PLANS_MAX_PAGE) from `offset`, plans with provisions and
+        plans in force first. A listing: its lines cannot be cited and it returns no chunk ids.
 
         Guarantees (#153):
         - the first line reads "<n> of <m> plans (showing <a>-<b>; next page: offset=<k>; ...": n matching of the m
@@ -749,7 +806,8 @@ class CorpusTools:
         - no plan matches: the first line starts "0 of <m> plans" and the text says what to try (fewer words,
           list_documents). Not a failure: error stays "";
         - an offset at or past the number of matching plans, when there are some: bad_args saying how many there are;
-        - a plan line shows at most 4 of its documents, then "+<n> more" for the rest (plan_rules lists them all);
+        - a plan line shows at most PLAN_DOCUMENTS of its documents, then "+<n> more" for the rest (plan_rules
+          lists them all);
         - a plan with no PDF shows the doc_id of its web page instead."""
         codes = self._kommun_codes(kommun)
         if not codes:
@@ -768,26 +826,27 @@ class CorpusTools:
             return ToolResult(f"0 of {len(found)} plans match. Try fewer or other words of the plan or area name, without "
                               "status; a plan the registry lacks may still have documents: "
                               "list_documents(doc_types=['detaljplan'], title_contains=...) or grep its name.")
-        offset, limit = max(0, int(offset or 0)), max(1, min(int(limit or PLANS_PAGE), PLANS_MAX_PAGE))
+        offset, limit = max(0, int(offset or 0)), _capped(limit, PLANS_PAGE, PLANS_MAX_PAGE)
         if offset >= len(matching):
             return _failed("bad_args", f"Bad arguments for plans: offset {offset} is past the end, {len(matching)} plans "
                                        f"match (offsets 0-{len(matching) - 1}).")
         ordered = sorted(matching, key=lambda p: (not p["provisions"], p["status"] != "in_force", p["name"]))
-        lines = []
-        for plan in ordered[offset:offset + limit]:
-            topics = sorted({t for rule in plan["provisions"] for t in rule["topics"]})
-            roles = ", ".join(f"{d['role']}{' (scanned)' if d['scanned'] else ''} {d['doc_id']}"
-                              for d in plan["documents"][:PLAN_DOCUMENTS])
-            if len(plan["documents"]) > PLAN_DOCUMENTS:
-                roles += f", +{len(plan['documents']) - PLAN_DOCUMENTS} more (plan_rules lists them)"
-            date = f" laga kraft {plan['laga_kraft']}" if plan.get("laga_kraft") else ""
-            lines.append(f"{plan['plan_id']} | {plan['name'][:90]} | {plan['status']}{date}"
-                         f"{' | nr ' + plan['plan_number'] if plan.get('plan_number') else ''} | "
-                         f"{len(plan['provisions'])} rules {topics if topics else ''} | "
-                         f"{roles or self._plan_page(plan) or 'no document in the corpus'}")
-        more = f"; next page: offset={offset + limit}" if offset + limit < len(matching) else ""
+        lines = [self._plan_line(plan) for plan in ordered[offset:offset + limit]]
+        more = _next_page(offset, limit, len(matching))
         return ToolResult(f"{len(matching)} of {len(found)} plans (showing {offset + 1}-{offset + len(lines)}{more}; "
                           f"status: {', '.join(PLAN_STATUSES)}):\n" + "\n".join(lines))
+
+    @staticmethod
+    def _provision_line(rule: dict) -> str:
+        """A provision as plan_rules lists it: its citation tag, code, text and law reference, " *" when the wording
+        is the plankarta's standard one. The ~2 % of the registry's provisions tied to no chunk (their plankarta has
+        no text in the corpus) carry no tag and say where to check them."""
+        tag = f"[c:{rule['chunk_id']}] " if rule.get("chunk_id") else ""
+        unsourced = "" if rule.get("chunk_id") else (f" (no source id: check it on {rule.get('doc_id') or 'the plankarta'} "
+                                                     "with view_pdf_page before stating it)")
+        return (f"{tag}{rule['code'] + ': ' if rule['code'] else ''}{rule['text']}"
+                f"{' (' + rule['law_ref'] + ')' if rule.get('law_ref') else ''}{'' if rule.get('exact', True) else ' *'}"
+                f"{unsourced}")
 
     def plan_rules(self, plan_id: str, topic: str | None = None) -> ToolResult:
         """A plan's planbestämmelser as extracted from its plankarta (or planbeskrivning), each tagged with the chunk
@@ -816,16 +875,10 @@ class CorpusTools:
                    "the corpus holds no plankarta of this plan, read what is listed above with read")
             return _failed("no_data", header + f"No provisions extracted (scanned map or none in the text): {how}.")
         if not rules:
-            topics = sorted({t for rule in plan["provisions"] for t in rule["topics"]})
+            topics = ", ".join(self._plan_topics(plan)) or "none"
             return _failed("not_found", header + f"None of this plan's {len(plan['provisions'])} provisions is on '{topic}' "
-                                                 f"(its topics: {', '.join(topics) or 'none'}): call plan_rules without topic "
-                                                 "to see them all.")
-        # ~2 % of the registry's rules are tied to no chunk (their plankarta has no text in the corpus): no tag, said so
-        lines = [(f"[c:{r['chunk_id']}] " if r.get("chunk_id") else "") + f"{r['code'] + ': ' if r['code'] else ''}{r['text']}"
-                 f"{' (' + r['law_ref'] + ')' if r.get('law_ref') else ''}{'' if r.get('exact', True) else ' *'}"
-                 + ("" if r.get("chunk_id") else f" (no source id: check it on {r.get('doc_id') or 'the plankarta'} with "
-                                                 "view_pdf_page before stating it)")
-                 for r in rules]
+                                                 f"(its topics: {topics}): call plan_rules without topic to see them all.")
+        lines = [self._provision_line(rule) for rule in rules]
         note = ("\nCodes (e1, f2, h1, B...) apply to the map areas carrying them: which area of the map has which code "
                 "is only on the plankarta (view_pdf_page). * = standard wording quoted from the plankarta, the chunk "
                 "cited is the plankarta.")
@@ -889,7 +942,7 @@ class CorpusTools:
         - a label that is not on the page: not_found, saying how many pages the document has."""
         stored = self._doc_id(doc_id)
         if split_doc_id(stored) is None:
-            return _failed("bad_args", NOT_A_PDF)
+            return _failed("bad_args", _NOT_A_PDF)
         path = self._pdf_file(stored)
         if path is None:
             return _no_pdf_file(doc_id)
@@ -946,10 +999,9 @@ class CorpusTools:
                  "/ read)" for code in codes]
         legend_ids = [definitions[code][1] for code in codes if code in definitions and definitions[code][1]]
         chunk_ids = list(dict.fromkeys(self.corpus.doc_chunk_ids(stored)[:1] + legend_ids))
-        cite = f"[c:{chunk_ids[0]}] " if chunk_ids else NOTHING_TO_CITE
         scanned = (" The map is a scan: the label and codes were read by OCR, check them on the image."
                    if ocr is not None else "")
-        text = (f"{cite}Area of page {page_index + 1} of {doc_id} around '{around}' ({len(hits)} occurrence(s) on the "
+        text = (f"{_cite_tag(chunk_ids)}Area of page {page_index + 1} of {doc_id} around '{around}' ({len(hits)} occurrence(s) on the "
                 f"page) attached as an image.{scanned} Codes printed in this area:\n" + ("\n".join(lines) or "none") +
                 "\nA code applies to the zone (outlined area) it is printed in: check on the image which zone the "
                 "property is in before applying a rule.")
@@ -962,7 +1014,7 @@ class CorpusTools:
         what to try instead (read for a web page or a PDF whose file is missing)."""
         stored = self._doc_id(doc_id)
         if split_doc_id(stored) is None:
-            return _failed("bad_args", NOT_A_PDF)
+            return _failed("bad_args", _NOT_A_PDF)
         path = self._pdf_file(stored)
         if path is None:
             return _no_pdf_file(doc_id)
@@ -976,14 +1028,12 @@ class CorpusTools:
         # ~1600 px on the long side: legible for legends without blowing up the context
         zoom = 1600 / max(target.rect.width, target.rect.height)
         png = target.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom)).tobytes("png")
-        # The image has no id of its own: what is read on it is cited with the document's first chunk, as view_map_area does
         chunk_ids = self.corpus.doc_chunk_ids(stored)[:1]
-        cite = f"[c:{chunk_ids[0]}] " if chunk_ids else NOTHING_TO_CITE
-        return ToolResult(f"{cite}Page {page_index + 1}/{len(pdf)} of {doc_id} attached as an image.", chunk_ids,
-                          image_png=png)
+        return ToolResult(f"{_cite_tag(chunk_ids)}Page {page_index + 1}/{len(pdf)} of {doc_id} attached as an image.",
+                          chunk_ids, image_png=png)
 
 
-CITE = "[c:<chunk_id>]"  # the tag a chunk carries in every tool result, and in the answer's citations
+_CITE = "[c:<chunk_id>]"  # the tag a chunk carries in every tool result, and in the answer's citations
 _DOC_TYPES = {"type": "array", "items": {"type": "string", "enum": list(DOC_TYPES)}}
 
 # What the agent reads about each tool (#153). A description says what the tool needs, what it gives back, whether its
@@ -997,7 +1047,7 @@ TOOL_SCHEMAS = [
      "parameters": {"type": "object", "properties": {"place": {"type": "string"}}, "required": ["place"]}},
     {"type": "function", "name": "search",
      "description": "Semantic search over Swedish laws and municipal documents. Write the query in Swedish with the legal/planning terms (bygglov, detaljplan, strandskydd, enskilt avlopp...). scope: 'law', 'kommun' or 'all' (the default: the laws first, then the kommun documents). Give the kommun to restrict municipal results; without it they are those of the kommuner the query names, or of every kommun when it names none. doc_types / title_contains restrict them to some documents (e.g. doc_types=['oversiktsplan'] for the kommun's growth intentions) and do not filter the laws. "
-                    f"Gives the k best chunks of each pool, each as {CITE}, its source, heading and (doc <doc_id>), with the first {SNIPPET} characters of its text: read(chunk_id) gives the whole chunk and its neighbours. There is no next page: for more, raise k or change the query.",
+                    f"Gives the k best chunks of each pool, each as {_CITE}, its source, heading and (doc <doc_id>), with the first {SNIPPET} characters of its text: read(chunk_id) gives the whole chunk and its neighbours. There is no next page: for more, raise k or change the query.",
      "parameters": {"type": "object", "properties": {
          "query": {"type": "string"}, "scope": {"type": "string", "enum": list(SCOPES)},
          "kommun": {"type": "string", "description": "kommun name or 4-digit code"},
@@ -1007,7 +1057,7 @@ TOOL_SCHEMAS = [
          "required": ["query"]}},
     {"type": "function", "name": "grep",
      "description": "Exact / regex search (case-insensitive) in chunk texts. Best for precise terms: plan numbers (B670323), property designations (Vallentuna-Mörby 1:357), place names, 'nockhöjd', 'byggnadsarea', amounts in kronor. Needs a kommun, whose documents and the laws are then searched, or scope='law' for the laws only: it never searches every kommun. doc_types / title_contains keep to some of the kommun's documents and leave the laws out. "
-                    f"Gives the number of matching chunks (counted up to {_DiskCorpus.GREP_SCAN_LIMIT}) and the first max_results of them, each as {CITE}, its source and (doc <doc_id>), with {SNIPPET} characters around the match: read(chunk_id) gives the whole chunk. output='documents' gives one line per matching document instead, most matches first. There is no next page: when more match than are shown, narrow the pattern or the documents.",
+                    f"Gives the number of matching chunks (counted up to {_DiskCorpus.GREP_SCAN_LIMIT}) and the first max_results of them, each as {_CITE}, its source and (doc <doc_id>), with {SNIPPET} characters around the match: read(chunk_id) gives the whole chunk. output='documents' gives one line per matching document instead, most matches first. There is no next page: when more match than are shown, narrow the pattern or the documents.",
      "parameters": {"type": "object", "properties": {
          "pattern": {"type": "string"}, "kommun": {"type": "string", "description": "kommun name or 4-digit code"},
          "scope": {"type": "string", "enum": list(SCOPES)},
@@ -1025,13 +1075,13 @@ TOOL_SCHEMAS = [
          "title_contains": {"type": "string"}, "offset": {"type": "integer"}, "limit": {"type": "integer"}},
          "required": ["kommun"]}},
     {"type": "function", "name": "read",
-     "description": f"Read text in full. With chunk_id: that chunk, the one before it and those after it. With doc_id: the document from chunk position start. Write the ids as the tools print them. Gives up to count chunks and at most {READ_LIMIT} characters, each chunk tagged {CITE} to cite, with its position in the document. When the document goes on, the text ends with the read call that continues.",
+     "description": f"Read text in full. With chunk_id: that chunk, the one before it and those after it. With doc_id: the document from chunk position start. Write the ids as the tools print them. Gives up to count chunks and at most {READ_LIMIT} characters, each chunk tagged {_CITE} to cite, with its position in the document. When the document goes on, the text ends with the read call that continues.",
      "parameters": {"type": "object", "properties": {
          "chunk_id": {"type": "string"}, "doc_id": {"type": "string"},
          "start": {"type": "integer", "description": "chunk position to read from with doc_id, default 0"},
          "count": {"type": "integer", "description": f"chunks to read, default {READ_CHUNKS}, max {READ_MAX_CHUNKS}"}}}},
     {"type": "function", "name": "law_section",
-     "description": f"Exact, whole text of one statute section, tagged {CITE} to cite, e.g. law='PBL', section='9 kap. 4 §'; law='FMH', section='13 §'. One section per call: to read around it, pass its chunk id to read. A section with a second version in force later comes with both. When the law has no such section, the reply says which laws there are and how their sections are numbered. Laws: PBL, PBF, MB, JB, FBL, BRL, AL (anläggningslag), FMH (förordning om miljöfarlig verksamhet och hälsoskydd), LAV (vattentjänster), expropriationslag, ledningsrättslag, kulturmiljölag, samfälligheter, miljöbedömningsförordning, miljöprövningsförordning.",
+     "description": f"Exact, whole text of one statute section, tagged {_CITE} to cite, e.g. law='PBL', section='9 kap. 4 §'; law='FMH', section='13 §'. One section per call: to read around it, pass its chunk id to read. A section with a second version in force later comes with both. When the law has no such section, the reply says which laws there are and how their sections are numbered. Laws: PBL, PBF, MB, JB, FBL, BRL, AL (anläggningslag), FMH (förordning om miljöfarlig verksamhet och hälsoskydd), LAV (vattentjänster), expropriationslag, ledningsrättslag, kulturmiljölag, samfälligheter, miljöbedömningsförordning, miljöprövningsförordning.",
      "parameters": {"type": "object", "properties": {"law": {"type": "string"}, "section": {"type": "string"}},
                     "required": ["law", "section"]}},
     {"type": "function", "name": "plans",
@@ -1045,20 +1095,20 @@ TOOL_SCHEMAS = [
          "offset": {"type": "integer"}, "limit": {"type": "integer"}}, "required": ["kommun"]}},
     {"type": "function", "name": "read_plan",
      "description": "Read the documents of a plan the pinned place lists, in reading order, whole or one section: no search needed to find them. Pass doc_ids as the pinned place lists them; for an amendment (tillägg), also those of the plan it amends. "
-                    f"Gives each document's headings, then its chunks, each tagged {CITE} to cite; a document the corpus does not hold is named and skipped. At most {PLAN_READ_LIMIT} characters per call: when more remains, the text ends with the read_plan call that continues.",
+                    f"Gives each document's headings, then its chunks, each tagged {_CITE} to cite; a document the corpus does not hold is named and skipped. At most {PLAN_READ_LIMIT} characters per call: when more remains, the text ends with the read_plan call that continues.",
      "parameters": {"type": "object", "properties": {
          "doc_ids": {"type": "array", "items": {"type": "string"}, "description": "the documents, in the order listed"},
          "section": {"type": "string", "description": "only the chunks whose heading contains these words"},
          "start": {"type": "integer", "description": "position to continue from"}}, "required": ["doc_ids"]}},
     {"type": "function", "name": "plan_rules",
      "description": "The planbestämmelser the registry extracted from a plan's plankarta or planbeskrivning (plan_id from plans): building area, heights, storeys, plot size, prickmark, ancillary buildings, genomförandetid... Gives the plan's name, status and documents with their doc_ids, then every provision in one call, or only those on one topic, "
-                    f"each with its code and the {CITE} to cite. A provision without that tag has no source: check it on the plankarta before stating it. A plan without extracted provisions says so: read its plankarta or planbeskrivning instead. topic: {', '.join(TOPICS)}.",
+                    f"each with its code and the {_CITE} to cite. A provision without that tag has no source: check it on the plankarta before stating it. A plan without extracted provisions says so: read its plankarta or planbeskrivning instead. topic: {', '.join(TOPICS)}.",
      "parameters": {"type": "object", "properties": {"plan_id": {"type": "string"},
                                                      "topic": {"type": "string", "enum": list(TOPICS)}},
                     "required": ["plan_id"]}},
     {"type": "function", "name": "view_map_area",
      "description": "Zoom on a plankarta around a label printed on the map (property designation such as '5:125', a street or block name) and get the codes printed there with their meaning. Use it whenever the question is about a specific property or place inside a detaljplan: the plan's rules differ by zone and only the map tells which zone the property is in. Works on scanned plankartor once they are OCRed (labels read by OCR: check them on the image). "
-                    f"Gives an image of the area, the {CITE} of the plankarta to cite what you read on it, and each code with its meaning and the {CITE} of its legend line when the registry has it. Only the given page is searched for the label. The image is shown for one step only: note what you read on it.",
+                    f"Gives an image of the area, the {_CITE} of the plankarta to cite what you read on it, and each code with its meaning and the {_CITE} of its legend line when the registry has it. Only the given page is searched for the label. The image is shown for one step only: note what you read on it.",
      "parameters": {"type": "object", "properties": {
          "doc_id": {"type": "string", "description": "the plankarta doc_id, a crawled PDF 'pdf:<code>:<id>' (from plans / plan_rules)"},
          "around": {"type": "string", "description": "text printed on the map, e.g. '5:125'"},
@@ -1067,7 +1117,7 @@ TOOL_SCHEMAS = [
          "required": ["doc_id", "around"]}},
     {"type": "function", "name": "view_pdf_page",
      "description": "Look at one page of a crawled PDF (doc_id 'pdf:<code>:<id>') as an image: plankarta maps (zones, heights, legend), tables, scanned documents. "
-                    f"Gives the image, how many pages the PDF has, and the {CITE} of the document to cite what you read on the image. One page per call. Expensive: use only when the text is missing or spatial. The image is shown for one step only: note what you read on it.",
+                    f"Gives the image, how many pages the PDF has, and the {_CITE} of the document to cite what you read on the image. One page per call. Expensive: use only when the text is missing or spatial. The image is shown for one step only: note what you read on it.",
      "parameters": {"type": "object", "properties": {"doc_id": {"type": "string"},
                                                      "page": {"type": "integer", "description": "default 1"}},
                     "required": ["doc_id"]}},
@@ -1110,6 +1160,7 @@ IMAGE_ONCE = ("\nThis image is attached for your next step only, then removed: w
 
 
 def image_message(result: ToolResult) -> dict:
+    """The user message that carries a tool result's image to the model, with the note that it is shown once."""
     data = base64.b64encode(result.image_png).decode()
     return {"role": "user", "content": [
         {"type": "input_text", "text": result.text + IMAGE_ONCE},
