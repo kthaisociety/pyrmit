@@ -352,6 +352,22 @@ def test_an_argument_the_tool_does_not_take_gets_the_parameters_it_takes(tools):
     assert all(name in text for name in ("chunk_id", "doc_id", "start", "count"))
 
 
+def _breaks(tools):
+    """The tools with a corpus that raises on every lookup: a bug inside a tool."""
+    def broken(*args, **kwargs):
+        raise RuntimeError("corpus down")
+    tools.corpus = SimpleNamespace(doc=broken, chunk=broken)
+    return tools
+
+
+@pytest.mark.parametrize(("name", "arguments", "kind"), [("lookup", {}, "bad_args"), ("read", {"id": FIRST}, "bad_args"),
+                                                         ("read", {"doc_id": PLAN}, "exception")])
+def test_a_call_that_cannot_run_comes_back_marked_as_failed(tools, name, arguments, kind):
+    """A tool that does not exist, arguments the tool does not take and a bug inside the tool all come back as a
+    failed result: none raises, so none ends the run."""
+    assert run_tool(_breaks(tools) if kind == "exception" else tools, name, arguments).error == kind
+
+
 @pytest.mark.parametrize(("call", "advice"), [
     (lambda tools: tools.read(chunk_id="nope"), "doc_id"),
     (lambda tools: tools.read(doc_id="pdf:0115:gone", chunk_id="nope"), "list_documents"),
