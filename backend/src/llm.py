@@ -8,7 +8,11 @@ from openai import OpenAI
 
 VERCEL_AI_GATEWAY_BASE_URL = "https://ai-gateway.vercel.sh/v1"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
-_CHAT_PROVIDERS = {"openai", "gateway", "openrouter"}
+# Hopscotch (KTH AI Society has credit there): an OpenAI-compatible router that serves the Responses API. Its model ids
+# name the provider that serves the call, so OpenAI's own models are "openai-main/<model>", not "openai/<model>".
+HOPSCOTCH_BASE_URL = "https://api.hopscotchlabs.ai/v1"
+HOPSCOTCH_OPENAI_PROVIDER = "openai-main"
+_CHAT_PROVIDERS = {"openai", "gateway", "openrouter", "hopscotch"}
 # The decision model (TypeSafe Jev): answers fixed questions with probabilities instead of writing text, through
 # OpenRouter's System One endpoint with the OpenRouter key. The model to ask is the caller's (CheckOptions.model, #150).
 SYSTEM_ONE_URL = f"{OPENROUTER_BASE_URL}/systemone"
@@ -61,8 +65,8 @@ def public_error(exc: BaseException) -> str:
 
 
 def redact(text: str) -> str:
-    """`text` without the user's or the shared OpenRouter key."""
-    for key in {_user_openrouter_key.get(), _shared_openrouter_key()}:
+    """`text` without the user's or the shared OpenRouter key, nor the Hopscotch key."""
+    for key in {_user_openrouter_key.get(), _shared_openrouter_key(), _get_hopscotch_key()}:
         if key:
             text = text.replace(key, f"…{key[-4:]}")
     return text
@@ -72,12 +76,16 @@ def _get_ai_gateway_key() -> str:
     return os.getenv("AI_GATEWAY_API_KEY", "").strip()
 
 
+def _get_hopscotch_key() -> str:
+    return os.getenv("HOPSCOTCH_API_KEY", "").strip()
+
+
 def _get_openai_api_key() -> str:
     return os.getenv("OPENAI_API_KEY", "").strip()
 
 
 def chat_provider() -> str:
-    """LLM_PROVIDER (openai | gateway | openrouter); defaults to gateway when AI_GATEWAY_API_KEY is set."""
+    """LLM_PROVIDER (openai | gateway | openrouter | hopscotch); defaults to gateway when AI_GATEWAY_API_KEY is set."""
     provider = os.getenv("LLM_PROVIDER", "").strip().lower()
     if provider:
         if provider not in _CHAT_PROVIDERS:
@@ -92,6 +100,9 @@ def chat_client_settings() -> tuple[str, str | None]:
     if provider == "openrouter":
         # The user's own key when they set one (openrouter_key()), else the shared one
         api_key, base_url, key_name = openrouter_api_key(), OPENROUTER_BASE_URL, "OPENROUTER_API_KEY"
+    elif provider == "hopscotch":
+        api_key, key_name = _get_hopscotch_key(), "HOPSCOTCH_API_KEY"
+        base_url = os.getenv("HOPSCOTCH_BASE_URL", "").strip() or HOPSCOTCH_BASE_URL
     elif provider == "gateway":
         api_key, base_url, key_name = _get_ai_gateway_key(), VERCEL_AI_GATEWAY_BASE_URL, "AI_GATEWAY_API_KEY"
     else:
@@ -110,7 +121,15 @@ def resolve_model_name(model_name: str) -> str:
     if not normalized:
         raise ValueError("Model name cannot be empty")
 
-    if chat_provider() in {"gateway", "openrouter"}:
+    provider = chat_provider()
+    if provider == "hopscotch":
+        # "provider/model" ids, where the provider serves the call: our "openai/..." defaults go to OpenAI's own entry.
+        # A bare id is refused by Hopscotch (400 model_id_not_pinned), so it is pinned to OpenAI too.
+        if normalized.startswith("openai/"):
+            normalized = normalized.split("/", 1)[1]
+        return normalized if "/" in normalized else f"{HOPSCOTCH_OPENAI_PROVIDER}/{normalized}"
+
+    if provider in {"gateway", "openrouter"}:
         # Both route on "vendor/model" ids
         return normalized if "/" in normalized else f"openai/{normalized}"
 

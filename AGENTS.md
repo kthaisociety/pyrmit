@@ -240,7 +240,7 @@ Backend (`backend/.env`), names as read by the code:
 
 - `DATABASE_URL`
 - `AI_GATEWAY_API_KEY` (if set, model calls go through the Vercel AI Gateway) or `OPENAI_API_KEY`
-- `LLM_PROVIDER` (openai | gateway | openrouter, with `OPENROUTER_API_KEY` or `OPENROUTER_KEY`), `LLM_MODEL` -- optional chat override (`backend/src/llm.py`)
+- `LLM_PROVIDER` (openai | gateway | openrouter, with `OPENROUTER_API_KEY` or `OPENROUTER_KEY` | hopscotch, with `HOPSCOTCH_API_KEY` and optional `HOPSCOTCH_BASE_URL`), `LLM_MODEL` -- optional chat override (`backend/src/llm.py`). Hopscotch model ids name the provider that serves the call: `openai/<model>` becomes `openai-main/<model>`; take other ids from its `GET /v1/models`. The decision model (Jev) stays on OpenRouter
 - `API_KEY_ENCRYPTION_KEY` -- Fernet key (`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`) that encrypts users' own OpenRouter keys (`backend/src/user_keys.py`, #108). Unset: users can't store a key and the shared `OPENROUTER_API_KEY` pays for everything. Comma-separated to rotate (the first encrypts, all decrypt); losing it makes stored keys unreadable (they count as no key)
 - `LLM_TIMEOUT_S` (default 180) -- max wait per API response or stream chunk, one retry
 - `LLM_REASONING_EFFORT` (answers), `LLM_REWRITE_REASONING_EFFORT` (query rewrite, default low)
