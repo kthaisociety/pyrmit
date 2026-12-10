@@ -106,7 +106,8 @@ def _makes_claims(run, asked: bool) -> bool:
 def _check_claims(run, place: str | None = None) -> dict:
     """The claim check of an agent run's answer (agentic.claim_check.check_claims, issue #82): the data of its
     "claim_check" pipeline event. A cited id the agent shortened is resolved against the chunks it read; `place`, the
-    pinned place's registry data the agent was given, counts as a source of the answer's facts about the site."""
+    pinned place's registry data the agent was given, counts as a source of the answer's facts about the site; without a
+    pin, so does the place the agent found for a typed address (locate_place, `run.located_place`)."""
     from agentic.service import get_tools
     from agentic.tools import resolve_cited
 
@@ -115,7 +116,7 @@ def _check_claims(run, place: str | None = None) -> dict:
     def get_chunk(chunk_id: str) -> dict | None:
         return resolve_cited(tools.get_chunk, chunk_id, run.seen_chunks)
 
-    return check_claims(run.answer, get_chunk, place).as_event()
+    return check_claims(run.answer, get_chunk, place or getattr(run, "located_place", None)).as_event()
 
 
 def _failed_check(run, place: str | None, message_id: int) -> dict:
@@ -547,7 +548,7 @@ def chat_stream(
                         yield _sse({"type": "thinking", "label": "Checking the claims"})
                         check = _check_claims(run, place)
                         if check["status"] == "failed":  # kept with what a retry needs (#139)
-                            check = _failed_check(run, place, assistant_id)
+                            check = _failed_check(run, place or getattr(run, "located_place", None), assistant_id)
                         yield emit("claim_check", **check)
                     yield _sse({"type": "response.completed"})
                     yield _sse({"type": "done", "session_id": session_id})

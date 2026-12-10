@@ -531,6 +531,20 @@ class CorpusTools:
                               f"'13 §' (laws without chapters).{hint}")
         return ToolResult("\n\n".join(f"[c:{c['chunk_id']}] {chunk_text(c)}" for c in hits), [c["chunk_id"] for c in hits])
 
+    def locate_place(self, address: str) -> ToolResult:
+        """The place card of a street address the user typed without pinning it (place.locate): the same text a pin
+        puts before the question, so read_plan can follow. Errors: not_found (no address or house matches),
+        no_data (the search or the place data did not answer)."""
+        from place.locate import locate
+
+        def law_text(law: str, section: str) -> str | None:
+            result = self.law_section(law, section)
+            return result.text if result.chunk_ids else None
+
+        found = locate(address, law_text=law_text)
+        error = {"found": "", "not_found": "not_found"}.get(found["status"], "no_data")
+        return ToolResult(found["text"], error=error)
+
     def read_plan(self, doc_ids, section: str | None = None, start: int = 0) -> ToolResult:
         """The documents of a plan as one text in reading order: `doc_ids` in the order given (a list, one id or a
         comma-separated string, written as read accepts them), each document's chunks in chunk order, every chunk
@@ -819,6 +833,11 @@ TOOL_SCHEMAS = [
      "parameters": {"type": "object", "properties": {
          "kommun": {"type": "string"}, "query": {"type": "string", "description": "words of the plan / area name"},
          "status": {"type": "string"}}, "required": ["kommun"]}},
+    {"type": "function", "name": "locate_place",
+     "description": "Find the place a street address the user typed names, when nothing is pinned: returns its place card as a pin would (property, plans in force with their documents for read_plan, protected areas, likely permits). Call it before asking the user to pin a place they already named by its address.",
+     "parameters": {"type": "object", "properties": {
+         "address": {"type": "string", "description": "the address as the user wrote it, with the town or kommun if they named one"}},
+         "required": ["address"]}},
     {"type": "function", "name": "read_plan",
      "description": "Read the documents of a plan the pinned place lists, in reading order, whole or one section: no search needed to find them. Pass doc_ids as the pinned place lists them; for an amendment (tillägg), also those of the plan it amends. Repeat the call it ends with to read on.",
      "parameters": {"type": "object", "properties": {
@@ -848,7 +867,7 @@ def run_tool(tools: CorpusTools, name: str, arguments: dict) -> ToolResult:
         "find_kommun": tools.find_kommun, "search": tools.search, "grep": tools.grep,
         "list_documents": tools.list_documents, "read": tools.read, "law_section": tools.law_section,
         "view_pdf_page": tools.view_pdf_page, "plans": tools.plans, "plan_rules": tools.plan_rules,
-        "read_plan": tools.read_plan,
+        "read_plan": tools.read_plan, "locate_place": tools.locate_place,
         "view_map_area": tools.view_map_area,
     }
     if name not in handlers:

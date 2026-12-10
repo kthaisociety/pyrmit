@@ -6,7 +6,9 @@ from collections.abc import Callable
 
 from place.sources import PILOTS
 
-NO_PIN_HINT = ("(No place is pinned on the map. A question whose answer turns wholly on one specific place needs a pin: "
+NO_PIN_HINT = ("(No place is pinned on the map. When the question names a street address, look it up first with "
+               "locate_place and answer for the place it finds. Otherwise a question whose answer turns wholly on one "
+               "specific place needs a pin: "
                "ask with ask_user and offer_pin before any search, unless the conversation already names the kommun and "
                "the area: then use that place and do not ask the user to confirm it. When a general rule already "
                "answers a specific question, answer with it and offer to pin the place for an exact answer, as for a "
