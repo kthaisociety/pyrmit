@@ -40,6 +40,37 @@ def test_the_single_format_ablation_drops_the_mode_formats_and_keeps_the_groundi
     assert agent.SYSTEM_PROMPT != prompt  # the module's prompt is left as it is
 
 
+def test_the_hybrid_keeps_the_mode_guide_and_shares_one_format():
+    prompt = uppsala_study.hybrid_format_prompt()
+    assert agent.MODES_GUIDE in prompt  # the modes still steer the exploration
+    assert uppsala_study.HYBRID_FORMAT in prompt and "**Options:**" not in prompt
+    assert "Grounding rules" in prompt and uppsala_study.CITE_ONLY_SOURCE not in prompt
+    cited = uppsala_study.hybrid_format_prompt(cite_only_source=True)
+    assert cited.index(uppsala_study.CITE_ONLY_SOURCE) < cited.index("Citations:")
+    assert uppsala_study.VARIANTS["live"]() is None
+    assert set(uppsala_study.VARIANTS) == {"live", "modes", "single", "hybrid", "hybrid-cite", "hybrid-cite-v2"}
+    assert "**Key rules and constraints:**" in uppsala_study.VARIANTS["hybrid-cite-v2"]()
+
+
+def test_the_live_format_is_the_shared_format_v2_and_modes_is_the_old_one():
+    """The agent answers in hybrid-cite-v2 since the study; the "modes" variant still runs the four mode formats."""
+    live = agent.SYSTEM_PROMPT.replace("no citations, no **Verdict:** line.", "no citations.")  # kept from the old format
+    assert uppsala_study.VARIANTS["hybrid-cite-v2"]() == live
+    old = uppsala_study.VARIANTS["modes"]()
+    assert "**Options:**" in old and "**Your project as understood:**" in old
+    assert agent.MODES_GUIDE in old and "Grounding rules" in old
+    assert "**Options:**" not in agent.SYSTEM_PROMPT
+
+
+def test_the_hosted_dev_set_holds_only_hosted_kommuner_and_unique_cases():
+    cases = uppsala_study.hosted_dev_cases()
+    ids = [case["id"] for case in cases]
+    assert len(ids) == len(set(ids))
+    assert all(set(case["kommun"]) <= {"0115", "0180", "0380"} for case in cases)
+    assert set(ids) >= {case["id"] for case in uppsala_study.load_cases()}
+    assert not any("expect" in case for case in cases)  # the missing-info cases run as plain explain questions
+
+
 def _bench(run: AgentRun, calls: list):
     def grade(case, answer, tools, judge_model, seen, place):
         calls.append(("grade", case["id"], place))
@@ -106,6 +137,21 @@ def test_recheck_stores_the_other_models_verdicts_per_stretch(monkeypatch):
     uppsala_study.recheck_claims(rows, SimpleNamespace(get_chunk=lambda chunk_id: None), "typesafe/jev-1.14", check=check)
     assert rows[0]["claim_compare"] == {"typesafe/jev-1.14": ["supported"]}
     assert "claim_compare" not in rows[1]
+
+
+def test_formats_are_compared_on_the_questions_both_answered():
+    def row(case, points, repeat=0, claims=0.5):
+        return {"case": case, "condition": "plain", "task": "explain", "repeat": repeat, "answer": "x",
+                "points": points, "claim_support": claims}
+    base = [row("a", 0.5), row("a", 0.7, 1), row("b", 0.4), row("only-base", 0.0)]
+    hybrid = [row("a", 0.8, claims=0.9), row("b", 0.6, claims=0.7)]
+    diff = uppsala_study.paired_difference(hybrid, base)
+    assert (diff["pairs"], diff["mean"], diff["base"], diff["diff"]) == (2, 0.7, 0.5, 0.2)  # a: 0.8 vs 0.6, b: 0.6 vs 0.4
+    assert diff["low"] <= diff["diff"] <= diff["high"]
+    comparison = uppsala_study.format_comparison({"modes": base, "hybrid": hybrid})
+    assert comparison["modes"]["points_vs_base"] is None
+    assert comparison["hybrid"]["claims_vs_base"]["diff"] == 0.3
+    assert uppsala_study.paired_difference([], base) is None
 
 
 def test_plan_coverage_counts_plans_with_documents_text_and_plankarta_per_decade():

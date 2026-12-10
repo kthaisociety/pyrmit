@@ -1,5 +1,5 @@
 {
- "built": "2026-12-01T22:18:20",
+ "built": "2026-12-10T12:23:05",
  "kommun": {
   "code": "0380",
   "name": "Uppsala"
@@ -17,7 +17,8 @@
   "files": [
    "uppsala-modes-20261201-214339.json",
    "uppsala-modes-20261201-215726-single.json",
-   "place-answers-20261201-213935-uppsala-study.json"
+   "place-answers-20261201-213935-uppsala-study.json",
+   "place-answers-20261201-224801-locate-place.json"
   ]
  },
  "cost": {
@@ -384,6 +385,519 @@
    }
   }
  },
+ "formats": {
+  "modes": {
+   "overall": {
+    "answers": 72,
+    "asked": 3,
+    "errors": 0,
+    "points": 0.751,
+    "mode_ok": 1.0,
+    "verdict_ok": 1.0,
+    "anchors": 0.812,
+    "proposals_sourced": 1.0,
+    "evidence": 0.642,
+    "unsupported": 0.464,
+    "claim_support": 0.559,
+    "seconds": 41.399,
+    "first_token_s": 36.19,
+    "cost": 0.008,
+    "tool_calls": 17.708
+   },
+   "by_task": {
+    "verdict": {
+     "answers": 22,
+     "asked": 3,
+     "errors": 0,
+     "points": 0.719,
+     "mode_ok": 1.0,
+     "verdict_ok": 1.0,
+     "anchors": null,
+     "proposals_sourced": null,
+     "evidence": 0.895,
+     "unsupported": 0.211,
+     "claim_support": 0.586,
+     "seconds": 31.532,
+     "first_token_s": 30.963,
+     "cost": 0.008,
+     "tool_calls": 15.045
+    },
+    "explain": {
+     "answers": 30,
+     "asked": 0,
+     "errors": 0,
+     "points": 0.809,
+     "mode_ok": 1.0,
+     "verdict_ok": null,
+     "anchors": null,
+     "proposals_sourced": null,
+     "evidence": 0.714,
+     "unsupported": 0.5,
+     "claim_support": 0.653,
+     "seconds": 29.03,
+     "first_token_s": 24.547,
+     "cost": 0.005,
+     "tool_calls": 13.3
+    },
+    "propose": {
+     "answers": 8,
+     "asked": 0,
+     "errors": 0,
+     "points": 0.616,
+     "mode_ok": 1.0,
+     "verdict_ok": null,
+     "anchors": 0.812,
+     "proposals_sourced": 1.0,
+     "evidence": 0.458,
+     "unsupported": 1.0,
+     "claim_support": 0.456,
+     "seconds": 64.775,
+     "first_token_s": 54.837,
+     "cost": 0.013,
+     "tool_calls": 25.0
+    },
+    "develop": {
+     "answers": 12,
+     "asked": 0,
+     "errors": 0,
+     "points": 0.75,
+     "mode_ok": 1.0,
+     "verdict_ok": null,
+     "anchors": null,
+     "proposals_sourced": null,
+     "evidence": 0.278,
+     "unsupported": 0.417,
+     "claim_support": 0.452,
+     "seconds": 74.825,
+     "first_token_s": 61.142,
+     "cost": 0.013,
+     "tool_calls": 28.75
+    }
+   },
+   "points_vs_base": null,
+   "claims_vs_base": null
+  },
+  "single": {
+   "overall": {
+    "answers": 72,
+    "asked": 2,
+    "errors": 0,
+    "points": 0.76,
+    "mode_ok": 0.886,
+    "verdict_ok": 0.95,
+    "anchors": 0.75,
+    "proposals_sourced": 1.0,
+    "evidence": 0.613,
+    "unsupported": 0.386,
+    "claim_support": 0.639,
+    "seconds": 38.146,
+    "first_token_s": 33.469,
+    "cost": 0.007,
+    "tool_calls": 17.597
+   },
+   "by_task": {
+    "verdict": {
+     "answers": 22,
+     "asked": 2,
+     "errors": 0,
+     "points": 0.781,
+     "mode_ok": 0.85,
+     "verdict_ok": 0.95,
+     "anchors": null,
+     "proposals_sourced": null,
+     "evidence": 0.887,
+     "unsupported": 0.45,
+     "claim_support": 0.654,
+     "seconds": 35.768,
+     "first_token_s": 34.38,
+     "cost": 0.007,
+     "tool_calls": 14.636
+    },
+    "explain": {
+     "answers": 30,
+     "asked": 0,
+     "errors": 0,
+     "points": 0.816,
+     "mode_ok": 1.0,
+     "verdict_ok": null,
+     "anchors": null,
+     "proposals_sourced": null,
+     "evidence": 0.714,
+     "unsupported": 0.2,
+     "claim_support": 0.686,
+     "seconds": 28.407,
+     "first_token_s": 24.063,
+     "cost": 0.005,
+     "tool_calls": 12.033
+    },
+    "propose": {
+     "answers": 8,
+     "asked": 0,
+     "errors": 0,
+     "points": 0.575,
+     "mode_ok": 1.0,
+     "verdict_ok": null,
+     "anchors": 0.75,
+     "proposals_sourced": 1.0,
+     "evidence": 0.208,
+     "unsupported": 0.75,
+     "claim_support": 0.638,
+     "seconds": 47.712,
+     "first_token_s": 40.388,
+     "cost": 0.011,
+     "tool_calls": 26.375
+    },
+    "develop": {
+     "answers": 12,
+     "asked": 0,
+     "errors": 0,
+     "points": 0.708,
+     "mode_ok": 0.583,
+     "verdict_ok": null,
+     "anchors": null,
+     "proposals_sourced": null,
+     "evidence": 0.306,
+     "unsupported": 0.5,
+     "claim_support": 0.53,
+     "seconds": 60.475,
+     "first_token_s": 50.85,
+     "cost": 0.013,
+     "tool_calls": 31.083
+    }
+   },
+   "points_vs_base": {
+    "pairs": 35,
+    "mean": 0.751,
+    "base": 0.748,
+    "diff": 0.003,
+    "low": -0.046,
+    "high": 0.051
+   },
+   "claims_vs_base": {
+    "pairs": 35,
+    "mean": 0.656,
+    "base": 0.583,
+    "diff": 0.073,
+    "low": 0.022,
+    "high": 0.127
+   }
+  },
+  "hybrid": {
+   "overall": {
+    "answers": 72,
+    "asked": 1,
+    "errors": 0,
+    "points": 0.743,
+    "mode_ok": 0.958,
+    "verdict_ok": 0.952,
+    "anchors": 0.812,
+    "proposals_sourced": 0.969,
+    "evidence": 0.7,
+    "unsupported": 0.324,
+    "claim_support": 0.643,
+    "seconds": 36.167,
+    "first_token_s": 31.141,
+    "cost": 0.009,
+    "tool_calls": 18.667
+   },
+   "by_task": {
+    "verdict": {
+     "answers": 22,
+     "asked": 1,
+     "errors": 0,
+     "points": 0.675,
+     "mode_ok": 0.857,
+     "verdict_ok": 0.952,
+     "anchors": null,
+     "proposals_sourced": null,
+     "evidence": 0.833,
+     "unsupported": 0.381,
+     "claim_support": 0.622,
+     "seconds": 32.609,
+     "first_token_s": 29.486,
+     "cost": 0.008,
+     "tool_calls": 16.136
+    },
+    "explain": {
+     "answers": 30,
+     "asked": 0,
+     "errors": 0,
+     "points": 0.803,
+     "mode_ok": 1.0,
+     "verdict_ok": null,
+     "anchors": null,
+     "proposals_sourced": null,
+     "evidence": 0.714,
+     "unsupported": 0.2,
+     "claim_support": 0.739,
+     "seconds": 25.97,
+     "first_token_s": 21.933,
+     "cost": 0.006,
+     "tool_calls": 13.267
+    },
+    "propose": {
+     "answers": 8,
+     "asked": 0,
+     "errors": 0,
+     "points": 0.678,
+     "mode_ok": 1.0,
+     "verdict_ok": null,
+     "anchors": 0.812,
+     "proposals_sourced": 0.969,
+     "evidence": 0.625,
+     "unsupported": 0.625,
+     "claim_support": 0.603,
+     "seconds": 47.612,
+     "first_token_s": 40.575,
+     "cost": 0.014,
+     "tool_calls": 28.375
+    },
+    "develop": {
+     "answers": 12,
+     "asked": 0,
+     "errors": 0,
+     "points": 0.758,
+     "mode_ok": 1.0,
+     "verdict_ok": null,
+     "anchors": null,
+     "proposals_sourced": null,
+     "evidence": 0.5,
+     "unsupported": 0.333,
+     "claim_support": 0.52,
+     "seconds": 60.55,
+     "first_token_s": 50.767,
+     "cost": 0.015,
+     "tool_calls": 30.333
+    }
+   },
+   "points_vs_base": {
+    "pairs": 35,
+    "mean": 0.731,
+    "base": 0.748,
+    "diff": -0.017,
+    "low": -0.061,
+    "high": 0.022
+   },
+   "claims_vs_base": {
+    "pairs": 35,
+    "mean": 0.662,
+    "base": 0.583,
+    "diff": 0.08,
+    "low": 0.018,
+    "high": 0.146
+   }
+  },
+  "hybrid-cite": {
+   "overall": {
+    "answers": 72,
+    "asked": 1,
+    "errors": 0,
+    "points": 0.759,
+    "mode_ok": 1.0,
+    "verdict_ok": 1.0,
+    "anchors": 0.812,
+    "proposals_sourced": 1.0,
+    "evidence": 0.648,
+    "unsupported": 0.338,
+    "claim_support": 0.671,
+    "seconds": 36.847,
+    "first_token_s": 31.893,
+    "cost": 0.008,
+    "tool_calls": 17.931
+   },
+   "by_task": {
+    "verdict": {
+     "answers": 22,
+     "asked": 1,
+     "errors": 0,
+     "points": 0.669,
+     "mode_ok": 1.0,
+     "verdict_ok": 1.0,
+     "anchors": null,
+     "proposals_sourced": null,
+     "evidence": 0.81,
+     "unsupported": 0.286,
+     "claim_support": 0.645,
+     "seconds": 31.655,
+     "first_token_s": 28.557,
+     "cost": 0.008,
+     "tool_calls": 15.682
+    },
+    "explain": {
+     "answers": 30,
+     "asked": 0,
+     "errors": 0,
+     "points": 0.852,
+     "mode_ok": 1.0,
+     "verdict_ok": null,
+     "anchors": null,
+     "proposals_sourced": null,
+     "evidence": 0.714,
+     "unsupported": 0.267,
+     "claim_support": 0.757,
+     "seconds": 28.9,
+     "first_token_s": 24.997,
+     "cost": 0.005,
+     "tool_calls": 12.733
+    },
+    "propose": {
+     "answers": 8,
+     "asked": 0,
+     "errors": 0,
+     "points": 0.681,
+     "mode_ok": 1.0,
+     "verdict_ok": null,
+     "anchors": 0.812,
+     "proposals_sourced": 1.0,
+     "evidence": 0.583,
+     "unsupported": 0.375,
+     "claim_support": 0.567,
+     "seconds": 48.663,
+     "first_token_s": 41.337,
+     "cost": 0.014,
+     "tool_calls": 26.125
+    },
+    "develop": {
+     "answers": 12,
+     "asked": 0,
+     "errors": 0,
+     "points": 0.733,
+     "mode_ok": 1.0,
+     "verdict_ok": null,
+     "anchors": null,
+     "proposals_sourced": null,
+     "evidence": 0.333,
+     "unsupported": 0.583,
+     "claim_support": 0.627,
+     "seconds": 58.358,
+     "first_token_s": 48.675,
+     "cost": 0.013,
+     "tool_calls": 29.583
+    }
+   },
+   "points_vs_base": {
+    "pairs": 35,
+    "mean": 0.755,
+    "base": 0.748,
+    "diff": 0.007,
+    "low": -0.021,
+    "high": 0.036
+   },
+   "claims_vs_base": {
+    "pairs": 35,
+    "mean": 0.688,
+    "base": 0.583,
+    "diff": 0.106,
+    "low": 0.054,
+    "high": 0.16
+   }
+  },
+  "hybrid-cite-v2": {
+   "overall": {
+    "answers": 72,
+    "asked": 2,
+    "errors": 0,
+    "points": 0.762,
+    "mode_ok": 0.971,
+    "verdict_ok": 1.0,
+    "anchors": 0.938,
+    "proposals_sourced": 0.969,
+    "evidence": 0.676,
+    "unsupported": 0.4,
+    "claim_support": 0.631,
+    "seconds": 33.25,
+    "first_token_s": 28.273,
+    "cost": 0.008,
+    "tool_calls": 17.139
+   },
+   "by_task": {
+    "verdict": {
+     "answers": 22,
+     "asked": 2,
+     "errors": 0,
+     "points": 0.754,
+     "mode_ok": 0.9,
+     "verdict_ok": 1.0,
+     "anchors": null,
+     "proposals_sourced": null,
+     "evidence": 0.875,
+     "unsupported": 0.25,
+     "claim_support": 0.643,
+     "seconds": 32.009,
+     "first_token_s": 28.89,
+     "cost": 0.008,
+     "tool_calls": 15.545
+    },
+    "explain": {
+     "answers": 30,
+     "asked": 0,
+     "errors": 0,
+     "points": 0.832,
+     "mode_ok": 1.0,
+     "verdict_ok": null,
+     "anchors": null,
+     "proposals_sourced": null,
+     "evidence": 0.714,
+     "unsupported": 0.233,
+     "claim_support": 0.728,
+     "seconds": 23.287,
+     "first_token_s": 19.317,
+     "cost": 0.005,
+     "tool_calls": 12.133
+    },
+    "propose": {
+     "answers": 8,
+     "asked": 0,
+     "errors": 0,
+     "points": 0.609,
+     "mode_ok": 1.0,
+     "verdict_ok": null,
+     "anchors": 0.938,
+     "proposals_sourced": 0.969,
+     "evidence": 0.667,
+     "unsupported": 1.125,
+     "claim_support": 0.558,
+     "seconds": 43.7,
+     "first_token_s": 36.25,
+     "cost": 0.013,
+     "tool_calls": 26.125
+    },
+    "develop": {
+     "answers": 12,
+     "asked": 0,
+     "errors": 0,
+     "points": 0.7,
+     "mode_ok": 1.0,
+     "verdict_ok": null,
+     "anchors": null,
+     "proposals_sourced": null,
+     "evidence": 0.306,
+     "unsupported": 0.583,
+     "claim_support": 0.5,
+     "seconds": 53.467,
+     "first_token_s": 44.317,
+     "cost": 0.012,
+     "tool_calls": 26.583
+    }
+   },
+   "points_vs_base": {
+    "pairs": 35,
+    "mean": 0.747,
+    "base": 0.748,
+    "diff": -0.001,
+    "low": -0.035,
+    "high": 0.032
+   },
+   "claims_vs_base": {
+    "pairs": 35,
+    "mean": 0.663,
+    "base": 0.583,
+    "diff": 0.08,
+    "low": 0.028,
+    "high": 0.136
+   }
+  }
+ },
  "pins": {
   "date": "2026-12-01T21:39:35+01:00",
   "judge": "xiaomi/mimo-v2.6-flash",
@@ -565,6 +1079,104 @@
     "supported": 0.587,
     "unsupported": 0.022,
     "uncited": 0.391,
+    "failed": 0
+   }
+  }
+ },
+ "locate": {
+  "date": "2026-12-01T22:48:01+01:00",
+  "judge": "xiaomi/mimo-v2.6-flash",
+  "answers": 50,
+  "cases": 15,
+  "spent": 0.3074,
+  "conditions": {
+   "address": {
+    "answers": 30,
+    "errors": 0,
+    "points": 0.768,
+    "facts": 0.818,
+    "wrong_place": 0.067,
+    "unsupported": 0.9,
+    "asks": 0.0,
+    "asks_ok": 0.0,
+    "offers_pin": 0.0,
+    "seconds": 41.16,
+    "first_token_s": 34.73,
+    "cost": 0.009,
+    "tool_calls": 17.767,
+    "searches": 6.833,
+    "claims": 229,
+    "claim_checks_failed": 0,
+    "claim_support": 0.424,
+    "claim_unsupported": 0.463,
+    "claim_uncited": 0.114
+   },
+   "vague": {
+    "answers": 10,
+    "errors": 0,
+    "points": null,
+    "facts": null,
+    "wrong_place": 0.0,
+    "unsupported": 0.0,
+    "asks": 0.8,
+    "asks_ok": 0.8,
+    "offers_pin": 0.1,
+    "seconds": 5.86,
+    "first_token_s": 18.05,
+    "cost": 0.001,
+    "tool_calls": 2.0,
+    "searches": 0.8,
+    "claims": 13,
+    "claim_checks_failed": 0,
+    "claim_support": 0.385,
+    "claim_unsupported": 0.385,
+    "claim_uncited": 0.231
+   },
+   "conflict": {
+    "answers": 10,
+    "errors": 0,
+    "points": null,
+    "facts": null,
+    "wrong_place": 0.0,
+    "unsupported": 0.0,
+    "asks": 1.0,
+    "asks_ok": 1.0,
+    "offers_pin": 0.0,
+    "seconds": 1.38,
+    "first_token_s": null,
+    "cost": 0.0,
+    "tool_calls": 0.0,
+    "searches": 0.0,
+    "claims": 0,
+    "claim_checks_failed": 0,
+    "claim_support": null,
+    "claim_unsupported": null,
+    "claim_uncited": null
+   }
+  },
+  "claims": {
+   "address": {
+    "answers": 30,
+    "claims": 229,
+    "supported": 0.424,
+    "unsupported": 0.463,
+    "uncited": 0.114,
+    "failed": 0
+   },
+   "vague": {
+    "answers": 10,
+    "claims": 13,
+    "supported": 0.385,
+    "unsupported": 0.385,
+    "uncited": 0.231,
+    "failed": 0
+   },
+   "conflict": {
+    "answers": 10,
+    "claims": 0,
+    "supported": null,
+    "unsupported": null,
+    "uncited": null,
     "failed": 0
    }
   }
@@ -4804,28 +5416,39 @@
  ],
  "findings": [
   {
-   "title": "With the place pinned, the agent gives a usable answer for the property",
-   "text": "On the 15 locked Uppsala places (2 runs each), pinned answers cover 74 % of the reference key points, name half of the place facts (property, plan, protected areas) and make no claim about the wrong place in 30 answers. With only the address typed they cover 41 %, name 10 % of the facts and sometimes describe another plan: the pin is worth about 33 points, and the agent is right to ask for it."
+   "figure": "74 % vs 41 %",
+   "title": "A pin nearly doubles what the answer gets right",
+   "text": "Key points covered with the place pinned against only the address typed (15 locked Uppsala places, 2 runs each). Pinned answers name half of the place facts (property, plan, protected areas) and never describe the wrong place."
   },
   {
+   "figure": "41 % → 77 %",
+   "title": "Looking up a typed address closes most of the gap",
+   "text": "The new locate_place tool finds a typed address in Uppsala's register and loads its place card, as a pin would: place facts named went from 10 % to 82 %. The agent used it on all 30 address questions."
+  },
+  {
+   "figure": "8 / 10 · 10 / 10",
    "title": "It asks back when it should, and only then",
-   "text": "With no place named it asks which one in 8 of 10 answers; when the pin and the question name different places it asks in 10 of 10; general questions are answered generally, without dragging in the pinned plan (16 of 16). Pinned questions never got a question back."
+   "text": "With no place named it asks which one in 8 of 10 answers; when the pin and the question name different places, in 10 of 10. General questions with a pin are answered generally (16 of 16)."
   },
   {
-   "title": "The four modes are recognised, but they do not raise the scores",
-   "text": "The agent picked an accepted mode in every one of 32 answers. The ablation with one shared answer format scored the same on key points (69 % vs 68 %), with more claims backed (64 % vs 54 %), 14 s faster and cheaper. The modes keep the verdict line (right verdict 100 % vs 86 %) and help develop and propose a little (+4 and +2 points); explain did better in the shared format (+11). With 8 answers per mode, gaps under about 10 points are noise. Reading: the modes are useful as structure (a verdict, obstacles and levers) rather than as a quality lever; a lighter shared format is worth testing on a larger set before deciding."
+   "figure": "+8 pts",
+   "title": "The modes are recognised; the answer format is what matters",
+   "text": "Every answer picked an accepted mode. One shared answer format instead of the four mode formats kept the key points (±1 point) and raised the claims backed by their sources by 8 points [+3, +14] on 35 question pairs. That shared format is now the agent's."
   },
   {
-   "title": "Most claims are backed; the misses are details the cited chunk does not state",
-   "text": "d1.3 ultra found 63 % of 1,043 claims backed by their cited sources, 28 % cited but not backed and 9 % stated without a source. Put to Jev, the same claims get the same verdict 85 % of the time (740 compared); d1.3 is a little stricter (Jev backs 66 %). In a random sample of 12 unbacked claims none stated a wrong rule: most add advice or an inference (a next step, a reason, who to ask) that the cited chunk does not state. d1.3 refused a handful of calls with HTTP 422 (8 in the logs), which cost only those verdicts."
+   "figure": "63 %",
+   "title": "Most claims are backed by the source they cite",
+   "text": "Of 1,043 claims, 28 % cite a source that does not state them and 9 % have none. In a sample of 12 unbacked claims none stated a wrong rule: most were advice glued to a cited rule. Jev gives the same verdict as d1.3 ultra on 85 % of them."
   },
   {
-   "title": "Uppsala's older plans are covered, its newest plans mostly are not",
-   "text": "90 % of the 1,377 plans in force have their documents in the corpus (83 % of those documents are scans read by the OCR), but only 75 % of the plans of the 2010s and 18 % of the 2020s (15 of 85): the plans where building happens now are the ones missing, because their pages are not in the plan registry the documents were fetched from. Guidance has gaps too: no page on the planbesked / detaljplan process, attefall only through example kontrollplaner. Fetching the recent plan pages (place.plan_documents) is the next step for the corpus."
+   "figure": "15 of 85",
+   "title": "Uppsala's newest plans are mostly missing",
+   "text": "90 % of the 1,377 plans in force have their documents in the corpus, but only 75 % of the 2010s plans and 15 of the 85 from the 2020s: their pages are not in the registry the documents were fetched from."
   },
   {
-   "title": "Cost and speed",
-   "text": "About $0.01 and 45-60 s per answer (first words after 35-55 s); the whole study, 160 graded answers with the judge and both claim checks, cost $1.76."
+   "figure": "≈ $0.01",
+   "title": "About a cent and under a minute per answer",
+   "text": "45-60 s per answer, first words after 35-55 s. The 160 graded answers of the study, with the judge and both claim checks, cost $1.76."
   }
  ]
 }

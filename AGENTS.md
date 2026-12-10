@@ -367,7 +367,7 @@ Frontend (`frontend/.env`):
   place above the input), `glass.ts` (the shared glass style); `frontend/lib/place.ts` -- types
   and `fetchPlaceProfile` / `fetchPlaceCoverage`
 - `frontend/components/BenchmarkOverview.tsx` -- the Benchmark tab's first view, "Approaches tested" (#116): one table per study, solutions by benchmark set with the success rate, cost and time per answer, the best result per set in green (ties too), the study's best configuration and the one in use badged, a solution's full measures and source files on click
-- `frontend/components/BenchmarkUppsala.tsx` -- the Benchmark tab "Uppsala case study": headline tiles, the hand-written reading, the four modes against the one-format ablation with the mode confusion, pin vs address and the map-pin benchmark's conditions, the claim check (d1.3 ultra) against Jev, document coverage (plans in force with documents by decade, guidance topics), and every case with its answers
+- `frontend/components/BenchmarkUppsala.tsx` -- the Benchmark tab "Uppsala case study", in cards like "Approaches tested": headline tiles, the hand-written reading (`uppsala_findings.json`: a figure, a title, two sentences each), the four modes with the mode confusion as a heatmap, the answer formats against the four mode formats (paired difference and interval as a dot and a line), pin vs address vs address looked up with `locate_place`, when asking back is right, the claim check (d1.3 ultra) as one stacked bar against Jev, document coverage (plans in force with documents by decade, guidance topics), and every case grouped by mode with its answers as markdown
 - `frontend/components/BenchmarkBrowser.tsx` -- Benchmark view (sidebar, above Database), opening on "Approaches tested" with "Uppsala case study" and "Case by case" beside it: browse the case sets, a case's
   reference (verdicts, key points, evidence, source, map crop) and past results, and "Test with the agent" (run + judge)
 - `frontend/components/PipelineBrowser.tsx` -- Pipeline view (sidebar, below Benchmark), progressive: an introduction,
@@ -784,10 +784,16 @@ dense + BM25 "stem"), `grep`, `list_documents`, `read`, `law_section` ("PBL", "9
 reading order, whole or by heading, from the corpus only: ADR-0010; `PIN_GUIDE` says when), `view_map_area` (zoomed crop of a text-layer
 plankarta around a printed label such as a property number "5:125", plus the codes printed in that area with their
 meaning from the registry; search/word coordinates are unrotated, rendering uses `rect * page.rotation_matrix`),
-`view_pdf_page` (whole page image sent to the model), plus `answer_ready(mode)`: the agent classifies the question
-(`MODES`: verdict / explain / propose / develop, described in `MODES_GUIDE`) and the final answer uses that mode's format
-from `ANSWER_FORMAT` (a **Verdict:** line only for feasibility questions; propose = options named in the kommun's plans;
-develop = obstacles, ways to make it work, questions for the user); `AgentRun.mode` records it. Latency is almost all model turns, so: exploration turns run at
+`view_pdf_page` (whole page image sent to the model), `locate_place` (a typed street address looked up in the kommun's
+address register, `place/locate.py`: its place card goes to the agent as a pin would; `AgentRun.located_place` keeps it
+so the claim check counts it as a source; `PIN_GUIDE` / `NO_PIN_HINT` say to call it first when the question names an
+address and nothing is pinned), plus `answer_ready(mode)`: the agent classifies the question
+(`MODES`: verdict / explain / propose / develop, described in `MODES_GUIDE`; the mode steers the search) and the final
+answer uses the one shared format of `ANSWER_FORMAT` (a **Verdict:** line only when the user asks whether a project is
+allowed; answer, key rules and constraints (with obstacles and ways for an idea, 2-4 named places for "where"), process
+and next steps, questions for the user, uncertainties; a citation only on what its source states, advice in its own
+sentence). It replaced the four mode formats after the Uppsala case study (claims backed +8 points [+3, +14] on 35
+question pairs, key points unchanged); `AgentRun.mode` records the mode. Latency is almost all model turns, so: exploration turns run at
 `AGENT_EXPLORE_EFFORT` (default medium, chosen on the benchmark; low = fast mode), the tool calls of one turn run in parallel, the model calls `answer_ready` when
 it has enough, and only the final answer runs at `AGENT_EFFORT` (default medium), **streamed** (`answer_delta`
 events); `AGENT_MAX_STEPS` (default 10) forces the answer. `CorpusTools.warm_up()` loads the query embedding model
@@ -881,9 +887,12 @@ Uppsala case study (`agentic/uppsala_study.py`, the Benchmark tab "Uppsala case 
 `agentic/cases_uppsala.jsonl` (12 Uppsala questions, three per mode; the four with a `pin` asked pinned and with the
 address typed, as the chat builds them) graded by `grade_answer` (whose `place` argument shows the judge the pinned
 place's data) and put to the claim check; `modes --single-format` is the ablation (mode guide and the four formats
-replaced by one); `jev <files>` reruns the claim check of stored answers with Jev and stores its verdicts per stretch
+replaced by one); `modes --variant <name> --set hosted` runs an answer format of `VARIANTS` (`live` = the agent's,
+`modes` = the four old mode formats kept in `MODE_FORMATS`, `single`, `hybrid`, `hybrid-cite`, `hybrid-cite-v2` = what
+went live) on the larger hosted dev set (`hosted_dev_cases`), and `summary` compares every variant with `modes` on the
+questions both answered (`format_comparison`: paired difference with a bootstrap interval); `jev <files>` reruns the claim check of stored answers with Jev and stores its verdicts per stretch
 (`claim_compare`); `coverage` (free) measures Uppsala in the corpus database: plans in force of the plan layer with
-linked documents / plankarta / text, by decade, and guidance topics by title; `summary --pins <place-answers file>`
+linked documents / plankarta / text, by decade, and guidance topics by title; `summary --pins <place-answers file> [--locate <place-answers file of a locate_place run>]`
 writes `data/agentic/uppsala-study.json`, with the reading in `agentic/uppsala_findings.json` (hand-written: update it
 after a new run). The study runs the claim check with `DECISION_MODEL=liquid/d1.3-ultra` (Liquid's decision model on
 the same System One endpoint; it answered a few calls 422 that Jev takes). The run of 2026-12-01 on the hosted corpus

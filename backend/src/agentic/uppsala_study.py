@@ -120,14 +120,117 @@ def single_format_prompt(prompt: str | None = None) -> str:
             .replace(agent.ANSWER_FORMAT, SINGLE_FORMAT + "\n" + tail))
 
 
+# The hybrid: the mode guide stays (it steers the exploration, e.g. propose works from the översiktsplan), one shared
+# format replaces the four, with the verdict line and the obstacles / ways only where the question calls for them
+HYBRID_FORMAT = """Answer in markdown, in the answer language (see the answer-language rule below), in one shared format whatever the mode. The headings are given in English; a Swedish answer uses the Swedish headings in brackets:
+  **Verdict:** [**Bedömning:**] only when the user asks whether a project is allowed: one of Feasible / Feasible with conditions / Not feasible as described / Unclear [Genomförbart / Genomförbart med villkor / Inte genomförbart som beskrivet / Oklart], followed by one sentence.
+  **Answer:** [**Svar:**] two or three sentences that answer the question.
+  **Details:** [**Detaljer:**] bullets, each with its rule or document. For a project idea, say what could block it and the ways to make it work; when the user asks where to build, give 2-4 places the kommun's documents name, each with why it fits and its main constraint.
+  **Next steps:** [**Nästa steg:**] what the user should do next (permits, who to contact, fees and processing times when found).
+  **Questions for you:** [**Frågor till dig:**] only the missing facts that would change the answer; leave the heading out when there are none.
+  **Uncertainties:** [**Osäkerheter:**] what the corpus did not show and what the user must check.
+- off_topic: a short, plain answer of a few sentences, or for an unrelated question the polite decline: no headings, no citations."""
+# hybrid-cite: the claim check flagged mostly advice glued to a cited rule (a next step, a reason): keep them apart
+CITE_ONLY_SOURCE = ("Put a citation only on a sentence that states what its source says. Write your own advice, "
+                    "inference or next step as a separate sentence without a citation, worded as advice (\"It is wise "
+                    "to...\", \"Consider...\"), never as a rule.\n")
+
+
+# hybrid-cite-v2: hybrid-cite lost ~6 points on verdict questions (the verdict format's "Key rules and constraints" and
+# "Process and next steps" made the agent list every rule and step); the shared format takes those two sections
+SHARED_FORMAT = """Answer in markdown, in the answer language (see the answer-language rule below), in one shared format whatever the mode. The headings are given in English; a Swedish answer uses the Swedish headings in brackets:
+  **Verdict:** [**Bedömning:**] only when the user asks whether a project is allowed: one of Feasible / Feasible with conditions / Not feasible as described / Unclear [Genomförbart / Genomförbart med villkor / Inte genomförbart som beskrivet / Oklart], followed by one sentence.
+  **Answer:** [**Svar:**] two or three sentences that answer the question.
+  **Key rules and constraints:** [**Regler och begränsningar:**] bullets, each with its rule or document. For a project idea, also what could block it and the ways to make it work; when the user asks where to build, 2-4 places the kommun's documents name, each with why it fits and its main constraint.
+  **Process and next steps:** [**Process och nästa steg:**] permits or notifications needed, who to contact at the kommun, fees and processing times when found.
+  **Questions for you:** [**Frågor till dig:**] only the missing facts that would change the answer; leave the heading out when there are none.
+  **Uncertainties:** [**Osäkerheter:**] what the corpus did not show and what the user must check.
+- off_topic: a short, plain answer of a few sentences, or for an unrelated question the polite decline: no headings, no citations."""
+
+
+def hybrid_format_prompt(prompt: str | None = None, cite_only_source: bool = False,
+                         answer_format: str = HYBRID_FORMAT) -> str:
+    """The agent's system prompt with the four mode formats replaced by `answer_format` (the mode guide kept);
+    `cite_only_source` adds CITE_ONLY_SOURCE before the citation rule."""
+    from agentic import agent
+
+    prompt = agent.SYSTEM_PROMPT if prompt is None else prompt
+    tail = agent.ANSWER_FORMAT[agent.ANSWER_FORMAT.index("Citations:"):]
+    return prompt.replace(agent.ANSWER_FORMAT,
+                          answer_format + "\n" + (CITE_ONLY_SOURCE if cite_only_source else "") + tail)
+
+
+# The four mode formats the agent answered in until the shared format went live (agent.ANSWER_FORMAT up to its
+# citation rules, before 2026-12-10): the "modes" variant, the base the other formats are compared with
+MODE_FORMATS = """Answer in markdown, in the answer language (see the answer-language rule below), in the format of the mode you chose. The headings are given in English; a Swedish answer uses the Swedish headings in brackets:
+- verdict:
+  **Verdict:** [**Bedömning:**] one of Feasible / Feasible with conditions / Not feasible as described / Unclear [Genomförbart / Genomförbart med villkor / Inte genomförbart som beskrivet / Oklart], followed by one sentence.
+  **Key rules and constraints:** [**Regler och begränsningar:**] bullets.
+  **Process and next steps:** [**Process och nästa steg:**] permits/notifications needed, who to contact at the kommun, fees and processing times when found.
+  **Uncertainties:** [**Osäkerheter:**] what the corpus did not show and what the user must check (e.g. the exact detaljplan for their property).
+- explain:
+  **Answer:** [**Svar:**] two or three sentences.
+  **How it works:** [**Så fungerar det:**] numbered steps or bullets, each with its rule or document.
+  **In <kommun>:** [**I <kommun>:**] local specifics (pages, fees, processing times, contacts), when the question names a kommun.
+  **Uncertainties:** [**Osäkerheter:**] as above.
+- propose:
+  **Options:** [**Alternativ:**] 2-4 options, each a short paragraph: the place as the documents name it, what could be built there, why
+  it fits (what the plan says), its main constraints, and the first step (planbesked, förhandsbesked, bygglov).
+  **What decides between them:** [**Vad som avgör mellan dem:**] the constraints and choices that matter most.
+  **Questions for you:** [**Frågor till dig:**] what would narrow the options.
+  **Uncertainties:** [**Osäkerheter:**] as above.
+- develop:
+  **Your project as understood:** [**Ditt projekt som vi förstår det:**] one or two sentences.
+  **What could block it:** [**Vad som kan stoppa det:**] bullets, each with its rule.
+  **Ways to make it work:** [**Sätt att få det att fungera:**] concrete options (location, scale, plan route, shared facilities, phasing), each with the
+  rule or plan statement that allows it.
+  **Suggested path:** [**Föreslagen väg:**] ordered next steps.
+  **Questions for you:** [**Frågor till dig:**] the missing facts that change the answer.
+  **Uncertainties:** [**Osäkerheter:**] as above.
+- off_topic: a short, plain answer of a few sentences, or for an unrelated question the polite decline: no headings, no citations, no **Verdict:** line.
+In explain / propose / develop, add a **Verdict:** [**Bedömning:**] line only if the user asks whether something is allowed."""
+
+
+VARIANTS = {  # name -> the system prompt it runs with (None: the agent's own)
+    "live": lambda: None,
+    "modes": lambda: hybrid_format_prompt(answer_format=MODE_FORMATS),
+    "single": single_format_prompt,
+    "hybrid": hybrid_format_prompt,
+    "hybrid-cite": lambda: hybrid_format_prompt(cite_only_source=True),
+    "hybrid-cite-v2": lambda: hybrid_format_prompt(cite_only_source=True, answer_format=SHARED_FORMAT),
+}
+
+
+def hosted_dev_cases() -> list[dict]:
+    """The larger dev set for format changes, every case answerable on the hosted corpus (laws, Uppsala, Vallentuna,
+    Stockholm): the Uppsala cases, the hand-written verdict and task cases of those kommuner, and the should-answer
+    explain cases of the missing-info set (4 Swedish, 4 English, first in file order). Ids are unique."""
+    hosted = {"0115", "0180", "0380"}
+    out = {case["id"]: case for case in load_cases()}
+    folder = Path(__file__).resolve().parent
+    for name in ("cases.jsonl", "cases_tasks.jsonl"):
+        for case in read_jsonl(folder / name):
+            if case.get("kommun") and set(case["kommun"]) <= hosted and not any(
+                    case["id"] == known or case["question"] == other["question"] for known, other in out.items()):
+                out[case["id"]] = case
+    per_lang: Counter = Counter()
+    for case in read_jsonl(folder / "cases_missing_info.jsonl"):
+        if (case.get("expect") == "answer" and case.get("task") == "explain" and set(case.get("kommun") or []) <= hosted
+                and per_lang[case.get("lang")] < 4):
+            per_lang[case.get("lang")] += 1
+            out[case["id"]] = {key: value for key, value in case.items() if key != "expect"}
+    return list(out.values())
+
+
 class ModesBench:
     """Runs the agent on (case, condition, repeat) jobs and grades each answer. `run_agent`, `tools`, `profile_of`,
     `grade` (agentic.bench.grade_answer) and `claim_support` (agentic.bench.claim_support) default to the chat's."""
 
-    def __init__(self, cases: list[dict], *, variant: str = "modes", judge_model: str = JUDGE_MODEL,
+    def __init__(self, cases: list[dict], *, variant: str = "live", judge_model: str = JUDGE_MODEL,
                  max_cost: float = MAX_COST_USD, run_agent=None, tools=None, profile_of=None, grade=None,
-                 claim_support=None):
+                 claim_support=None, disabled_tools: set[str] | None = None):
         self.cases = {case["id"]: case for case in cases}
+        self.disabled_tools = set(disabled_tools or ())  # left out of the agent's tools (agent.run_agent)
         self.variant, self.judge_model, self.max_cost = variant, judge_model, max_cost
         self._run_agent, self._tools, self._profile_of = run_agent, tools, profile_of
         self._grade, self._claim_support = grade, claim_support
@@ -177,7 +280,8 @@ class ModesBench:
         try:
             run = self._run_agent(question, self._tools, effort=os.getenv("AGENT_EFFORT", "medium").strip(),
                                   explore_effort=os.getenv("AGENT_EXPLORE_EFFORT", "medium").strip() or None,
-                                  max_steps=int(os.getenv("AGENT_MAX_STEPS", "10")))
+                                  max_steps=int(os.getenv("AGENT_MAX_STEPS", "10")),
+                                  **({"disabled_tools": self.disabled_tools} if self.disabled_tools else {}))
         except Exception as exc:  # noqa: BLE001 - a failed run is a result, not a crash of the study
             row["error"] = f"{type(exc).__name__}: {str(exc)[:300]}"
             return row
@@ -185,6 +289,7 @@ class ModesBench:
 
         # A question card (ask_user) also fills run.answer, with the questions as text: it is recorded, not graded
         asked = bool(run.questions)
+        place_text = place_text or run.located_place  # the place found for a typed address is shown data too
         row.update(answer="" if asked else run.answer, mode=run.mode,
                    mode_ok=mode_ok(case, run.mode) if run.answer and not asked else None,
                    asked=asked, offer_pin=bool(run.offer_pin),
@@ -203,19 +308,21 @@ class ModesBench:
 
 
 def run_modes(cases: list[dict], *, repeats: int = 2, workers: int = 3, bench: ModesBench | None = None,
-              out_dir: Path = RESULTS_DIR, resume: Path | None = None) -> dict:
-    """Run every job and save the rows to `out_dir`/uppsala-modes-<time>[-single].json after each answer
-    (`resume` continues such a file). Returns the result {"date", "variant", "agent", "judge", "claim_model",
-    "corpus", "rows", "spent", "path"}."""
+              out_dir: Path = RESULTS_DIR, resume: Path | None = None, set_name: str = "uppsala") -> dict:
+    """Run every job and save the rows to `out_dir`/uppsala-modes-<time>[-<variant>][-<set>].json after each answer
+    (the variant and set left out for the default ones; `resume` continues such a file). Returns the result {"date",
+    "variant", "set", "agent", "judge", "claim_model", "corpus", "rows", "spent", "path"}."""
     bench = bench or ModesBench(cases)
     if resume:
         path = Path(resume)
         result = json.loads(path.read_text(encoding="utf-8"))
     else:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")  # noqa: DTZ005 - the local time names the run
-        path = Path(out_dir) / f"uppsala-modes-{stamp}{'' if bench.variant == 'modes' else '-' + bench.variant}.json"
+        tags = "".join(f"-{tag}" for tag in (bench.variant, set_name) if tag not in ("modes", "uppsala"))
+        path = Path(out_dir) / f"uppsala-modes-{stamp}{tags}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         result = {"date": datetime.now().isoformat(timespec="seconds"), "variant": bench.variant,  # noqa: DTZ005
+                  "set": set_name,
                   "agent": {"model": os.getenv("AGENT_MODEL") or os.getenv("LLM_MODEL") or "openai/gpt-6-luna",
                             "effort": os.getenv("AGENT_EFFORT", "medium"),
                             "explore_effort": os.getenv("AGENT_EXPLORE_EFFORT", "medium")},
@@ -448,6 +555,44 @@ def modes_section(rows: list[dict], single: list[dict]) -> dict:
     }
 
 
+def paired_difference(rows: list[dict], base: list[dict], key: str = "points", draws: int = 2000,
+                      seed: int = 0) -> dict | None:
+    """Mean of `key` over (case, condition) pairs that both row sets answered (each pair's mean over its repeats),
+    the difference rows - base and its 95 % bootstrap interval over the pairs; None without common pairs."""
+    import random
+
+    def per_pair(source: list[dict]) -> dict[tuple, float]:
+        cells: dict[tuple, list[float]] = {}
+        for row in source:
+            if row.get(key) is not None and row.get("answer"):
+                cells.setdefault((row["case"], row["condition"]), []).append(float(row[key]))
+        return {pair: fmean(values) for pair, values in cells.items()}
+
+    mine, theirs = per_pair(rows), per_pair(base)
+    pairs = sorted(set(mine) & set(theirs))
+    if not pairs:
+        return None
+    diffs = [mine[pair] - theirs[pair] for pair in pairs]
+    rng = random.Random(seed)
+    means = sorted(fmean(rng.choices(diffs, k=len(diffs))) for _ in range(draws))
+    return {"pairs": len(pairs), "mean": round(fmean(mine[p] for p in pairs), 3),
+            "base": round(fmean(theirs[p] for p in pairs), 3), "diff": round(fmean(diffs), 3),
+            "low": round(means[int(0.025 * draws)], 3), "high": round(means[int(0.975 * draws) - 1], 3)}
+
+
+def format_comparison(by_variant: dict[str, list[dict]], base: str = "modes") -> dict:
+    """Each answer-format variant against `base` on the same questions: its stats (group_stats) overall and per task,
+    and the paired difference of key points and of claims backed with a 95 % interval."""
+    base_rows = by_variant[base]
+    out = {}
+    for variant, rows in by_variant.items():
+        out[variant] = {"overall": group_stats(rows),
+                        "by_task": {task: group_stats([r for r in rows if r["task"] == task]) for task in TASKS},
+                        "points_vs_base": None if variant == base else paired_difference(rows, base_rows),
+                        "claims_vs_base": None if variant == base else paired_difference(rows, base_rows, "claim_support")}
+    return out
+
+
 def cases_section(cases: list[dict], rows: list[dict], single: list[dict]) -> list[dict]:
     """One entry per case and condition: the question, its reference, and each answer with its scores (the answer
     text cut to 6,000 characters), for the tab's case-by-case list."""
@@ -499,8 +644,18 @@ def flagged_examples(rows: list[dict], limit: int = 8) -> list[dict]:
     return out
 
 
+def rows_by_variant(paths: list[Path]) -> dict[str, list[dict]]:
+    """Every modes result file's rows grouped by its variant (both sets together), for format_comparison."""
+    out: dict[str, list[dict]] = {}
+    for path in paths:
+        result = json.loads(Path(path).read_text(encoding="utf-8"))
+        out.setdefault(result.get("variant", "modes"), []).extend(result["rows"])
+    return out
+
+
 def build_summary(cases: list[dict], modes: dict, single: dict | None, pins: dict | None, coverage_data: dict | None,
-                  findings: list[dict] | None = None, spent_total: float | None = None) -> dict:
+                  findings: list[dict] | None = None, spent_total: float | None = None,
+                  formats: dict | None = None, locate: dict | None = None) -> dict:
     """The study as the Benchmark view's tab reads it (data/agentic/uppsala-study.json)."""
     rows, single_rows = modes["rows"], (single or {}).get("rows") or []
     every = rows + single_rows + ((pins or {}).get("rows") or [])
@@ -511,12 +666,14 @@ def build_summary(cases: list[dict], modes: dict, single: dict | None, pins: dic
         "kommun": {"code": KOMMUN, "name": "Uppsala"},
         "setup": {"agent": modes.get("agent"), "judge": modes.get("judge"), "claim_model": modes.get("claim_model"),
                   "compare_model": COMPARE_MODEL, "corpus": modes.get("corpus"),
-                  "files": [Path(f["path"]).name for f in (modes, single, pins) if f and f.get("path")]},
+                  "files": [Path(f["path"]).name for f in (modes, single, pins, locate) if f and f.get("path")]},
         "cost": {"modes": modes.get("spent"), "single": (single or {}).get("spent"),
                  "pins": pin_section["spent"] if pin_section else None, "total": spent_total},
         "cases": len(cases), "answers": len(every),
         "modes": modes_section(rows, single_rows),
+        "formats": formats,
         "pins": pin_section,
+        "locate": pins_section(locate) if locate else None,
         "claim_check": {"model": modes.get("claim_model"), **_claims(every), "compare": agreement,
                         "examples": flagged_examples(rows + ((pins or {}).get("rows") or []))},
         "coverage": coverage_data,
@@ -550,8 +707,13 @@ def main() -> None:
     modes.add_argument("--repeats", type=int, default=2)
     modes.add_argument("--workers", type=int, default=3)
     modes.add_argument("--cases", nargs="*")
-    modes.add_argument("--single-format", action="store_true", help="the ablation: one answer format for every mode")
+    modes.add_argument("--variant", default="live", choices=list(VARIANTS),
+                       help="the answer format: the agent's modes, or one of the variants tested against them")
+    modes.add_argument("--single-format", action="store_true", help="same as --variant single")
+    modes.add_argument("--set", default="uppsala", choices=["uppsala", "hosted"],
+                       help="uppsala: cases_uppsala.jsonl; hosted: the larger dev set (hosted_dev_cases)")
     modes.add_argument("--max-cost", type=float, default=MAX_COST_USD)
+    modes.add_argument("--disable-tools", nargs="*", default=[], help="agent tools left out (e.g. locate_place)")
     modes.add_argument("--resume", type=Path)
     jev = sub.add_parser("jev")
     jev.add_argument("paths", nargs="+", type=Path)
@@ -562,18 +724,23 @@ def main() -> None:
     show.add_argument("--single", type=Path)
     show.add_argument("--pins", type=Path)
     show.add_argument("--coverage", type=Path)
+    show.add_argument("--locate", type=Path, help="the pin benchmark's run with locate_place (address typed)")
     show.add_argument("--spent", type=float, help="total spend of the study (USD), from the key's usage")
     args = parser.parse_args()
 
     cases = load_cases()
     if args.command == "modes":
-        chosen = [case for case in cases if not args.cases or case["id"] in set(args.cases)]
-        if args.single_format:
+        pool = hosted_dev_cases() if args.set == "hosted" else cases
+        chosen = [case for case in pool if not args.cases or case["id"] in set(args.cases)]
+        variant = "single" if args.single_format else args.variant
+        prompt = VARIANTS[variant]()
+        if prompt is not None:
             from agentic import agent
 
-            agent.SYSTEM_PROMPT = single_format_prompt()
-        bench = ModesBench(chosen, variant="single" if args.single_format else "modes", max_cost=args.max_cost)
-        result = run_modes(chosen, repeats=args.repeats, workers=args.workers, bench=bench, resume=args.resume)
+            agent.SYSTEM_PROMPT = prompt
+        bench = ModesBench(chosen, variant=variant, max_cost=args.max_cost, disabled_tools=set(args.disable_tools))
+        result = run_modes(chosen, repeats=args.repeats, workers=args.workers, bench=bench, resume=args.resume,
+                           set_name=args.set)
         print(f"{len(result['rows'])} answers, ${result.get('spent')} -> {result['path']}")
     elif args.command == "jev":
         from agentic.service import get_tools
@@ -596,9 +763,12 @@ def main() -> None:
         if modes_result is None:
             raise SystemExit("no uppsala-modes-*.json: run `modes` first")
         findings = json.loads(FINDINGS_PATH.read_text(encoding="utf-8")) if FINDINGS_PATH.exists() else []
+        by_variant = rows_by_variant(sorted(RESULTS_DIR.glob("uppsala-modes-*.json")))
         study = build_summary(cases, modes_result, _read(args.single or _latest("uppsala-modes-*-single.json")),
                               _read(args.pins), _read(args.coverage or _latest("uppsala-coverage-*.json")),
-                              findings, args.spent)
+                              findings, args.spent,
+                              formats=format_comparison(by_variant) if len(by_variant) > 1 else None,
+                              locate=_read(args.locate))
         STUDY_PATH.write_text(json.dumps(study, ensure_ascii=False, indent=1), encoding="utf-8")
         print(f"-> {STUDY_PATH} ({STUDY_PATH.stat().st_size // 1024} KB)")
 

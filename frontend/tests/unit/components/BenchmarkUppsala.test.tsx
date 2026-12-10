@@ -37,10 +37,26 @@ const STUDY: UppsalaStudy = {
       by_task: { verdict: { modes: stats(0.7), single: stats(0.7) }, explain: { modes: stats(0.8), single: stats(0.8) }, propose: { modes: stats(0.6), single: stats(0.4) }, develop: { modes: stats(0.75), single: stats(0.6) } },
     },
   },
+  formats: {
+    modes: { overall: stats(0.75), by_task: {}, points_vs_base: null, claims_vs_base: null },
+    'hybrid-cite-v2': {
+      overall: stats(0.76), by_task: {},
+      points_vs_base: { pairs: 35, mean: 0.75, base: 0.75, diff: 0, low: -0.04, high: 0.03 },
+      claims_vs_base: { pairs: 35, mean: 0.66, base: 0.58, diff: 0.08, low: 0.03, high: 0.14 },
+    },
+  },
   pins: {
     answers: 46, cases: 15, judge: 'xiaomi/mimo-v2.6-flash',
-    conditions: { vague: { answers: 5, errors: 0, points: null, facts: null, wrong_place: 0, unsupported: 0, asks: 1, asks_ok: 1, offers_pin: 0, seconds: 10, cost: 0.002 } },
+    conditions: {
+      pin: { answers: 30, errors: 0, points: 0.74, facts: 0.52, wrong_place: 0, unsupported: 0.4, asks: 0, asks_ok: 1, offers_pin: 0, seconds: 45, cost: 0.008 },
+      address: { answers: 30, errors: 0, points: 0.41, facts: 0.1, wrong_place: 0.1, unsupported: 0.3, asks: 0.24, asks_ok: 0.24, offers_pin: 0.03, seconds: 55, cost: 0.01 },
+      vague: { answers: 5, errors: 0, points: null, facts: null, wrong_place: 0, unsupported: 0, asks: 1, asks_ok: 1, offers_pin: 0, seconds: 10, cost: 0.002 },
+    },
     claims: { vague: { answers: 0, claims: 0, supported: null, unsupported: null, uncited: null, failed: 0 } },
+  },
+  locate: {
+    answers: 30, cases: 15, judge: 'xiaomi/mimo-v2.6-flash', claims: {},
+    conditions: { address: { answers: 30, errors: 0, points: 0.77, facts: 0.82, wrong_place: 0.07, unsupported: 0.3, asks: 0, asks_ok: 0, offers_pin: 0, seconds: 41, cost: 0.009 } },
   },
   claim_check: {
     model: 'liquid/d1.3-ultra', answers: 80, claims: 600, supported: 0.7, unsupported: 0.2, uncited: 0.1, failed: 0,
@@ -54,7 +70,7 @@ const STUDY: UppsalaStudy = {
     guidance: [{ topic: 'Förhandsbesked', documents: 2, examples: ['Förhandsbesked - Uppsala kommun'] }, { topic: 'Detaljplan process / planbesked', documents: 0, examples: [] }],
   },
   case_list: [{ id: 'explain-uppsala-forhandsbesked', task: 'explain', condition: 'plain', question: 'What is a förhandsbesked in Uppsala kommun?', pin: null, key_points: ['Binding for two years.'], anchors: [], source: 'uppsala.se', answers: [ANSWER], single: [] }],
-  findings: [{ title: 'The agent works on Uppsala', text: 'Key points 72 %.' }],
+  findings: [{ figure: '72 %', title: 'The agent works on Uppsala', text: 'Key points 72 %.' }],
 };
 
 function serve(body: UppsalaStudy | null = STUDY) {
@@ -71,13 +87,17 @@ describe('BenchmarkUppsala', () => {
     expect(within(screen.getByRole('region', { name: 'What it shows' })).getByText(/Key points 72 %/)).toBeInTheDocument();
   });
 
-  it('compares each mode with the one-format ablation and shows the mode confusion', async () => {
+  it('scores each mode, shows the mode confusion and compares the answer formats', async () => {
     serve();
     render(<BenchmarkUppsala />);
     const modes = await screen.findByRole('region', { name: 'Do the four modes help?' });
     const propose = within(modes).getAllByRole('row').find((row) => row.textContent?.startsWith('Propose'));
     expect(propose).toHaveTextContent('50 %'); // mode recognised
-    expect(propose).toHaveTextContent('40 % vs 60 %'); // one format vs modes
+    expect(propose).toHaveTextContent('60 %'); // key points
+    const formats = screen.getByRole('region', { name: 'One answer format or four?' });
+    const shared = within(formats).getAllByRole('row').find((row) => row.textContent?.startsWith('Shared format v2'));
+    expect(shared).toHaveTextContent('+8 [+3, +14]'); // claims backed, interval above zero
+    expect(shared).toHaveTextContent('±0 [−4, +3]'); // key points unchanged
     const confusion = within(modes).getByRole('table', { name: /Expected mode against/ });
     // columns: verdict, explain, propose, develop; half the propose questions were taken for explain ones
     expect(within(confusion).getAllByRole('row')[3]).toHaveTextContent('Propose·33·');
@@ -87,7 +107,10 @@ describe('BenchmarkUppsala', () => {
     serve();
     render(<BenchmarkUppsala />);
     const pins = await screen.findByRole('region', { name: 'With and without a pin' });
-    expect(within(pins).getByText('Address typed, nothing pinned')).toBeInTheDocument();
+    const typed = within(pins).getAllByRole('row').find((row) => row.textContent?.startsWith('Address typed, nothing pinned'));
+    expect(typed).toHaveTextContent('41 %');
+    const located = within(pins).getAllByRole('row').find((row) => row.textContent?.startsWith('Address typed, looked up'));
+    expect(located).toHaveTextContent('82 %'); // place facts named once the address is looked up
     expect(within(pins).getByText('asks which place')).toBeInTheDocument();
     const claims = screen.getByRole('region', { name: 'Claim check' });
     expect(claims).toHaveTextContent('agree on 85 %');
