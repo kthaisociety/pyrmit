@@ -4,6 +4,8 @@ import gzip
 
 from corpus.crawl import (
     _SITE_INDEX,
+    KEEP_SCORE,
+    content_relevance,
     fold,
     is_banner_text,
     link_relevance,
@@ -116,3 +118,9 @@ def test_main_text_keeps_a_page_wrapped_in_an_element_named_after_cookies():
 def test_a_stored_banner_text_is_recognised_and_page_text_is_not():
     assert is_banner_text("Kakor på uppsala.se\nVi använder nödvändiga kakor (cookies)...")
     assert not is_banner_text("Kullens förskola\nAktbeteckning: 0380K-P2024/5. Planen gäller kakor? Nej.")
+
+
+def test_a_plan_page_about_a_school_is_on_topic_and_a_school_page_is_not():
+    plan = "bygga-och-bo/detaljplaner-program-och-omradesbestammelser/hitta-detaljplaner/2021/kullens-forskola/"
+    assert content_relevance(plan, "Kullens förskola - Uppsala kommun") >= KEEP_SCORE
+    assert content_relevance("forskola-och-skola/kullens-forskola/", "Kullens förskola") < 0

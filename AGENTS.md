@@ -514,7 +514,11 @@ python -m corpus.check            # data checks after a rebuild (exit 1 on an er
   stays valid).
 - `corpus.plans` (rule-based, ~30 s): a plan = the detaljplan PDFs of a kommun whose file names reduce to the same
   key (role words, dates, versions, agenda numbering removed), named by the plan page that links only them, else by
-  "Detaljplan för ..." on the first page; plan pages without PDFs are plans too (listing pages excluded). Status from
+  "Detaljplan för ..." on the first page; a key found under 3+ pages of the kommun (`GENERIC_KEY_PAGES`: "foljebrev",
+  "samradsredogorelse") is a document type and takes its page, and a page whose PDFs are >= 25 % nameless
+  (`NAMELESS_SHARE`: Uppsala's "plankarta.pdf" on every plan page; listing pages 1-7 %) is one plan's page and names
+  it (before, Uppsala's 2020s plans merged into 100+-document plans: 15 of 85 had their page, now 84 with the two crawler
+  fixes below; 1,354 of its 1,377 plans in force); plan pages without PDFs are plans too (listing pages excluded). Status from
   the page URL and the documents (laga kraft date, ANTAGANDE/GRANSKNINGS/SAMRÅDSHANDLING). The `laga_kraft` and
   `adopted` dates are `YYYY-MM-DD` or null (#121): `plans.read_date` reads ISO, "5 mars 2010" (month names, full or
   abbreviated) and three numbers with `.` `/` or `-` (year first or last, month in the middle), and gives null for a
@@ -581,6 +585,15 @@ python -m corpus.check            # data checks after a rebuild (exit 1 on an er
   else is judged by `corpus.pdf_filter` after extraction; `corpus.extract` has no topic test any more (until 2026-10-23
   a longer list, incl. avfall / kallelse / budget / förskol, dropped 407 PDFs there on the metadata title, one a
   planuppdrag decision whose template title was "Kallelse", and the crawler skipped 2,176 links unrecorded).
+  Page text is `crawl.main_text`: trafilatura after removing cookie banners (class / id / label with cookie,
+  consent, kakor; under 2,000 characters): until 2026-12-10 it kept "Kakor på uppsala.se" as the text of 134 Uppsala
+  plan pages (and Hylte's), dropped as duplicates; `corpus.crawl --refetch-banners` fetches the stored banner pages
+  again (2026-12-10: 188 of 238 in 24 kommuner, all 134 of Uppsala; the 50 others kept their text). Pages lost to the duplicate test are not stored: Hylte (1315) counted 1,223, they need
+  a `--force` crawl. Danderyd's 1,497 duplicates are a "Choose language" widget, not a banner (not fixed).
+  A page with a negative word that names a plan's purpose (`_PLAN_SUBJECTS`: skola, förskola, idrott, omsorg...) is on
+  topic when it also has a plan word (`_PLAN_PAGE`): until 2026-12-10 the plan pages of schools and sports grounds
+  were dropped (crawl and `corpus.extract`; 81 stored Uppsala pages, 10 of its 85 plans from the 2020s), news and
+  minutes about plans stay out.
   `corpus.crawl --revisit` re-reads only the pages that linked a kommun's PDFs, its stored pages and sitemaps, and
   adds the PDF links its manifest lacks, for manifests whose done line has `pdf_links` < `PDF_LINKS_VERSION`
   (bump it when the PDF link rules change): ~35k requests for the country instead of ~160k for `--force` (Norrtälje:

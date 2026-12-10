@@ -99,6 +99,8 @@ _NEGATIVE = (
     "livsmedel", "serveringstillstand", "minasidor", "mina-sidor", "anslagstavla", "kungorelse", "kallelse",
     "protokoll", "/ledning/", "/namnder/",
 )
+# Negative words that name a plan's purpose, not the kind of page: outweighed by a plan word (content_relevance)
+_PLAN_SUBJECTS = {"skola", "forskola", "gymnasi", "omsorg", "aldre", "idrott", "kultur-och-fritid"}
 _PDF_HINTS = ("plan", "taxa", "avlopp", "bygg", "va-", "strand", "riktlinje", "program", "beskrivning", "karta",
               "bestammelse", "dp", "samrad", "granskning", "antagande")
 _SKIP_EXTENSIONS = re.compile(r"\.(jpe?g|png|gif|svg|webp|zip|docx?|xlsx?|pptx?|dwg|dxf|mp4|mp3|ics|css|js)(\?|$)", re.IGNORECASE)
@@ -202,9 +204,12 @@ def parse_sitemap(content: bytes):
 
 
 def content_relevance(*texts: str) -> int:
-    """Topic score: decides whether a page is kept."""
+    """Topic score: decides whether a page is kept. A plan word outweighs a negative word naming what the plan is
+    for (_PLAN_SUBJECTS): the plan pages of schools and sports grounds (".../detaljplaner.../kullens-forskola") were
+    dropped, 10 of Uppsala's 85 newest plans. News, minutes and the like stay out."""
     haystack = fold(" ".join(texts))
-    if any(word in haystack for word in _NEGATIVE):
+    negative = [word for word in _NEGATIVE if word in haystack]
+    if negative and not (_PLAN_PAGE.search(haystack) and set(negative) <= _PLAN_SUBJECTS):
         return -1
     return sum(weight for word, weight in _KEYWORDS.items() if word in haystack)
 
