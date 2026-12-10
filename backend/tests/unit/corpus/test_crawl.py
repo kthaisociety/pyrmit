@@ -124,3 +124,15 @@ def test_a_plan_page_about_a_school_is_on_topic_and_a_school_page_is_not():
     plan = "bygga-och-bo/detaljplaner-program-och-omradesbestammelser/hitta-detaljplaner/2021/kullens-forskola/"
     assert content_relevance(plan, "Kullens förskola - Uppsala kommun") >= KEEP_SCORE
     assert content_relevance("forskola-och-skola/kullens-forskola/", "Kullens förskola") < 0
+
+
+def test_main_text_leaves_a_translation_widget_out_and_keeps_a_list_whose_class_names_gdpr():
+    languages = "".join(f"<li>Language {n}</li>" for n in range(400))  # Danderyd's list: longer than a banner
+    widget = (f'<div class="translateContainer"><div class="gtranslatepanel collapse"><p>Choose language in the '
+              f'dropdown below:</p><ul>{languages}</ul></div></div>')
+    documents = ('<div class="documentlistgroup GDPRI"><p>Planbeskrivning för Kvarteret Eken, antagen 2024, med '
+                 'plankarta och illustrationer över planområdet vid Mörbyskogen.</p></div>')
+    page = CONTENT.replace("</main>", "<p>" + "Planområdet ligger i Mörby. " * 120 + f"</p>{documents}</main>")
+    text = main_text(f"<html><body>{widget}{page}</body></html>", "https://www.danderyd.se/plan/")
+    assert "Choose language" not in text and "Language 7" not in text
+    assert "Kvarteret Eken" in text and "0380K-P2024/5" in text

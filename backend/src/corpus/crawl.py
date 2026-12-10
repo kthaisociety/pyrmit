@@ -47,23 +47,28 @@ from corpus.common import (
 # lxml and trafilatura are in the corpus extra, which the server image does not install. The server imports this
 # module (routers.pipeline -> corpus.ocr -> corpus.extract), so they are imported in the functions that use them.
 
-# A cookie banner (class, id or label): trafilatura took Uppsala's "Kakor på uppsala.se" box for the main text of
-# 134 plan pages, whose identical texts were then dropped as duplicates
-_CONSENT = re.compile(r"cookie|consent|kakor|gdpr", re.IGNORECASE)
-_CONSENT_MAX_CHARS = 2000  # a banner is short: a wrapper of the whole page with such a class is kept
+# A cookie banner or a translation widget (class, id or label): trafilatura took Uppsala's "Kakor på uppsala.se" box
+# for the main text of 134 plan pages, whose identical texts were then dropped as duplicates, and Danderyd's "Choose
+# language in the dropdown below" for the first line of its pages. Not "gdpr": Danderyd's document lists are "GDPRI"
+_CONSENT = re.compile(r"cookie|consent|kakor|translate", re.IGNORECASE)
+# A widget is short: at most this many characters or a quarter of the page (Danderyd's language list: 4.7k), so a
+# wrapper of the whole page with such a class is kept
+_CONSENT_MAX_CHARS, _CONSENT_MAX_SHARE = 2000, 0.25
 
 
 def main_text(html: str, url: str) -> str:
-    """The page's main text by trafilatura, cookie banners removed first."""
+    """The page's main text by trafilatura, cookie banners and translation widgets removed first."""
     import trafilatura  # the corpus extra, see the top of the module
     from lxml import etree
     from lxml import html as lxml_html
 
     try:
         document = lxml_html.fromstring(html)
+        body = document.find("body")
+        limit = max(_CONSENT_MAX_CHARS, _CONSENT_MAX_SHARE * len(body.text_content() if body is not None else ""))
         for element in document.xpath("//body//*[@class or @id or @aria-label]"):
             label = " ".join(element.get(name, "") for name in ("class", "id", "aria-label"))
-            if _CONSENT.search(label) and len(element.text_content()) <= _CONSENT_MAX_CHARS:
+            if _CONSENT.search(label) and len(element.text_content()) <= limit:
                 element.drop_tree()
         html = lxml_html.tostring(document, encoding="unicode")
     except (etree.ParserError, ValueError):
