@@ -145,6 +145,9 @@ class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(default_factory=list)
     place: PlacePin | None = None
     answer_to_question: bool = False  # the message is the user's answer to the agent's question (a clicked option)
+    # Answer the session's last question again (AID-79): `messages` ends with that question, which is not saved a second
+    # time, and the new answer replaces the last one
+    regenerate: bool = False
 
 
 class MessageResponse(ChatMessage):
@@ -153,9 +156,15 @@ class MessageResponse(ChatMessage):
     created_at: datetime
     trace: list[dict] | None = None
     status: str | None = None
+    rating: int | None = None
 
     class Config:
         from_attributes = True
+
+
+class RatingRequest(BaseModel):
+    """Thumbs up (1) or down (-1) on an answer; None clears the rating (AID-79)."""
+    rating: Literal[1, -1] | None
 
 
 class UpdateSessionRequest(BaseModel):

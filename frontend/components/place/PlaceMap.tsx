@@ -167,6 +167,7 @@ export default function PlaceMap({ pin, outlines, bounds, bottomInset = 0, propo
   const onClickRef = useRef(onMapClick);
   const onViewChangeRef = useRef(onViewChange);
   const reviewRef = useRef(review);
+  const startRef = useRef({ pin, bounds, bottomInset }); // where the map opens, set before its first frame
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
@@ -192,6 +193,11 @@ export default function PlaceMap({ pin, outlines, bounds, bottomInset = 0, propo
         container: container.current, style: STYLE_URL, bounds: SWEDEN, fitBoundsOptions: { padding: 24 },
         attributionControl: false, dragRotate: false, pitchWithRotate: false,
       });
+      // The first view at once, as the effects below would set it once the style is loaded: no jump from Sweden
+      const start = startRef.current;
+      map.setPadding(padding(map, start.bottomInset));
+      if (start.pin) map.jumpTo({ center: [start.pin.lon, start.pin.lat], zoom: PIN_ZOOM });
+      else if (start.bounds) map.fitBounds(start.bounds, { padding: padding(map, start.bottomInset), duration: 0 });
       // Zoom under the panel's close button; the attribution the map's licences require, small, top left (the place
       // card covers the bottom)
       map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');

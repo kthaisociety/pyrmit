@@ -2,7 +2,7 @@
 
 import { MapPin, X } from 'lucide-react';
 
-import type { PinnedPlace } from '@/lib/place';
+import { pointLabel, type PinnedPlace } from '@/lib/place';
 import { useLanguage } from '@/lib/i18n';
 
 export interface PlaceChipProps {
@@ -14,7 +14,7 @@ export interface PlaceChipProps {
 /** The pinned place above the message input: its label (or the point), a tap opens the map, × clears the pin. */
 export default function PlaceChip({ place, onOpen, onClear }: PlaceChipProps) {
   const { t } = useLanguage();
-  const label = place.label ?? `${place.lat.toFixed(5)}, ${place.lon.toFixed(5)}`;
+  const label = place.label ?? pointLabel(place);
   return (
     <div className="inline-flex max-w-full items-center rounded-full bg-white/80 pl-1 pr-1 text-[13px] shadow-[0_2px_12px_rgba(0,0,0,0.08)] ring-1 ring-black/5 backdrop-blur-xl [font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif] dark:bg-zinc-800/80 dark:ring-white/10">
       <button
