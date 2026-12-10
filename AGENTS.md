@@ -154,7 +154,7 @@ Note: `docker-compose.yml` still defines a local `db` pgvector container (seeded
 | GET    | `/api/benchmark/run/{job_id}`      | Progress and result of that job (polled) |
 | GET    | `/api/pipeline`                    | Measures of each corpus-building step (crawl coverage, PDF filter errors, OCR benchmark, checks, retrieval eval, plans, tool latency) read from the files the steps write; cached until one changes. Without a corpus: the national snapshot `data/agentic/pipeline-national.json` |
 | GET    | `/api/place/profile?lat=&lon=&language=` | Place profile of a pinned point, its notes and permits in the page language (`sv`/`en`, default `en`, ADR-0013): property (live), plans with their documents, zones, plans in progress, inside / outside detaljplan (no model call, ADR-0003) |
-| GET    | `/api/place/coverage`              | Every kommun with a snapshot, pilot or plan-layer (code, name, bbox, fetch date), for the map's first view |
+| GET    | `/api/place/coverage`              | Every kommun with a snapshot, pilot or plan-layer (code, name, bbox, fetch date); the map no longer reads it, it opens straight on central Uppsala (`PlacePanel.FIRST_VIEW`, set before its first frame) |
 | GET    | `/api/place/review/coverage`       | Every registry kommun and snapshot as a GeoJSON outline: covered, polygons, matched, fetch date, why not (review mode) |
 | GET    | `/api/place/review/plans?bbox=`    | The plan polygons in a box of at most 2° by 1°, at most 4,000, with their match level and `truncated`; 422 for a wider or malformed box (ADR-0008) |
 | GET    | `/api/place/search?q=`             | Address / place search for the map (the pilot kommun's address register, else Nominatim at 1 request/s); 503 when Nominatim is down |
@@ -364,7 +364,7 @@ Frontend (`frontend/.env`):
   `PlaceCard` (iOS-style grouped sections with icon tiles; "None found" vs "could not be reached"), `PlaceSearch`
   (floating search, Enter only; a match becomes a grey proposed pin with "Pin here"), `PlaceChip` (the chat's pinned
   place above the input), `glass.ts` (the shared glass style); `frontend/lib/place.ts` -- types
-  and `fetchPlaceProfile` / `fetchPlaceCoverage`
+  and `fetchPlaceProfile`
 - `frontend/components/BenchmarkOverview.tsx` -- the Benchmark tab's first view, "Approaches tested" (#116): one table per study, solutions by benchmark set with the success rate, cost and time per answer, the best result per set in green (ties too), the study's best configuration and the one in use badged, a solution's full measures and source files on click
 - `frontend/components/BenchmarkBrowser.tsx` -- Benchmark view (sidebar, above Database), opening on "Approaches tested" with "Case by case" beside it: browse the case sets, a case's
   reference (verdicts, key points, evidence, source, map crop) and past results, and "Test with the agent" (run + judge)
@@ -764,7 +764,10 @@ A specific question a general rule answers (windows, a pond) gets that rule, the
 each turn's tool results so the card stays in the user's language. The chat saves the card as the `choices` pipeline
 event `{questions, offer_pin}` (an open question too) and skips the claim check; `frontend/components/QuestionCard.tsx`
 shows it with an "Other" field per question, one reply message for the whole card, locked once answered (old saved
-`{options}` cards still read). A message typed below an open card is sent with `answer_to_question`, so the agent
+`{options}` cards still read). Its "Pin it on the map" opens the map and waits for a pin: map clicks and "Pin here"
+only move it, the top of the map's place sheet (`PlacePanel`'s `action`) names the place (its coordinates until it is looked up, or when the lookup fails) and
+its Confirm (or Enter outside a text field) sends it as the answer; closing the map ends the wait, sending nothing
+(#151). A message typed below an open card is sent with `answer_to_question`, so the agent
 answers instead of asking again: such a run (`allow_ask=False`) gets `ANSWERED_GUIDE` in place of the asking rule `ASK_GUIDE`, since the rule alone
 made it ask again in plain text.
 Missing-info eval: `python -m agentic.bench --cases-file cases_missing_info.jsonl --explore-effort medium --repeats 2
