@@ -54,7 +54,7 @@ from agentic.agent import (
     _add_usage,
     run_agent,
 )
-from agentic.claim_check import check_claims
+from agentic.claim_check import CheckOptions, check_claims
 from agentic.health import health_lines
 from agentic.run import build_tools
 from agentic.tools import resolve_cited
@@ -334,6 +334,11 @@ def grade_answer(case: dict, answer: str, tools, judge_model: str, seen=(), plac
 CLAIM_VERDICTS = ("supported", "unsupported", "uncited")
 
 
+# The claim check's options for this process's runs (agentic.uppsala_study sets another decision model); None = the
+# live check, as the chat runs it
+CLAIM_OPTIONS: CheckOptions | None = None
+
+
 def claim_support(run: AgentRun, tools, place: str | None = None) -> dict:
     """The live claim check (agentic.claim_check.check_claims, as the chat runs it) on an agent run's answer, as stored
     in a result row:
@@ -354,7 +359,8 @@ def claim_support(run: AgentRun, tools, place: str | None = None) -> dict:
     if not run.answer or run.mode == OFF_TOPIC:
         return row
     place = place or run.located_place
-    check = check_claims(run.answer, lambda chunk_id: resolve_cited(tools.get_chunk, chunk_id, run.seen_chunks), place)
+    check = check_claims(run.answer, lambda chunk_id: resolve_cited(tools.get_chunk, chunk_id, run.seen_chunks), place,
+                         options=CLAIM_OPTIONS)
     row["claim_check"] = check.status
     if check.status != "checked":
         return row

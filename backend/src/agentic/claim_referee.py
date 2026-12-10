@@ -89,6 +89,15 @@ TUNE_VARIANTS = {"core": CheckOptions(question="core"), "threshold_0.3": CheckOp
 
 # The changes `improve` measures from the command line (#129), each one field of CheckOptions off its default
 IMPROVE_VARIANTS = {"additions": CheckOptions(additions=True), "levels": CheckOptions(levels=True)}
+# The decision models the model comparison measures (#150), by name. The ids other than Jev's are guesses, not
+# checked against OpenRouter's System One list: correct them before the real run (a model not served only stops its
+# own candidate)
+CANDIDATES = {"Jev 1.14": "typesafe/jev-1.14", "d1.3-ultra": "typesafe/d1.3-ultra",
+              "GPT-6 Luna Decisions": "openai/gpt-6-luna-decisions", "Solar Decide Flash": "upstage/solar-decide-flash"}
+THRESHOLD_GRID = tuple(round(0.05 * step, 2) for step in range(1, 20))  # 0.05 .. 0.95, each threshold searched
+MAX_FALSE_FLAGS = 0.25  # a candidate flagging a larger share of what should pass cannot win
+TARGET_CAUGHT = 0.9  # the share of the real errors to catch; at or above it, fewer false flags come first
+COMPARE_RUNS = 2  # validation runs per candidate; the worse is kept on each measure
 
 REFEREE_INSTRUCTIONS = """You referee claims taken from an assistant's answer about Swedish planning and building law.
 
@@ -660,6 +669,18 @@ def measure(reference: dict, cases: list[dict], check: Callable[[str, list, str 
     - "levels" (#129): {"claims", "match", "share"}, the three-level match: over the cited stretches the two referees
       give the same label ("yes" / "partly" / "no") and the check gave a `level`, how many levels equal that label
       ("full" / "partly" / "none"). {"claims": 0, "match": 0, "share": None} for a check that gives no levels.
+    - "caught" (#150): {"errors", "caught", "share"} over the real errors the check judged (CONTEXT.md): the agreed
+      cited claims both referees call "partly" or "no", the agreed uncited sentences both say needed a source, and
+      the "number" and "source" known-answer cases; one is caught when the check flags it ("unsupported" or
+      "uncited"). share None without any;
+    - "false_flags" (#150): {"passes", "flagged", "share"} over what should pass that the check judged: the agreed
+      cited claims both call "yes", the agreed uncited sentences both say needed no source, and the "untouched"
+      cases; flagged as above. share None without any;
+    - "missed" (#150): [{"id", "kind", "text"}] for each real error the check judged and did not flag, kind "cited",
+      "uncited", "number" or "source", id the answer's row id for a stretch and the case id for a case; stretches in
+      answer order first, then cases in the order of `cases`;
+    - "failed" (#150): the answers whose check failed as a whole (status "failed"); their stretches are in
+      "not_checked".
 
     The reference and the cases are not changed."""
     options = options or CheckOptions()
@@ -684,8 +705,9 @@ def measure(reference: dict, cases: list[dict], check: Callable[[str, list, str 
     out = {"options": asdict(options), "version": check_version()}
     for split in SPLITS:
         mine = [one for one in timed if one["row"]["split"] == split]
-        items = [entry for one in mine
-                 for entry in _labelled(one["row"], _judged_items(one["row"]["answer"], one["result"], options.per_sentence))]
+        located = [(one["row"]["id"], entry) for one in mine
+                   for entry in _labelled(one["row"], _judged_items(one["row"]["answer"], one["result"], options.per_sentence))]
+        items = [entry for _, entry in located]
         judged = [entry for entry in items if entry["check"] != "not_checked"]
         known, missed = {}, 0
         wrong = [{"id": case["id"], "kind": case["kind"], "text": case["text"], "verdict": verdict}
@@ -703,11 +725,16 @@ def measure(reference: dict, cases: list[dict], check: Callable[[str, list, str 
             right = sum((verdict in _FLAGGED) == (kind != "untouched") for verdict in got)
             known[kind] = {"cases": len(got), "right": right, "share": right / len(got) if got else None}
         seconds = [one["seconds"] for one in mine]
+        split_cases = [(case, verdict) for case, verdict in zip(cases, verdicts, strict=True)
+                       if case["split"] == split and verdict != "not_checked"]
+        caught, false_flags, missed_errors = _errors_and_passes(located, split_cases)
         out[split] = {
             "agreement": _agreement([entry for entry in judged if entry["standing"] == "agreed"]),
             "disputed": sum(entry["standing"] == "disputed" for entry in judged),
             "single": sum(entry["standing"] == "single" for entry in judged),
             "known": known, "not_checked": len(items) - len(judged) + missed, "answers": len(mine), "wrong": wrong,
+            "caught": caught, "false_flags": false_flags, "missed": missed_errors,
+            "failed": sum(one["result"].get("status") != "checked" for one in mine),
             "levels": {"claims": len(same), "match": match, "share": match / len(same) if same else None},
             "seconds": {"median": statistics.median(seconds) if seconds else None, "max": max(seconds, default=None)},
             "calls": statistics.mean(one["calls"] for one in mine) if mine else None,
@@ -715,6 +742,36 @@ def measure(reference: dict, cases: list[dict], check: Callable[[str, list, str 
                              "claims": len(one["result"].get("claims") or [])}
                             for one in mine if one["seconds"] > SLOW_SECONDS), key=lambda slow: -slow["seconds"])}
     return out
+
+
+def _errors_and_passes(stretches_of: list[tuple[str, dict]], judged_cases: list[tuple[dict, str]]) -> tuple:
+    """The real errors and what should pass (CONTEXT.md) among the agreed stretches (row id, labelled entry) and the
+    judged known-answer cases (case, verdict): (caught, false_flags, missed) as `measure` gives them."""
+    errors: list[tuple[str, str, str, bool]] = []  # (id, kind, text, flagged)
+    passes: list[bool] = []
+    for row_id, entry in stretches_of:
+        if entry["check"] == "not_checked" or entry.get("standing") != "agreed":
+            continue
+        flagged = entry["check"] in _FLAGGED
+        if entry["cited"]:
+            wrong = entry["referee"]["supported"] != "yes"
+        else:
+            wrong = bool(entry["referee"].get("needed"))
+        if wrong:
+            errors.append((row_id, "cited" if entry["cited"] else "uncited", entry["text"], flagged))
+        else:
+            passes.append(flagged)
+    for case, verdict in judged_cases:
+        flagged = verdict in _FLAGGED
+        if case["kind"] == "untouched":
+            passes.append(flagged)
+        else:
+            errors.append((case["id"], case["kind"], case["text"], flagged))
+    hit = sum(flagged for *_, flagged in errors)
+    caught = {"errors": len(errors), "caught": hit, "share": hit / len(errors) if errors else None}
+    false_flags = {"passes": len(passes), "flagged": sum(passes), "share": sum(passes) / len(passes) if passes else None}
+    missed = [{"id": one_id, "kind": kind, "text": text} for one_id, kind, text, flagged in errors if not flagged]
+    return caught, false_flags, missed
 
 
 def _match(levels: dict) -> str:
@@ -892,6 +949,230 @@ def improve_report(result: dict) -> str:
         lines.append(f"Make live: {live} ({_changes(result['options'])}), as the CheckOptions default.")
     return "\n".join(lines) + "\n"
 
+
+
+# --- the decision model (#150) --------------------------------------------------------------------------------------
+
+def compare(reference: dict, cases: list[dict],
+            check_with: Callable[[CheckOptions], Callable[[str, list, str | None], dict]], *,
+            candidates: dict[str, str] | None = None, grid: tuple[float, ...] = THRESHOLD_GRID,
+            runs: int = COMPARE_RUNS, workers: int = 4) -> dict:
+    """Compare decision models for the claim check on caught real errors (ADR-0025), each at its own thresholds.
+
+    `check_with(options)` gives the claim check run with those options (CheckOptions.model is the decision model
+    asked); it may be called many times with the same options. `candidates` (None: CANDIDATES) maps a name to a
+    model id. Every measure is `measure` on `reference` and `cases`.
+
+    - Baseline: CheckOptions(), the live check, measured `runs` times on validation; per measure the worse run is kept.
+    - Thresholds: for each candidate, every pair (supported_at, needs_source_at) of `grid` x `grid` is measured on the
+      tuning split with the candidate's model, the other options at their defaults. Of the pairs that catch at least
+      TARGET_CAUGHT of the real errors of tuning, the one with the smallest share of false flags there is taken, then
+      the higher caught share; with none, the pair with the highest caught share, then the smallest share of false
+      flags. A tie goes to the lower supported_at, then the higher needs_source_at (the more lenient pair).
+    - Validation: the candidate at those thresholds is measured `runs` times on validation, one answer at a time as
+      `measure` does; per measure the worse run is kept: the lower caught share, agreement and cases right, the
+      higher false-flag share, seconds (median, max), calls per answer, not_checked and failed; "missed" is every real
+      error missed in any run, without repeats, in `measure`'s order.
+    - Wins: a candidate wins when, on validation, it judged everything (not_checked and failed 0), flags at most
+      MAX_FALSE_FLAGS of what should pass, has a median of at most SLOW_SECONDS per answer, and does better than the
+      baseline by the same order as the thresholds: catching at least TARGET_CAUGHT of the real errors beats catching
+      less; two that reach it, the smaller share of false flags wins, then the larger caught share; two below it, the
+      larger caught share wins, then the smaller share of false flags. Agreement and cases right never decide. Among
+      winners: the best by that order, then the first in `candidates`.
+    - A candidate whose check_with(options) or check raises (a model the provider does not serve) stops there: its
+      "error" is the exception's text, it does not win, and the others are measured. The baseline raising propagates.
+
+    Returns {"baseline": {"model", "options", "validation": split}, "candidates": {name: {"model", "options",
+    "tuning": {"supported_at", "needs_source_at", "caught", "false_flags", "every_error"}, "validation": split,
+    "wins", "why", "error"}}, "winner": name or None, "options": the winner's options as a dict, None without one}:
+    - split: `measure`'s validation split, each measure the worse of the runs as above;
+    - "options": asdict of the CheckOptions measured (the candidate's with its thresholds); "every_error": whether
+      the chosen pair caught every real error of tuning; "caught" / "false_flags" as in `measure`;
+    - "why": the reasons it does not win, in this order, of "error", "not_checked", "false_flags", "slow",
+      "not_better" (empty when it wins); "error": None unless it stopped, and then "options", "tuning" and
+      "validation" are None.
+
+    The reference and the cases are not changed. Making the winner live is done by hand: its model and thresholds as
+    the CheckOptions defaults."""
+    candidates = CANDIDATES if candidates is None else candidates
+
+    def validated(options: CheckOptions) -> dict:
+        return _worse([measure(reference, cases, check_with(options), options=options, workers=workers)["validation"]
+                       for _ in range(max(1, runs))])
+
+    live = CheckOptions()
+    baseline = {"model": live.model, "options": asdict(live), "validation": validated(live)}
+    measured = {}
+    for name, model in candidates.items():
+        try:
+            tuning, options = _thresholds(reference, cases, check_with, model, grid, workers)
+            result = {"model": model, "options": asdict(options), "tuning": tuning, "validation": validated(options),
+                      "error": None}
+        except Exception as exc:  # noqa: BLE001 -- a model the provider does not serve stops only its candidate
+            result = {"model": model, "options": None, "tuning": None, "validation": None,
+                      "error": str(exc) or type(exc).__name__}
+        result["why"] = _why_not(result, baseline)
+        result["wins"] = not result["why"]
+        measured[name] = result
+    order = list(measured)
+    won = [name for name in order if measured[name]["wins"]]
+    winner = max(won, key=lambda name: (*_standing(measured[name]["validation"]), -order.index(name)), default=None)
+    return {"baseline": baseline, "candidates": measured, "winner": winner,
+            "options": measured[winner]["options"] if winner else None}
+
+
+def _share(stats: dict, empty: float = 0.0) -> float:
+    """A caught / false-flags share, rounded so equal fractions compare equal; `empty` when nothing was counted."""
+    return empty if stats["share"] is None else round(stats["share"], 9)
+
+
+def _thresholds(reference: dict, cases: list[dict], check_with: Callable, model: str, grid: tuple[float, ...],
+                workers: int) -> tuple[dict, CheckOptions]:
+    """The (supported_at, needs_source_at) of `grid` x `grid` that does best on tuning by `_standing`, the most
+    lenient of equals (see `compare`): (its "tuning" entry, its options)."""
+    best = None
+    for supported_at in grid:
+        for needs_source_at in grid:
+            options = replace(CheckOptions(), model=model, supported_at=supported_at, needs_source_at=needs_source_at)
+            tuning = measure(reference, cases, check_with(options), options=options, workers=workers)["tuning"]
+            key = (*_standing(tuning), -supported_at, needs_source_at)
+            if best is None or key > best[0]:
+                best = (key, options, tuning)
+    _, options, tuning = best
+    return ({"supported_at": options.supported_at, "needs_source_at": options.needs_source_at,
+             "caught": tuning["caught"], "false_flags": tuning["false_flags"],
+             "every_error": tuning["caught"]["caught"] == tuning["caught"]["errors"]}, options)
+
+
+def _worse(splits: list[dict]) -> dict:
+    """Validation splits of several runs as one, each measure the worse run's (see `compare`)."""
+    def lowest(get):
+        return min(splits, key=lambda split: (get(split) is not None, get(split) or 0.0))
+
+    def highest(get):
+        return max(splits, key=lambda split: get(split) or 0.0)
+
+    out = dict(splits[0])
+    out["caught"] = lowest(lambda split: split["caught"]["share"])["caught"]
+    out["false_flags"] = highest(lambda split: split["false_flags"]["share"])["false_flags"]
+    out["agreement"] = {part: lowest(lambda split, part=part: split["agreement"][part]["share"])["agreement"][part]
+                        for part in splits[0]["agreement"]}
+    out["known"] = {kind: lowest(lambda split, kind=kind: split["known"][kind]["share"])["known"][kind]
+                    for kind in splits[0]["known"]}
+    out["levels"] = lowest(lambda split: split["levels"]["share"])["levels"]
+    out["seconds"] = {part: max((split["seconds"][part] for split in splits if split["seconds"][part] is not None),
+                                default=None) for part in ("median", "max")}
+    for part in ("calls", "not_checked", "failed", "disputed", "single"):
+        out[part] = max((split[part] for split in splits if split[part] is not None), default=None)
+    out["slow"] = highest(lambda split: split["seconds"]["median"])["slow"]
+    for part, key in (("missed", ("id", "kind", "text")), ("wrong", ("id", "kind", "text", "verdict"))):
+        seen, merged = set(), []
+        for split in splits:
+            for entry in split[part]:
+                if tuple(entry[name] for name in key) not in seen:
+                    seen.add(tuple(entry[name] for name in key))
+                    merged.append(entry)
+        out[part] = merged
+    return out
+
+
+def _standing(split: dict) -> tuple:
+    """How well a split of `measure` does, higher better: catching at least TARGET_CAUGHT of the real errors comes
+    first; at or above it, the smaller share of false flags, then the larger caught share; below it, the larger caught
+    share, then the smaller share of false flags."""
+    caught, flagged = _share(split["caught"], 1.0), _share(split["false_flags"])
+    return (True, -flagged, caught) if caught >= TARGET_CAUGHT else (False, caught, -flagged)
+
+
+def _why_not(result: dict, baseline: dict) -> list[str]:
+    """The reasons a measured candidate does not win against the baseline (see `compare`)."""
+    if result["error"] is not None:
+        return ["error"]
+    mine, base = result["validation"], baseline["validation"]
+    why = []
+    if mine["not_checked"] or mine["failed"]:
+        why.append("not_checked")
+    if _share(mine["false_flags"]) > MAX_FALSE_FLAGS:
+        why.append("false_flags")
+    if mine["seconds"]["median"] is not None and mine["seconds"]["median"] > SLOW_SECONDS:
+        why.append("slow")
+    if _standing(mine) <= _standing(base):
+        why.append("not_better")
+    return why
+
+
+
+def _fraction(stats: dict, part: str, whole: str) -> str:
+    """A share with its count, "67% (2/3)", or a dash when nothing was counted."""
+    return "–" if stats["share"] is None else f"{stats['share']:.0%} ({stats[part]}/{stats[whole]})"
+
+
+def compare_report(result: dict) -> str:
+    """A `compare` result as Markdown, the winner's case for review:
+    - a validation table with a row for the current check and one per candidate: name, model, supported_at and
+      needs_source_at, real errors caught, false flags, seconds per answer (median, max), calls per answer, not
+      checked (with the failed answers), then agreement and cases right "for reading only", and "Wins" (yes, or no
+      with the reasons of "why");
+    - a tuning table: each candidate's thresholds, caught share, false flags and whether they caught every real error;
+    - a line under the tables for each candidate whose model id begins with SECOND_REFEREE_MODEL: the second referee
+      is of its family, so its agreement may be flattered; the rule never reads agreement;
+    - each stopped candidate with its error;
+    - "Real errors still missed": every real error the winner (without one, the current check) missed on validation,
+      with its kind, id and text; "None." when it missed none;
+    - the last line: "Make live: <name> (<model>, supported_at=<x>, needs_source_at=<y>), as the CheckOptions
+      default.", or "No candidate beats the current check: the live check stays as it is." when none wins."""
+    def caught(stats: dict) -> str:
+        return _fraction(stats, "caught", "errors")
+
+    def flags(stats: dict) -> str:
+        return _fraction(stats, "flagged", "passes")
+
+    rows = [("current check", result["baseline"], "")]
+    rows += [(name, run, "yes" if run["wins"] else "no: " + ", ".join(run["why"]))
+             for name, run in result["candidates"].items() if run["error"] is None]
+    body = []
+    for name, run, won in rows:
+        block, options = run["validation"], run["options"]
+        body.append([name, run["model"], str(options["supported_at"]), str(options["needs_source_at"]),
+                     caught(block["caught"]), flags(block["false_flags"]), _number(block["seconds"]["median"]),
+                     _number(block["seconds"]["max"]), _number(block["calls"]),
+                     f"{block['not_checked']} ({block['failed']} answers failed)", _pct(block["agreement"]["all"]),
+                     _right(_known_right(block)), won])
+    lines = ["# The claim check's decision model", "",
+             f"- check: {check_version()}",
+             (f"- A candidate wins when, on validation and as the worse of {COMPARE_RUNS} runs, it does better than the "
+              f"current check: catching at least {TARGET_CAUGHT:.0%} of the real errors beats catching less; at or above "
+              f"it, fewer false flags win, below it a larger caught share; the thresholds are picked on tuning the same "
+              f"way. It must judge everything, flag at most {MAX_FALSE_FLAGS:.0%} of what should pass and take at most "
+              f"{SLOW_SECONDS:g} s per answer (median). Agreement and cases right are for reading only."), "",
+             "## Validation", "",
+             _table(["Run", "Model", "supported_at", "needs_source_at", "Real errors caught", "False flags",
+                     "Seconds median", "Seconds max", "Calls", "Not checked", "Agreement (reading only)",
+                     "Cases right (reading only)", "Wins"], body), ""]
+    tuned = [[name, str(run["tuning"]["supported_at"]), str(run["tuning"]["needs_source_at"]),
+              caught(run["tuning"]["caught"]), flags(run["tuning"]["false_flags"]),
+              "yes" if run["tuning"]["every_error"] else "no"]
+             for name, run in result["candidates"].items() if run["error"] is None]
+    lines += ["## Tuning", "", _table(["Candidate", "supported_at", "needs_source_at", "Real errors caught",
+                                       "False flags", "Every real error"], tuned) if tuned else "None measured.", ""]
+    lines += [f"- {name}: the second referee ({SECOND_REFEREE_MODEL}) is of its family, so its agreement may be "
+              "flattered; the rule never reads agreement."
+              for name, run in result["candidates"].items() if run["model"].startswith(SECOND_REFEREE_MODEL)]
+    stopped = [(name, run) for name, run in result["candidates"].items() if run["error"] is not None]
+    if stopped:
+        lines += ["", "## Stopped", "", *(f"- {name} ({run['model']}): {run['error']}" for name, run in stopped)]
+    winner = result["winner"]
+    missed = (result["candidates"][winner] if winner else result["baseline"])["validation"]["missed"]
+    lines += ["", f"## Real errors still missed by the {winner or 'current check'}", "",
+              _table(["Kind", "Id", "Text"], [[one["kind"], one["id"], one["text"].replace("|", "\\|")]
+                                              for one in missed]) if missed else "None.", ""]
+    if winner:
+        options = result["options"]
+        lines.append(f"Make live: {winner} ({options['model']}, supported_at={options['supported_at']}, "
+                     f"needs_source_at={options['needs_source_at']}), as the CheckOptions default.")
+    else:
+        lines.append("No candidate beats the current check: the live check stays as it is.")
+    return "\n".join(lines) + "\n"
 
 # --- the recheck ---------------------------------------------------------------------------------------------------
 
@@ -1164,6 +1445,73 @@ def _live_check(tools, options: CheckOptions | None = None) -> Callable[[str, li
     return check
 
 
+
+_PROBE = ({"claim": "Bygglov krävs för nybyggnad."}, {"probe": {"type": "noul", "instructions": "Is `claim` a sentence?"}})
+
+
+def _refused(status: int) -> bool:
+    """Whether an HTTP status refuses the call itself (a model not served, a bad key), not a rate limit or an
+    overloaded server, which a later call may get past."""
+    return status < 500 and status != 429
+
+
+def _comparing_checks(tools) -> Callable[[CheckOptions], Callable[[str, list, str | None], dict]]:
+    """`check_with` for `compare` on the real decision models.
+
+    - A model is asked one probe question first: a refusal other than a rate limit or server error (a model the
+      provider does not serve) raises with the provider's error, which stops that candidate.
+    - The first request of each options (the threshold search) answers a question already asked of the same model
+      from a cache, a refused question with the same error: the questions do not depend on the thresholds, so the
+      whole search costs about one run's calls.
+      A later request of the same options (each validation run, the baseline's second run) asks the model again, so
+      runs differ as the model does. Checks run one measure at a time, so the mode is set per check.
+
+    It replaces agentic.claim_check's decision model call for the whole process, so only the compare command calls it."""
+    import httpx
+
+    from agentic import claim_check
+    from llm import ask_decision_model
+
+    cache: dict[tuple, dict | Exception] = {}
+    lock, cached, probed, requested = threading.Lock(), [False], set(), set()
+
+    def ask(state, questions, *, model, **kwargs):
+        if not cached[0]:
+            return ask_decision_model(state, questions, model=model, **kwargs)
+        key = (model, json.dumps(state, sort_keys=True, ensure_ascii=False), json.dumps(questions, sort_keys=True))
+        with lock:
+            found = cache.get(key)
+        if found is None:
+            try:
+                found = ask_decision_model(state, questions, model=model, **kwargs)
+            except Exception as exc:  # noqa: BLE001 -- kept and raised again for the same question
+                found = exc
+            with lock:
+                cache[key] = found
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+    claim_check.ask_decision_model = ask
+
+    def check_with(options: CheckOptions):
+        if options.model not in probed:
+            try:
+                ask_decision_model(*_PROBE, model=options.model)
+            except httpx.HTTPStatusError as exc:
+                if _refused(exc.response.status_code):
+                    raise RuntimeError(f"{options.model}: {exc}") from exc
+            probed.add(options.model)
+        first = options not in requested
+        requested.add(options)
+        live = _live_check(tools, options)
+
+        def check(answer: str, seen: list, place_text: str | None) -> dict:
+            cached[0] = first
+            return live(answer, seen, place_text)
+        return check
+    return check_with
+
 def main() -> None:
     """The command line (see the module docstring)."""
     from dotenv import load_dotenv
@@ -1216,6 +1564,12 @@ def main() -> None:
     better.add_argument("cases", type=Path)
     better.add_argument("--out", type=Path, required=True)
     better.add_argument("--workers", type=int, default=4)
+    versus = sub.add_parser("compare", help="compare the decision models on caught real errors (decision model calls)")
+    versus.add_argument("path", type=Path)
+    versus.add_argument("cases", type=Path)
+    versus.add_argument("--out", type=Path, required=True)
+    versus.add_argument("--runs", type=int, default=COMPARE_RUNS)
+    versus.add_argument("--workers", type=int, default=4)
     for command in (again, asked):
         command.add_argument("--core", action="store_true", help="ask Jev the core question")
         command.add_argument("--supported-at", type=float, default=CheckOptions().supported_at)
@@ -1299,6 +1653,11 @@ def main() -> None:
                          workers=args.workers)
         args.out.write_text(improve_report(result), encoding="utf-8")
         print(f"won {result['won'] or 'none'}, live {result['live']} -> {args.out}")
+    elif args.command == "compare":
+        result = compare(_load(args.path), _load(args.cases)["cases"], _comparing_checks(tools), runs=args.runs,
+                         workers=args.workers)
+        args.out.write_text(compare_report(result), encoding="utf-8")
+        print(f"winner {result['winner'] or 'none'} -> {args.out}")
     elif args.command == "measure":
         data = _load(args.path)
         result = measure(data, _load(args.cases)["cases"], _live_check(tools), workers=args.workers)

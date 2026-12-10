@@ -19,8 +19,8 @@ Four parts, each its own command so a paid one can be re-run alone:
             layer, complete) with documents, a plankarta and readable text, by decade of their legal force; guidance
             topics a resident asks about, by document title; the corpus's Uppsala documents by type
 
-The claim check runs with DECISION_MODEL (default here CLAIM_MODEL, Liquid's d1.3 ultra, through the same System One
-endpoint as Jev). Paid commands stop starting answers past --max-cost.
+The study's own runs check claims with CLAIM_MODEL (Liquid's d1.3 ultra, through the same System One endpoint as Jev)
+instead of the live check's model: main sets bench.CLAIM_OPTIONS. `place.bench_answers` runs the live check. Paid commands stop starting answers past --max-cost.
 
     cd backend   (LOCAL_RAG_STORE=neon LOCAL_RAG_MODEL=or-bge-m3: the hosted corpus, as the deployed app)
     python -m agentic.uppsala_study modes --repeats 2
@@ -44,6 +44,7 @@ from datetime import datetime
 from pathlib import Path
 from statistics import fmean
 
+from agentic.claim_check import CheckOptions
 from corpus.common import RESULTS_ROOT, read_jsonl
 
 CASES_PATH = Path(__file__).resolve().parent / "cases_uppsala.jsonl"
@@ -326,7 +327,7 @@ def run_modes(cases: list[dict], *, repeats: int = 2, workers: int = 3, bench: M
                   "agent": {"model": os.getenv("AGENT_MODEL") or os.getenv("LLM_MODEL") or "openai/gpt-6-luna",
                             "effort": os.getenv("AGENT_EFFORT", "medium"),
                             "explore_effort": os.getenv("AGENT_EXPLORE_EFFORT", "medium")},
-                  "judge": bench.judge_model, "claim_model": os.getenv("DECISION_MODEL") or CLAIM_MODEL,
+                  "judge": bench.judge_model, "claim_model": claim_model(),
                   "corpus": os.getenv("LOCAL_RAG_STORE", "disk"), "rows": []}
     done = {(row["case"], row["condition"], row["repeat"]) for row in result["rows"] if not row.get("error")}
     result["rows"] = [row for row in result["rows"] if not row.get("error")]
@@ -354,17 +355,22 @@ def run_modes(cases: list[dict], *, repeats: int = 2, workers: int = 3, bench: M
 
 # --- claim check with another decision model -------------------------------------------------------------------------
 
+def claim_model() -> str:
+    """The decision model this process's runs check claims with (agentic.bench.CLAIM_OPTIONS, else the live one)."""
+    import agentic.bench as agentic_bench
+
+    return (agentic_bench.CLAIM_OPTIONS or CheckOptions()).model
+
+
 def recheck_claims(rows: list[dict], tools, model: str, check=None, workers: int = 8) -> None:
     """Run the claim check again with decision model `model` on every row that has a checked answer, and store its
     verdicts per stretch under row["claim_compare"][model] = [verdict, ...] (the stretches are the same: only the model
     changes). `check` defaults to agentic.claim_check.check_claims."""
     from agentic.tools import resolve_cited
-    from llm import decision_model
 
     if check is None:
         from agentic.claim_check import check_claims as check
-    os.environ["DECISION_MODEL"] = model
-    assert decision_model() == model
+    options = CheckOptions(model=model)
 
     def one(row: dict) -> None:
         if not row.get("answer") or row.get("claim_check") != "checked":
@@ -373,7 +379,7 @@ def recheck_claims(rows: list[dict], tools, model: str, check=None, workers: int
             return
         seen = row.get("seen") or []
         result = check(row["answer"], lambda chunk_id: resolve_cited(tools.get_chunk, chunk_id, seen),
-                       row.get("place_text"))
+                       row.get("place_text"), options=options)
         row.setdefault("claim_compare", {})[model] = ([claim.verdict for claim in result.claims]
                                                       if result.status == "checked" else None)
 
@@ -699,7 +705,6 @@ def main() -> None:
     from dotenv import load_dotenv
 
     load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-    os.environ.setdefault("DECISION_MODEL", CLAIM_MODEL)
     os.environ.setdefault("CHAT_MODE", "agent")
     parser = argparse.ArgumentParser(description="The Uppsala case study")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -727,7 +732,9 @@ def main() -> None:
     show.add_argument("--locate", type=Path, help="the pin benchmark's run with locate_place (address typed)")
     show.add_argument("--spent", type=float, help="total spend of the study (USD), from the key's usage")
     args = parser.parse_args()
+    import agentic.bench as agentic_bench
 
+    agentic_bench.CLAIM_OPTIONS = CheckOptions(model=CLAIM_MODEL)
     cases = load_cases()
     if args.command == "modes":
         pool = hosted_dev_cases() if args.set == "hosted" else cases

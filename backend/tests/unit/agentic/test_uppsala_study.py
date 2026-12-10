@@ -130,13 +130,16 @@ def test_recheck_stores_the_other_models_verdicts_per_stretch(monkeypatch):
     rows = [{"answer": "A [c:aaaaaaaaaaaaaaaa].", "claim_check": "checked", "seen": [], "place_text": None},
             {"answer": "", "claim_check": None}]
 
-    def check(answer, get_chunk, place):
+    models = []
+
+    def check(answer, get_chunk, place, options):
+        models.append(options.model)
         return ClaimCheck(status="checked", claims=[Claim(text="A", chunk_ids=["aaaaaaaaaaaaaaaa"], verdict="supported")])
 
-    monkeypatch.setenv("DECISION_MODEL", "liquid/d1.3-ultra")
     uppsala_study.recheck_claims(rows, SimpleNamespace(get_chunk=lambda chunk_id: None), "typesafe/jev-1.14", check=check)
     assert rows[0]["claim_compare"] == {"typesafe/jev-1.14": ["supported"]}
     assert "claim_compare" not in rows[1]
+    assert models == ["typesafe/jev-1.14"]
 
 
 def test_formats_are_compared_on_the_questions_both_answered():

@@ -3,7 +3,6 @@ Live claim check of a chat answer (issue #82), by the decision model Jev (llm.as
 claim of the agent's answer is put to it with the full text of the sources the claim cites, and it says whether they
 back it. What they do not back is flagged in the answer; nothing is rewritten.
 
-    DECISION_MODEL=typesafe/jev-1.14   # the decision model (llm.py)
     CLAIM_CHECK_TIMEOUT_S=20           # the whole check
 
 A claim is the text of a line from its start (or the previous claim) to the end of the sentence that holds a citation
@@ -33,13 +32,16 @@ from dataclasses import asdict, dataclass, field
 from typing import Literal
 
 from agentic.service import CITATION
-from llm import ask_decision_model
+from llm import DEFAULT_DECISION_MODEL, ask_decision_model
 
 logger = logging.getLogger(__name__)
 
 Verdict = Literal["supported", "unsupported", "uncited", "skipped"]
 _DEFAULT_TIMEOUT_S = 20.0
-SUPPORTED_AT = 0.5  # Jev's yes probability from which the sources count as backing the claim
+# Jev's yes probability from which the sources count as backing the claim, and from which an uncited sentence needs
+# a source: the pair the decision model comparison picked (#150, reports/claim_check_compare.md, 2026-12-07)
+SUPPORTED_AT = 0.65
+NEEDS_SOURCE_AT = 0.25
 _HEDGE_AT = 0.5  # Jev's yes probability from which a claim or sentence counts as a hedge
 _YES_AT = 0.5  # Jev's yes probability from which a claim adds to its sources, states a fact, or is backed in part
 _MAX_SENTENCES = 255  # the most options a choice question takes
@@ -127,7 +129,12 @@ class CheckOptions:
     - `levels` (#129): each cited claim judged gets a `level`: "full" when supported; when unsupported "partly" or
       "none". With `each_sentence` on a claim judged by sentence: "partly" when the sources back at least one of its
       fact-stating sentences. Otherwise Jev is asked, in the same call, whether the sources state at least part of
-      what the claim says ("partly" from 0.5). The verdict stays "unsupported" either way (ADR-0024)."""
+      what the claim says ("partly" from 0.5). The verdict stays "unsupported" either way (ADR-0024).
+    - `model` (#150): the decision model every call of the check asks, an OpenRouter System One model id. No
+      environment variable chooses it (ADR-0019); the default is the live check's model, llm.DEFAULT_DECISION_MODEL.
+    - `needs_source_at` (#150): the decision model's yes probability from which a sentence without a citation needs a
+      source, and is flagged "uncited" unless the pinned place's data backs it (that backing still at
+      `supported_at`). A lower value flags more uncited sentences; a higher `supported_at` flags more cited claims."""
 
     question: Literal["strict", "core"] = "strict"
     supported_at: float = SUPPORTED_AT
@@ -136,6 +143,8 @@ class CheckOptions:
     each_sentence: bool = True
     additions: bool = False
     levels: bool = False
+    model: str = DEFAULT_DECISION_MODEL
+    needs_source_at: float = NEEDS_SOURCE_AT
 
 
 @dataclass
@@ -388,7 +397,7 @@ def _ask_about(text: str, chunks: list[dict], place: str | None, options: CheckO
         }
     sources = [*(chunk_text(chunk) for chunk in chunks), *([place] if place else [])]
     started.append(None)
-    answers = ask_decision_model({"claim": text, "sources": sources}, questions)
+    answers = ask_decision_model({"claim": text, "sources": sources}, questions, model=options.model)
 
     def yes(name: str, at: float = _YES_AT) -> bool:
         return name in questions and float(answers[name]["noul"]) >= at
@@ -449,13 +458,13 @@ def _needs_source(uncited: list[Stretch], place: str | None, options: CheckOptio
                                          "instructions": f"Is `sentence_{index}` a hedge rather than a statement of fact?"}
                       for index in range(len(uncited))}
     started.append(None)
-    answers = ask_decision_model(state, questions)
+    answers = ask_decision_model(state, questions, model=options.model)
 
     def verdict(index: int) -> Verdict | None:
         if options.skip_hedges and float(answers[f"hedge_{index}"]["noul"]) >= _HEDGE_AT:
             return "skipped"
         backed = place and float(answers[f"place_{index}"]["noul"]) >= options.supported_at
-        return "uncited" if float(answers[f"needs_{index}"]["noul"]) >= SUPPORTED_AT and not backed else None
+        return "uncited" if float(answers[f"needs_{index}"]["noul"]) >= options.needs_source_at and not backed else None
     return [Claim(text=stretch.text, verdict=found) for index, stretch in enumerate(uncited)
             if (found := verdict(index))]
 
