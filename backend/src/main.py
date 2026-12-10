@@ -32,7 +32,7 @@ def _create_tables() -> None:
 
     # create_all never alters existing tables: add columns introduced after a table was created
     message_columns = {column["name"] for column in inspect(engine).get_columns("chat_messages")}
-    for column, column_type in (("trace", "JSONB"), ("status", "VARCHAR")):
+    for column, column_type in (("trace", "JSONB"), ("status", "VARCHAR"), ("rating", "INTEGER")):
         if column not in message_columns:
             with engine.begin() as connection:
                 connection.execute(text(f"ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS {column} {column_type}"))

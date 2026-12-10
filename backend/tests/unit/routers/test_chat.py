@@ -181,7 +181,7 @@ def harness(monkeypatch, profile_of):
         db.commit()
     asked, choices, allowed = [], [], []
 
-    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True):
+    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None):
         asked.append(question)
         allowed.append(allow_ask)
         yield sse({"type": "response.output_text.delta", "delta": "An answer."})
@@ -347,7 +347,7 @@ def test_an_ordinary_answer_records_no_options(harness):
 def card_harness(harness, monkeypatch, questions, offer_pin=False):
     checked = []
 
-    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True):
+    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None):
         yield sse({"type": "response.output_text.delta", "delta": "What will the building be used for?"})
         return {"answer": "What will the building be used for?", "law_rows": [], "local_rows": [], "sources": [],
                 "citations": [], "questions": questions, "offer_pin": offer_pin, "run": AgentRun()}
@@ -419,7 +419,7 @@ def checked_chat(monkeypatch):
         db.commit()
     state = types.SimpleNamespace(choices=[])
 
-    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True):
+    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None):
         numberer = agentic.service.CitationNumberer(get_chunk)
         shown = numberer.feed(RAW) + numberer.close()
         yield sse({"type": "response.output_text.delta", "delta": shown})
@@ -714,7 +714,7 @@ def test_an_off_topic_answer_is_not_claim_checked(harness, monkeypatch):
     """A short answer to an off-topic question cites nothing by design: the claim check would strip or flag it."""
     checked = []
 
-    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True):
+    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None):
         yield sse({"type": "response.output_text.delta", "delta": "Hej! Vad kan jag hjälpa dig med?"})
         return {"answer": "Hej! Vad kan jag hjälpa dig med?", "law_rows": [], "local_rows": [], "sources": [],
                 "citations": [], "questions": [], "offer_pin": False, "run": AgentRun(mode="off_topic")}
@@ -750,7 +750,7 @@ def agent_recording_keys(monkeypatch, error: Exception | None = None) -> list[st
 
     keys = []
 
-    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True):
+    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None):
         keys.append(llm.openrouter_api_key())
         if error:
             raise error
