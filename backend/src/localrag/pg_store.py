@@ -54,7 +54,7 @@ from corpus.common import (
 )
 from corpus.plans import PLANS_PATH
 from embeddings import Embedder
-from localrag.analyzer import SWEDISH_STOPWORDS, analyze
+from localrag.analyzer import SWEDISH_STOPWORDS, analyze, is_keyword_term
 from localrag.index import chunk_text, load_model_config
 from localrag.store import (
     _WORD,
@@ -565,7 +565,7 @@ class PgStore:
         score). Against the disk store's bm25 on the 34 eval questions of the demo corpus (laws + their kommun): top-10
         overlap 0.80, 0.17 s mean, 2 s max; without the pruning 0.83 but 6.4 s max (common stems hold tens of
         thousands of Uppsala chunks); without the length normalization 0.57."""
-        tokens = [t for t in dict.fromkeys(analyze(query, "stem")) if t.isalnum()]
+        tokens = [t for t in dict.fromkeys(analyze(query, "stem")) if is_keyword_term(t)]
         if not tokens or (pool != "law" and not kommuner):
             return []  # whole local corpus: as DiskStore, dense covers it
         df = dict(self.execute("SELECT word, ndoc FROM corpus_terms WHERE word = ANY(%s)", (tokens,)))

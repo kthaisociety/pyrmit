@@ -113,16 +113,12 @@ def refresh_corpus() -> None:
 
 
 def _row(hit) -> dict[str, Any]:
-    from localrag.index import chunk_text
+    from localrag.index import chunk_source, chunk_text
 
     chunk = hit.chunk
-    if chunk["kind"] == "law":
-        source = f"{chunk['title']}, {chunk['section']}"
-    else:
-        source = f"{chunk['kommun']} – {chunk['title']}" if chunk.get("kommun") else chunk["title"]
     content = chunk_text(chunk)
     return {
-        "source": source,
+        "source": chunk_source(chunk),
         "chunk_id": chunk["chunk_id"],
         "doc_id": chunk["doc_id"],
         "kind": chunk["kind"],

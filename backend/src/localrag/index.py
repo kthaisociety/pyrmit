@@ -32,6 +32,13 @@ def chunk_text(chunk: dict) -> str:
     return f"{chunk['header']}\n\n{chunk['text']}"
 
 
+def chunk_source(chunk: dict) -> str:
+    """Where a chunk comes from, as a reader is told: the law and section, or the municipality and document title."""
+    if chunk["kind"] == "law":
+        return f"{chunk['title']}, {chunk['section']}"
+    return f"{chunk['kommun']} – {chunk['title']}" if chunk.get("kommun") else chunk["title"]
+
+
 def text_digest(chunk: dict) -> str:
     return hashlib.sha1(chunk_text(chunk).encode()).hexdigest()[:16]
 

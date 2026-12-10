@@ -1,8 +1,11 @@
 """
 Pipeline view: how the searchable corpus is built and how well each step works, written for a reader without the
 project's context (each step says what it does and how it is measured, then its numbers, then details on demand).
-Only reads the files the steps write. Separate from the Benchmark view, which grades the agent's answers end to end.
+The page only reads the files the steps write; the search test (POST below) is the one thing here that runs on the
+connected corpus and spends credits. Separate from the Benchmark view, which grades the agent's answers end to end.
 
+- POST /api/pipeline/search-test {chunks}   start a search test (issue #124)
+- GET /api/pipeline/search-test   the current or latest one, null when none
 - GET /api/pipeline   {corpus, steps: [{id, step, title, what, measure, status, flow, tiles, sections}], costs}
   costs: what running the whole pipeline takes (time and cost of a rebuild), the same fields without `step`: it
   covers every step, so the view shows it apart from the numbered ones
@@ -17,15 +20,23 @@ data/agentic/pipeline-costs.json (timings and prices of a rebuild, written by ha
 """
 
 import json
+import logging
 import random
+import threading
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from statistics import median
+from typing import TYPE_CHECKING
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
 
+import agents.base
+import llm
 import models
+import schemas
+import user_keys
 from corpus.common import (
     DATA_DIR,
     MUNICIPALITIES_PATH,
@@ -34,8 +45,15 @@ from corpus.common import (
     read_jsonl,
 )
 from corpus.ocr import ENGINE_FAMILY as OCR_ENGINE
+from db.database import get_db
 from dependencies import require_staff
+from localrag import search_modes, service
 
+if TYPE_CHECKING:
+    from localrag.retriever import LocalRetriever
+    from localrag.store import DiskRetriever
+
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 AGENTIC_DIR = RESULTS_ROOT / "agentic"
@@ -136,7 +154,7 @@ def _checks(check: dict, *sections: str) -> tuple[dict, int]:
     return section, counts["ERROR"]
 
 
-def crawl_step(check: dict) -> dict:
+def _crawl_step(check: dict) -> dict:
     names = {m["code"]: m["short_name"] for m in json.loads(MUNICIPALITIES_PATH.read_text(encoding="utf-8"))}
     done = {}
     for manifest in WEB_DIR.glob("*/manifest.jsonl"):
@@ -235,7 +253,7 @@ def crawl_step(check: dict) -> dict:
     }
 
 
-def filter_step() -> dict:
+def _filter_step() -> dict:
     from corpus.pdf_filter import DECISIONS_PATH, FEATURES_PATH, evaluate
 
     base = {"id": "filter", "step": 2, "title": "Filter: remove the PDFs that are not about building",
@@ -300,7 +318,7 @@ def filter_step() -> dict:
     }
 
 
-def ocr_step(check: dict) -> dict:
+def _ocr_step(check: dict) -> dict:
     documents = check.get("summary", {}).get("documents", {})
     waiting = documents.get("needs_ocr") or 0
     jobs_path = DATA_DIR / "ocr_jobs.jsonl"
@@ -367,7 +385,7 @@ def ocr_step(check: dict) -> dict:
     }
 
 
-def documents_step(check: dict) -> dict:
+def _documents_step(check: dict) -> dict:
     summary = check.get("summary", {})
     documents, index, laws = summary.get("documents", {}), summary.get("index", {}), summary.get("laws", {})
     kinds = documents.get("kinds", {})
@@ -424,7 +442,7 @@ def documents_step(check: dict) -> dict:
     }
 
 
-def plans_step(check: dict) -> dict:
+def _plans_step(check: dict) -> dict:
     plans = check.get("summary", {}).get("plans", {})
     status = plans.get("status") or {}
     per_plan = plans.get("documents_per_plan") or {}
@@ -458,7 +476,7 @@ def plans_step(check: dict) -> dict:
     }
 
 
-def tools_step() -> dict:
+def _tools_step() -> dict:
     runs = sorted(AGENTIC_DIR.glob("replay-*.json"), key=lambda p: p.stat().st_mtime)
     latest = _load(runs[-1]) if runs else {}
     latency = (latest or {}).get("latency") or {}
@@ -517,7 +535,8 @@ def tools_step() -> dict:
                           "but some fall to ranks 7-12 behind other documents of the same kommun (the statutes are "
                           "unchanged). hybrid-sv-stem is the agent's search.",
                      table={"columns": ["Model | setup", "Corpus", "Recall@1", "Recall@5", "Recall@10"],
-                            "rows": eval_rows}),
+                            "rows": eval_rows},
+                     search_test=True),
         ],
     }
 
@@ -527,7 +546,7 @@ def tools_step() -> dict:
 COSTS_PATH = AGENTIC_DIR / "pipeline-costs.json"
 
 
-def costs_card() -> dict | None:
+def _costs_card() -> dict | None:
     """Time and cost of running the whole pipeline again, from the versioned file: not a step of its own."""
     costs = _load(COSTS_PATH)
     if not costs:
@@ -578,27 +597,114 @@ def _signature() -> tuple:
 SNAPSHOT_PATH = AGENTIC_DIR / "pipeline-national.json"
 
 
-def build() -> dict:
+def _build() -> dict:
     check = _load(DATA_DIR / "check.json") or {}
-    steps = [crawl_step(check), filter_step(), ocr_step(check), documents_step(check), plans_step(check), tools_step()]
+    steps = [_crawl_step(check), _filter_step(), _ocr_step(check), _documents_step(check), _plans_step(check),
+             _tools_step()]
     return {"corpus": DATA_DIR.parent.name, "steps": [step for step in steps if step]}
 
 
 @router.get("/pipeline")
 def pipeline(_: models.User = Depends(require_staff)) -> dict:
+    """The page. The section "Search quality (retrieval evaluation)" of the step "tools" carries "search_test": true,
+    which makes the view show the search test in it, whether the page is built here or read from the snapshot."""
     if not (DATA_DIR / "check.json").exists() and SNAPSHOT_PATH.exists():
         result = _load(SNAPSHOT_PATH)  # carries "snapshot": {built, ...}, shown as such by the view
     else:
         signature = _signature()
         if _cache.get("signature") != signature:
-            _cache.update(signature=signature, result=build())
+            _cache.update(signature=signature, result=_build())
         result = _cache["result"]
     # The costs come from their own versioned file on every install, snapshot or not (a few kB)
-    return {**result, "costs": costs_card()}
+    return {**result, "costs": _costs_card()}
 
 
-def write_snapshot() -> dict:
-    result = build()
+# The one search test of this process (issue #124), None until one is started. Replaced whole at each change, never
+# modified, so a request reading it never sees half an update
+_search_test: schemas.SearchTestRun | None = None
+_search_test_lock = threading.Lock()
+
+
+def _update_search_test(**changes) -> None:
+    global _search_test
+    with _search_test_lock:
+        _search_test = _search_test.model_copy(update=changes)
+
+
+def _connected_corpus() -> "LocalRetriever | DiskRetriever":
+    """The retriever of the corpus the chat reads (localrag.service). Raises CorpusUnavailable when it cannot be
+    opened."""
+    try:
+        return service.get_retriever()
+    except Exception as error:
+        raise search_modes.CorpusUnavailable.unreadable(error) from error
+
+
+def _run_search_test(chunk_count: int, user_key: str | None) -> None:
+    """The thread of a run: whatever happens, it leaves the run "done" or "failed"."""
+
+    def progress(sampled: int, chunks_done: int, questions_done: int) -> None:
+        _update_search_test(sampled=sampled, chunks_done=chunks_done, questions_done=questions_done)
+
+    with llm.openrouter_key(user_key):
+        try:
+            result = search_modes.run_search_test(_connected_corpus(), llm.get_openai_client(),
+                                                  llm.resolve_model_name(agents.base.OPENAI_CHAT_MODEL), chunk_count,
+                                                  on_progress=progress)
+        except Exception as error:
+            logger.exception("Search test failed")
+            _update_search_test(status="failed", message=llm.public_error(error) or type(error).__name__)
+        except BaseException as error:  # a thread must not leave the run "running" for good
+            logger.exception("Search test stopped")
+            _update_search_test(status="failed", message=type(error).__name__)
+        else:
+            _update_search_test(status="done", result=result)
+
+
+@router.post("/pipeline/search-test", response_model=schemas.SearchTestRun)
+def start_search_test(request: schemas.SearchTestRequest, db: Session = Depends(get_db),
+                      user: models.User = Depends(require_staff)) -> schemas.SearchTestRun:
+    """Start a search test on the connected corpus in the background and return its first state (status "running")
+    without waiting for it.
+
+    One run at a time per backend process: while one is running, 409 "A search test is already running" and that run
+    is left alone. A finished or failed run is replaced by the new one. The run is held in memory: it goes on when the
+    page is closed, and it can be read until the backend restarts.
+
+    The run is localrag.search_modes.run_search_test in a thread of its own, on the corpus of
+    localrag.service.get_retriever(), with the client of llm.get_openai_client() and the chat model of LLM_MODEL
+    (agents.base.OPENAI_CHAT_MODEL through llm.resolve_model_name). The retriever and the client are got for each run.
+
+    The run's AI requests, question embeddings included, use the caller's own OpenRouter key when they saved one,
+    otherwise the shared key, as in the chat (#108).
+
+    403 for a user who is neither owner nor developer; 422 for `chunks` outside 1-200. A problem of the run itself,
+    such as a corpus that cannot be reached or is empty, is never raised here: the run ends "failed", with no result
+    and a message saying what went wrong, API keys removed (llm.public_error).
+    """
+    global _search_test
+    user_key = user_keys.key_for(db, user.id)
+    with _search_test_lock:
+        if _search_test is not None and _search_test.status == "running":
+            raise HTTPException(status_code=409, detail="A search test is already running")
+        started = _search_test = schemas.SearchTestRun(status="running", chunks=request.chunks)
+    threading.Thread(target=_run_search_test, args=(request.chunks, user_key), name="search-test", daemon=True).start()
+    return started
+
+
+@router.get("/pipeline/search-test", response_model=schemas.SearchTestRun | None)
+def read_search_test(_user: models.User = Depends(require_staff)) -> schemas.SearchTestRun | None:
+    """The current or latest search test: its progress while it runs, its result once done, or why it failed. None
+    (JSON null) when none was started since the backend started.
+
+    There is one run for everyone: every owner and developer reads the same one, whoever started it. Reading changes
+    nothing, so a page opened again finds the run where it is. 403 for a user who is neither owner nor developer.
+    """
+    return _search_test
+
+
+def _write_snapshot() -> dict:
+    result = _build()
     result["snapshot"] = {"built": datetime.now().strftime("%Y-%m-%d"), "corpus": result["corpus"]}  # noqa: DTZ005 - the local time names the run
     SNAPSHOT_PATH.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     return result
@@ -610,4 +716,4 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Pipeline view")
     parser.add_argument("--snapshot", action="store_true", help=f"write the page of this corpus to {SNAPSHOT_PATH}")
     if parser.parse_args().snapshot:
-        print(f"{SNAPSHOT_PATH}: snapshot of corpus {write_snapshot()['corpus']!r}")
+        print(f"{SNAPSHOT_PATH}: snapshot of corpus {_write_snapshot()['corpus']!r}")

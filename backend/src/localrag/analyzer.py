@@ -17,6 +17,12 @@ SWEDISH_STOPWORDS = frozenset(["och", "det", "att", "i", "en", "jag", "hon", "so
 _TOKEN = re.compile(r"[a-zåäöéü0-9]+(?:[-:][a-zåäöéü0-9]+)*")
 
 
+def is_keyword_term(token: str) -> bool:
+    """Whether keyword search in the disk store and the corpus database looks for this stem of analyze(): they keep
+    stems of letters and digits only, so "9:6" is left out."""
+    return token.isalnum()
+
+
 @lru_cache(maxsize=1)
 def _stemmer():
     return Stemmer.Stemmer("swedish")
