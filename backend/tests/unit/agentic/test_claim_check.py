@@ -244,8 +244,8 @@ def test_a_failed_check_is_saved_as_failed():
     assert ClaimCheck(status="failed").as_event() == {"status": "failed", "claims": []}
 
 
-@pytest.mark.parametrize("probability, verdict", [(0.5, "supported"), (0.49, "unsupported")])
-def test_a_claim_counts_as_supported_from_an_even_chance(jev, probability, verdict):
+@pytest.mark.parametrize("probability, verdict", [(0.65, "supported"), (0.64, "unsupported")])
+def test_a_claim_counts_as_supported_from_the_live_threshold(jev, probability, verdict):
     jev(supported={HOUSE: probability})
     assert check(f"{HOUSE} [c:{A}].").claims[0].verdict == verdict
 
@@ -326,9 +326,9 @@ def test_the_claims_are_checked_on_the_users_own_key(jev, monkeypatch):
     fake = jev(supported={HOUSE: 0.9})
     keys = []
 
-    def asking(state, questions, timeout_s=20.0):
+    def asking(state, questions, *, model, timeout_s=20.0):
         keys.append(llm.openrouter_api_key())
-        return fake(state, questions, timeout_s)
+        return fake(state, questions, model=model, timeout_s=timeout_s)
 
     monkeypatch.setattr(claim_check, "ask_decision_model", asking)
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-shared")
@@ -361,11 +361,39 @@ def test_the_support_threshold_also_sets_when_the_place_backs_an_uncited_sentenc
 
 
 def test_the_support_threshold_leaves_when_a_sentence_needs_a_source_unchanged(jev):
-    """With supported_at lowered, an uncited sentence Jev says needs a source below the live 0.5 is still not
+    """With supported_at lowered, an uncited sentence Jev says needs a source below the live 0.25 is still not
     flagged: the threshold sets when sources back a claim, not when a sentence needs one."""
-    jev(needs_source={FEE: 0.4})
+    jev(needs_source={FEE: 0.2})
     result = check(f"{HOUSE} [c:{A}]. {FEE}.", options=CheckOptions(supported_at=0.3))
     assert verdicts(result).get(FEE) != "uncited"
+
+
+def test_a_lower_needs_source_threshold_flags_an_uncited_sentence_the_live_one_leaves(jev):
+    """With needs_source_at lowered to 0.1, an uncited sentence Jev says needs a source at 0.2 is flagged uncited."""
+    jev(supported={HOUSE: 0.9}, needs_source={FEE: 0.2})
+    result = check(f"{HOUSE} [c:{A}]. {FEE}.", options=CheckOptions(needs_source_at=0.1))
+    assert verdicts(result).get(FEE) == "uncited"
+
+
+def test_a_higher_needs_source_threshold_leaves_an_uncited_sentence_unflagged(jev):
+    """With needs_source_at raised to 0.7, an uncited sentence Jev says needs a source at 0.6 is not flagged."""
+    jev(supported={HOUSE: 0.9}, needs_source={FEE: 0.6})
+    result = check(f"{HOUSE} [c:{A}]. {FEE}.", options=CheckOptions(needs_source_at=0.7))
+    assert verdicts(result) == {HOUSE: "supported"}
+
+
+def test_every_call_of_a_check_asks_the_decision_model_its_options_name(jev):
+    """Each decision model call of a check, cited claims and uncited sentences alike, asks CheckOptions.model."""
+    fake = jev(supported={HOUSE: 0.9})
+    check(f"{HOUSE} [c:{A}]. {FEE}.", options=CheckOptions(model="m/beta"))
+    assert set(fake.models) == {"m/beta"}
+
+
+def test_the_chats_check_asks_the_default_decision_model(jev):
+    """A check given no options, as the chat runs it, asks the model CheckOptions defaults to."""
+    fake = jev(supported={HOUSE: 0.9})
+    check(f"{HOUSE} [c:{A}]. {FEE}.")
+    assert set(fake.models) == {CheckOptions().model}
 
 
 def test_a_cited_hedge_is_skipped_when_hedges_are_skipped(jev):
