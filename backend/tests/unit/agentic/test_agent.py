@@ -136,8 +136,30 @@ def test_the_agent_is_not_told_users_ask_in_english(instructions):
     assert "ask in English" not in instructions
 
 
-def test_the_agent_names_the_swedish_headings(instructions):
-    assert "**Bedömning:**" in instructions
+def test_the_answer_format_lists_no_swedish_headings():
+    """#142: Swedish headings beside the English ones led English answers to open in Swedish ("Answer: Bedömning:")."""
+    for swedish in ("Bedömning", "Svar:", "Osäkerheter", "Genomförbart", "Frågor till dig"):
+        assert swedish not in agent.ANSWER_FORMAT
+
+
+def test_the_headings_are_written_in_the_answer_language():
+    rules = flat(agent.ANSWER_FORMAT)
+    assert "write each of them in the answer language" in rules
+    assert "every heading, verdict line and sentence in that one language" in rules
+
+
+def test_a_heading_is_never_followed_by_a_second_one():
+    rules = flat(agent.ANSWER_FORMAT)
+    assert "Each heading stands alone at the start of its line, never followed by a second heading" in rules
+
+
+def test_a_verdict_line_in_another_mode_stands_on_its_own_line():
+    assert "as the first line of the answer, on its own, with the mode's first heading on the next line" in flat(
+        agent.ANSWER_FORMAT)
+
+
+def test_the_answer_reminder_keeps_headings_in_the_answer_language():
+    assert "Headings, any verdict line and every sentence are in that one language" in agent.ANSWER_LANGUAGE_REMINDER
 
 
 def test_the_agent_carries_the_glossary(instructions):

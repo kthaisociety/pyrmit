@@ -14,10 +14,11 @@ HOPSCOTCH_BASE_URL = "https://api.hopscotchlabs.ai/v1"
 HOPSCOTCH_OPENAI_PROVIDER = "openai-main"
 _CHAT_PROVIDERS = {"openai", "gateway", "openrouter", "hopscotch"}
 # The decision model (TypeSafe Jev): answers fixed questions with probabilities instead of writing text, through
-# OpenRouter's System One endpoint with the OpenRouter key. DECISION_MODEL overrides the model id.
+# OpenRouter's System One endpoint with the OpenRouter key. The model to ask is the caller's (CheckOptions.model, #150).
 SYSTEM_ONE_URL = f"{OPENROUTER_BASE_URL}/systemone"
 DEFAULT_DECISION_MODEL = "typesafe/jev-1.14"
 DECISION_TIMEOUT_S = 10.0  # one decision model call; Jev answers in about half a second
+_ERROR_CHARS = 500  # of a refused call's body kept in its error
 _DECISION_RETRY_STATUS = {429, 500, 502, 503, 504, 529}  # answered once more: rate limit or an overloaded server
 
 
@@ -171,24 +172,34 @@ def get_openai_client() -> OpenAI:
     return OpenAI(api_key=api_key, base_url=base_url, timeout=float(os.getenv("LLM_TIMEOUT_S", "180")), max_retries=1)
 
 
-def decision_model() -> str:
-    """The decision model's id: DECISION_MODEL, else DEFAULT_DECISION_MODEL."""
-    return os.getenv("DECISION_MODEL", "").strip() or DEFAULT_DECISION_MODEL
-
-
-def ask_decision_model(state: Any, questions: dict[str, dict],
+def ask_decision_model(state: Any, questions: dict[str, dict], *, model: str,
                        timeout_s: float = DECISION_TIMEOUT_S) -> dict[str, dict]:
-    """Ask the decision model `questions` about `state` (System One format: a question's `instructions` name state
-    fields in backticks; types "noul" (yes/no), "choice" and "score") and return its answers by question name, e.g.
-    {"supported": {"type": "noul", "noul": 0.87}}. A rate limit or server error (429, 5xx) is asked once more.
-    Runs on the user's own key inside openrouter_key(), else the shared one. Raises RuntimeError without an OpenRouter
-    key and httpx.HTTPError when the call fails or takes longer than `timeout_s`."""
+    """Ask the decision model `model` (an OpenRouter System One model id, e.g. DEFAULT_DECISION_MODEL) `questions`
+    about `state` (System One format: a question's `instructions` name state fields in backticks; types "noul"
+    (yes/no), "choice" and "score") and return its answers by question name, e.g.
+    {"supported": {"type": "noul", "noul": 0.87}}. `model` is sent as given: no environment variable overrides it
+    (#150; the claim check takes it from CheckOptions.model). A rate limit or server error (429, 5xx) is asked once
+    more. Runs on the user's own key inside openrouter_key(), else the shared one. Raises RuntimeError without an
+    OpenRouter key and httpx.HTTPError when the call fails (a model the provider does not serve included: its error
+    text kept in the exception) or takes longer than `timeout_s`."""
     key = openrouter_api_key()
     if not key:
         raise RuntimeError("OPENROUTER_API_KEY is required for the decision model")
-    body = {"model": decision_model(), "state": state, "questions": questions}
+    body = {"model": model, "state": state, "questions": questions}
     response = httpx.post(SYSTEM_ONE_URL, json=body, headers={"Authorization": f"Bearer {key}"}, timeout=timeout_s)
     if response.status_code in _DECISION_RETRY_STATUS:
         response = httpx.post(SYSTEM_ONE_URL, json=body, headers={"Authorization": f"Bearer {key}"}, timeout=timeout_s)
-    response.raise_for_status()
+    try:
+        response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        raise httpx.HTTPStatusError(f"{exc}: {_provider_error(response)}", request=exc.request,
+                                    response=exc.response) from exc
     return response.json()["answers"]
+
+
+def _provider_error(response: httpx.Response) -> str:
+    """The provider's own error text of a refused call: OpenRouter's error message, else the start of the body."""
+    try:
+        return str(response.json()["error"]["message"])
+    except (ValueError, KeyError, TypeError):
+        return response.text[:_ERROR_CHARS]
