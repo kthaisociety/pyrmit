@@ -1,5 +1,5 @@
 {
- "built": "2026-12-10T12:23:05",
+ "built": "2026-12-10T15:31:17",
  "kommun": {
   "code": "0380",
   "name": "Uppsala"
@@ -18,7 +18,7 @@
    "uppsala-modes-20261201-214339.json",
    "uppsala-modes-20261201-215726-single.json",
    "place-answers-20261201-213935-uppsala-study.json",
-   "place-answers-20261201-224801-locate-place.json"
+   "place-answers-20261210-151236-locate-place.json"
   ]
  },
  "cost": {
@@ -1084,32 +1084,32 @@
   }
  },
  "locate": {
-  "date": "2026-12-01T22:48:01+01:00",
+  "date": "2026-12-10T15:12:36+01:00",
   "judge": "xiaomi/mimo-v2.6-flash",
   "answers": 50,
   "cases": 15,
-  "spent": 0.3074,
+  "spent": 0.3368,
   "conditions": {
    "address": {
     "answers": 30,
     "errors": 0,
     "points": 0.768,
-    "facts": 0.818,
-    "wrong_place": 0.067,
-    "unsupported": 0.9,
+    "facts": 0.799,
+    "wrong_place": 0.033,
+    "unsupported": 0.433,
     "asks": 0.0,
     "asks_ok": 0.0,
     "offers_pin": 0.0,
-    "seconds": 41.16,
-    "first_token_s": 34.73,
+    "seconds": 51.283,
+    "first_token_s": 44.91,
     "cost": 0.009,
-    "tool_calls": 17.767,
-    "searches": 6.833,
-    "claims": 229,
+    "tool_calls": 19.667,
+    "searches": 8.033,
+    "claims": 206,
     "claim_checks_failed": 0,
-    "claim_support": 0.424,
-    "claim_unsupported": 0.463,
-    "claim_uncited": 0.114
+    "claim_support": 0.704,
+    "claim_unsupported": 0.238,
+    "claim_uncited": 0.058
    },
    "vague": {
     "answers": 10,
@@ -1121,16 +1121,16 @@
     "asks": 0.8,
     "asks_ok": 0.8,
     "offers_pin": 0.1,
-    "seconds": 5.86,
-    "first_token_s": 18.05,
+    "seconds": 7.34,
+    "first_token_s": 23.6,
     "cost": 0.001,
-    "tool_calls": 2.0,
+    "tool_calls": 2.7,
     "searches": 0.8,
-    "claims": 13,
+    "claims": 15,
     "claim_checks_failed": 0,
-    "claim_support": 0.385,
-    "claim_unsupported": 0.385,
-    "claim_uncited": 0.231
+    "claim_support": 0.733,
+    "claim_unsupported": 0.133,
+    "claim_uncited": 0.133
    },
    "conflict": {
     "answers": 10,
@@ -1142,7 +1142,7 @@
     "asks": 1.0,
     "asks_ok": 1.0,
     "offers_pin": 0.0,
-    "seconds": 1.38,
+    "seconds": 1.63,
     "first_token_s": null,
     "cost": 0.0,
     "tool_calls": 0.0,
@@ -1157,18 +1157,18 @@
   "claims": {
    "address": {
     "answers": 30,
-    "claims": 229,
-    "supported": 0.424,
-    "unsupported": 0.463,
-    "uncited": 0.114,
+    "claims": 206,
+    "supported": 0.704,
+    "unsupported": 0.238,
+    "uncited": 0.058,
     "failed": 0
    },
    "vague": {
     "answers": 10,
-    "claims": 13,
-    "supported": 0.385,
-    "unsupported": 0.385,
-    "uncited": 0.231,
+    "claims": 15,
+    "supported": 0.733,
+    "unsupported": 0.133,
+    "uncited": 0.133,
     "failed": 0
    },
    "conflict": {
@@ -5423,7 +5423,7 @@
   {
    "figure": "41 % → 77 %",
    "title": "Looking up a typed address closes most of the gap",
-   "text": "The new locate_place tool finds a typed address in Uppsala's register and loads its place card, as a pin would: place facts named went from 10 % to 82 %. The agent used it on all 30 address questions."
+   "text": "The new locate_place tool finds a typed address in Uppsala's register and loads its place card, as a pin would: place facts named went from 10 % to 80 %, and 70 % of the claims are backed by their sources (73 % with a pin). The agent used it on all 30 address questions."
   },
   {
    "figure": "8 / 10 · 10 / 10",

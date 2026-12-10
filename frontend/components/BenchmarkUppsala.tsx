@@ -269,7 +269,7 @@ function PinPlace({ study }: { study: UppsalaStudy }) {
     { key: 'address', label: CONDITION_LABEL.address, s: pins.conditions.address, claims: pins.claims.address?.supported },
   ];
   if (study.locate?.conditions.address) {
-    rows.push({ key: 'locate', label: 'Address typed, looked up with locate_place', s: study.locate.conditions.address, claims: null });
+    rows.push({ key: 'locate', label: 'Address typed, looked up with locate_place', s: study.locate.conditions.address, claims: study.locate.claims.address?.supported });
   }
   return (
     <table className="w-full text-left text-sm">
@@ -286,7 +286,7 @@ function PinPlace({ study }: { study: UppsalaStudy }) {
             <td className={TD}><Meter value={r.s.points} /></td>
             <td className={TD}><Meter value={r.s.facts} /></td>
             <td className={TD}>{r.s.wrong_place === null ? '–' : r.s.wrong_place.toFixed(2)}</td>
-            <td className={TD} title={r.key === 'locate' ? 'Measured before the place found by locate_place counted as a source; not comparable' : undefined}>{r.key === 'locate' ? '–' : pct(r.claims ?? r.s.claim_support)}</td>
+            <td className={TD}><Meter value={r.claims ?? r.s.claim_support} /></td>
             <td className={TD}>{secs(r.s.seconds)}</td>
           </tr>
         ))}

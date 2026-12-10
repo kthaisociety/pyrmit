@@ -2,7 +2,7 @@
  {"figure": "74 % vs 41 %", "title": "A pin nearly doubles what the answer gets right",
   "text": "Key points covered with the place pinned against only the address typed (15 locked Uppsala places, 2 runs each). Pinned answers name half of the place facts (property, plan, protected areas) and never describe the wrong place."},
  {"figure": "41 % → 77 %", "title": "Looking up a typed address closes most of the gap",
-  "text": "The new locate_place tool finds a typed address in Uppsala's register and loads its place card, as a pin would: place facts named went from 10 % to 82 %. The agent used it on all 30 address questions."},
+  "text": "The new locate_place tool finds a typed address in Uppsala's register and loads its place card, as a pin would: place facts named went from 10 % to 80 %, and 70 % of the claims are backed by their sources (73 % with a pin). The agent used it on all 30 address questions."},
  {"figure": "8 / 10 · 10 / 10", "title": "It asks back when it should, and only then",
   "text": "With no place named it asks which one in 8 of 10 answers; when the pin and the question name different places, in 10 of 10. General questions with a pin are answered generally (16 of 16)."},
  {"figure": "+8 pts", "title": "The modes are recognised; the answer format is what matters",

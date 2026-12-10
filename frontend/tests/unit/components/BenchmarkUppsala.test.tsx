@@ -55,7 +55,8 @@ const STUDY: UppsalaStudy = {
     claims: { vague: { answers: 0, claims: 0, supported: null, unsupported: null, uncited: null, failed: 0 } },
   },
   locate: {
-    answers: 30, cases: 15, judge: 'xiaomi/mimo-v2.6-flash', claims: {},
+    answers: 30, cases: 15, judge: 'xiaomi/mimo-v2.6-flash',
+    claims: { address: { answers: 30, claims: 206, supported: 0.7, unsupported: 0.24, uncited: 0.06, failed: 0 } },
     conditions: { address: { answers: 30, errors: 0, points: 0.77, facts: 0.82, wrong_place: 0.07, unsupported: 0.3, asks: 0, asks_ok: 0, offers_pin: 0, seconds: 41, cost: 0.009 } },
   },
   claim_check: {
@@ -111,6 +112,7 @@ describe('BenchmarkUppsala', () => {
     expect(typed).toHaveTextContent('41 %');
     const located = within(pins).getAllByRole('row').find((row) => row.textContent?.startsWith('Address typed, looked up'));
     expect(located).toHaveTextContent('82 %'); // place facts named once the address is looked up
+    expect(located).toHaveTextContent('70 %'); // claims backed, the place found counting as a source
     expect(within(pins).getByText('asks which place')).toBeInTheDocument();
     const claims = screen.getByRole('region', { name: 'Claim check' });
     expect(claims).toHaveTextContent('agree on 85 %');
