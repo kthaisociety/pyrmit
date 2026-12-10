@@ -153,8 +153,8 @@ def test_a_heading_is_never_followed_by_a_second_one():
     assert "Each heading stands alone at the start of its line, never followed by a second heading" in rules
 
 
-def test_a_verdict_line_in_another_mode_stands_on_its_own_line():
-    assert "as the first line of the answer, on its own, with the mode's first heading on the next line" in flat(
+def test_a_verdict_line_stands_on_its_own_line():
+    assert "It is the first line of the answer, on its own, with **Answer:** on the next line" in flat(
         agent.ANSWER_FORMAT)
 
 

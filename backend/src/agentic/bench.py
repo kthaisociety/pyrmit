@@ -54,7 +54,7 @@ from agentic.agent import (
     _add_usage,
     run_agent,
 )
-from agentic.claim_check import check_claims
+from agentic.claim_check import CheckOptions, check_claims
 from agentic.health import health_lines
 from agentic.run import build_tools
 from agentic.tools import resolve_cited
@@ -292,12 +292,16 @@ def mode_ok(case: dict, mode: str | None) -> bool:
     return mode in (case.get("modes") or [case.get("task", "verdict")])
 
 
-def grade_answer(case: dict, answer: str, tools, judge_model: str, seen=()) -> dict:
+def grade_answer(case: dict, answer: str, tools, judge_model: str, seen=(), place: str | None = None) -> dict:
     """The task-dependent scores of one answer (LLM judge + string matching), as stored in a result row.
 
     Every row also carries `lang` (the case's language), `language_ok` (answer_language_ok) and `quotes_ok`
-    (quotes_verbatim against the text of the chunks the answer cites)."""
-    grade = judge(case, answer, judge_model, cited_sources(answer, tools, seen))
+    (quotes_verbatim against the text of the chunks the answer cites). `place` is the pinned place's registry data as
+    the agent got it: the judge sees it beside the cited sources, as the claim check does (claim_support)."""
+    sources = cited_sources(answer, tools, seen)
+    if place:
+        sources = f"Pinned place data the assistant was given:\n{place}\n\n{sources}"
+    grade = judge(case, answer, judge_model, sources)
     scores = grade.get("points") or []
     scores = (list(scores) + [0] * len(case["key_points"]))[:len(case["key_points"])]  # judge returned too few / many
     row = {
@@ -330,6 +334,11 @@ def grade_answer(case: dict, answer: str, tools, judge_model: str, seen=()) -> d
 CLAIM_VERDICTS = ("supported", "unsupported", "uncited")
 
 
+# The claim check's options for this process's runs (agentic.uppsala_study sets another decision model); None = the
+# live check, as the chat runs it
+CLAIM_OPTIONS: CheckOptions | None = None
+
+
 def claim_support(run: AgentRun, tools, place: str | None = None) -> dict:
     """The live claim check (agentic.claim_check.check_claims, as the chat runs it) on an agent run's answer, as stored
     in a result row:
@@ -343,12 +352,15 @@ def claim_support(run: AgentRun, tools, place: str | None = None) -> dict:
 
     A cited id the agent shortened is resolved against the chunks it read. `place` is the pinned place's registry data
     as the agent got it (place.context.place_context), which counts as a source of every claim; None when nothing is
-    pinned, as in agentic.bench's own runs."""
+    pinned, as in agentic.bench's own runs. Without a pin, the place the agent found for a typed address
+    (`run.located_place`) counts the same way, as in the chat."""
     row = {"claim_check": None, "claims_checked": None, "claim_support": None, "claim_list": None,
            **{f"claims_{verdict}": None for verdict in CLAIM_VERDICTS}}
     if not run.answer or run.mode == OFF_TOPIC:
         return row
-    check = check_claims(run.answer, lambda chunk_id: resolve_cited(tools.get_chunk, chunk_id, run.seen_chunks), place)
+    place = place or run.located_place
+    check = check_claims(run.answer, lambda chunk_id: resolve_cited(tools.get_chunk, chunk_id, run.seen_chunks), place,
+                         options=CLAIM_OPTIONS)
     row["claim_check"] = check.status
     if check.status != "checked":
         return row

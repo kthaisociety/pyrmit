@@ -241,6 +241,8 @@ class AnswerBench:
                    facts=len(case.get("facts") or []))
         row["facts_share"] = (len(row["facts_named"]) / row["facts"] if row["facts_named"] is not None and row["facts"]
                               else None)
+        # The place the agent found for a typed address (locate_place) is shown data too, for the judge and the check
+        place_text = place_text or getattr(run, "located_place", None)
         row["seen"], row["place_text"] = list(run.seen_chunks), place_text
         if self._claim_support:
             row.update(self._claim_support(run, tools, place_text))

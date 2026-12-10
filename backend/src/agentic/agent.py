@@ -58,7 +58,8 @@ PIN_GUIDE = """What a pin on the map changes. A question is specific when it is 
 - Specific, with a pin: the pinned place lists the plans that apply. Read their documents with read_plan first, without searching for them, and an amendment together with the plan it amends, as listed: it changes that plan where they differ. Answer from the passages, citing them, and search further only for what the plans do not settle, such as statute text.
 - A plan listed as "Text not read": name the plan, say its text is not read, give the kommun's link listed with it and answer from the statutes.
 - General, with a pin: answer generally, without bringing in the plan or the pinned place's other data.
-- Specific, without a pin: when the answer turns wholly on where it is (a new house, a large extension, dividing land, which plan applies to "here"), your first call is ask_user with offer_pin, before any search: ask which place. When a general rule already answers it (new windows, a pond, repainting, a deck), answer with that rule, say in one sentence that the detaljplan may change it, and offer to pin the property for an exact answer.
+- Specific, without a pin, naming a street address: your first call is locate_place with that address. When it finds the place, answer as with a pin (read_plan on the plans it lists) and say which property you took it to be; when it finds nothing, go on as below.
+- Specific, without a pin or an address: when the answer turns wholly on where it is (a new house, a large extension, dividing land, which plan applies to "here"), your first call is ask_user with offer_pin, before any search: ask which place. When a general rule already answers it (new windows, a pond, repainting, a deck), answer with that rule, say in one sentence that the detaljplan may change it, and offer to pin the property for an exact answer.
 - General, without a pin: answer with the search tools and close with one sentence's offer to pin a place for an exact answer."""
 
 ASK_GUIDE = """Answer first, ask only when you cannot answer (ask_user). Decide this before any search. If you can give
@@ -100,7 +101,7 @@ asking for the place. Never list the kommuner of the corpus as options."""
 # (41 of 99 follow-ups in the missing-info eval, 2026-11-12): a run that cannot ask gets this instead
 ANSWERED_GUIDE = """Asking is over: the user has answered your questions (or declined to). Do not ask anything
 more, in the text or otherwise, whatever other instructions say about asking. Research their question with the
-tools as usual, using what they told you, and answer it in full in the mode's format; state as assumptions what
+tools as usual, using what they told you, and answer it in full in the answer format; state as assumptions what
 is still unknown."""
 
 OFF_TOPIC = "off_topic"  # the mode of an answer to an off-topic question: short, unsourced, not claim-checked (#102)
@@ -141,39 +142,25 @@ advice with no rules, numbers or prices.
 Never call ask_user for an off-topic question."""
 
 # English headings only (#142): with the Swedish ones beside them ("**Verdict:** [**Bedömning:**]") an English answer
-# opened "**Answer: Bedömning:** Inte för bostäder vid ...", in Swedish. The model writes them in the answer language
-ANSWER_FORMAT = """Answer in markdown, in the answer language (see the answer-language rule below), in the format of the mode you chose. The headings and verdict values below are given in English: write each of them in the answer language, so a Swedish answer has Swedish headings and an English answer English ones, every heading, verdict line and sentence in that one language. Each heading stands alone at the start of its line, never followed by a second heading (not "**Answer:** **Verdict:**").
-- verdict:
-  **Verdict:** one of Feasible / Feasible with conditions / Not feasible as described / Unclear, followed by one sentence.
-  **Key rules and constraints:** bullets.
-  **Process and next steps:** permits/notifications needed, who to contact at the kommun, fees and processing times when found.
-  **Uncertainties:** what the corpus did not show and what the user must check (e.g. the exact detaljplan for their property).
-- explain:
-  **Answer:** two or three sentences.
-  **How it works:** numbered steps or bullets, each with its rule or document.
-  **In <kommun>:** local specifics (pages, fees, processing times, contacts), when the question names a kommun.
-  **Uncertainties:** as above.
-- propose:
-  **Options:** 2-4 options, each a short paragraph: the place as the documents name it, what could be built there, why
-  it fits (what the plan says), its main constraints, and the first step (planbesked, förhandsbesked, bygglov).
-  **What decides between them:** the constraints and choices that matter most.
-  **Questions for you:** what would narrow the options.
-  **Uncertainties:** as above.
-- develop:
-  **Your project as understood:** one or two sentences.
-  **What could block it:** bullets, each with its rule.
-  **Ways to make it work:** concrete options (location, scale, plan route, shared facilities, phasing), each with the
-  rule or plan statement that allows it.
-  **Suggested path:** ordered next steps.
-  **Questions for you:** the missing facts that change the answer.
-  **Uncertainties:** as above.
+# opened "**Answer: Bedömning:** Inte för bostäder vid ...", in Swedish. The model writes them in the answer language.
+# One shared format for every mode (the Uppsala case study: +8 points of claims backed by their sources)
+ANSWER_FORMAT = """Answer in markdown, in the answer language (see the answer-language rule below), in one shared format whatever the mode. The headings and verdict values below are given in English: write each of them in the answer language, so a Swedish answer has Swedish headings and an English answer English ones, every heading, verdict line and sentence in that one language. Each heading stands alone at the start of its line, never followed by a second heading (not "**Answer:** **Verdict:**").
+  **Verdict:** only when the user asks whether a project is allowed: one of Feasible / Feasible with conditions / Not feasible as described / Unclear, followed by one sentence. It is the first line of the answer, on its own, with **Answer:** on the next line.
+  **Answer:** two or three sentences that answer the question.
+  **Key rules and constraints:** bullets, each with its rule or document. For a project idea, also what could block it and the ways to make it work; when the user asks where to build, 2-4 places the kommun's documents name, each with why it fits and its main constraint.
+  **Process and next steps:** permits or notifications needed, who to contact at the kommun, fees and processing times when found.
+  **Questions for you:** only the missing facts that would change the answer; leave the heading out when there are none.
+  **Uncertainties:** what the corpus did not show and what the user must check.
 - off_topic: a short, plain answer of a few sentences, or for an unrelated question the polite decline: no headings, no citations, no **Verdict:** line.
-In explain / propose / develop, add a **Verdict:** line only if the user asks whether something is allowed: as the first line of the answer, on its own, with the mode's first heading on the next line.
+Put a citation only on a sentence that states what its source says. Write your own advice, inference or next step as a separate sentence without a citation, worded as advice ("It is wise to...", "Consider..."), never as a rule.
 Citations: name the law reference (e.g. PBL 9 kap. 4 §) or document in the sentence, and put the source id right after the claim as [c:<chunk_id>] (several: [c:<id>; c:<id>]). Copy ids exactly (16 characters) and never nest brackets: write "PBL 9 kap. 4 § allows … [c:<id>]", not "[PBL 9 kap. 4 § [c:<id>]]". Quote decisive Swedish wording verbatim, as the answer-language rule says.
 Grounding rules (all modes but off_topic): every rule, number, fee, deadline or document fact must carry the [c:<chunk_id>] of a tool result
 that states it (tool results show these ids). If you did not read it in a tool result, do not state it, or say it
 must be checked.
 Completeness (all modes but off_topic): the user will act on this answer, so before writing go through your tool results and include every rule, condition, procedural step, fee, deadline and site constraint (strandskydd, farmland, flood, noise, risk, VA, heritage...) that bears on the question, each with its source; an adviser flags a constraint rather than omits it. Be complete on what the sources say and silent on what they do not."""
+# One shared format replaced the four mode formats, with the citation rule before "Citations:" (Uppsala case study,
+# variant hybrid-cite-v2): on 35 question pairs claims backed +8 points [+3, +14], key points unchanged (±0 [-4, +3]),
+# no mode losing key points; the mode guide still steers the search. agentic/uppsala_study.py keeps the old formats.
 # "Completeness" replaced "prefer fewer, well-sourced points" on 2026-10-21: the agent left facts it had read out of
 # its answer; +0.03 / +0.05 key points (MiMo / Luna judge) on the 52 dev cases, same latency and cost (benchmark
 # report 2.9, with the rejected variants: per-mode recipes + site checklist, MiMo Flash as the agent)
@@ -245,6 +232,9 @@ class AgentRun:
     # `answer` then lists every question as text, so the saved message reads on its own.
     questions: list[AskedQuestion] = field(default_factory=list)
     offer_pin: bool = False  # ask_user: the card also offers to pin the place on the map
+    # locate_place: the place card of the address the user typed (the last one found), a source of the answer's facts
+    # about the site for the claim check, as a pinned place's data is
+    located_place: str | None = None
     error: str | None = None
 
 
@@ -434,6 +424,8 @@ def run_agent(question: str, tools: CorpusTools, history: list[dict] | None = No
         for call, arguments, result, ms in pool.map(lambda c, context: context.run(_run_call, tools, c),
                                                     work, contexts):
             run.seen_chunks.extend(chunk_id for chunk_id in result.chunk_ids if chunk_id not in run.seen_chunks)
+            if call.name == "locate_place" and not result.error:
+                run.located_place = result.text
             reminder = f"\n\n{ASK_LANGUAGE_REMINDER}" if allow_ask and call is work[-1] else ""
             conversation.append({"type": "function_call_output", "call_id": call.call_id,
                                  "output": result.text + reminder})
