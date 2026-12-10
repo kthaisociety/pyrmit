@@ -5,7 +5,9 @@ import gzip
 from corpus.crawl import (
     _SITE_INDEX,
     fold,
+    is_banner_text,
     link_relevance,
+    main_text,
     off_topic_pdf,
     parse_sitemap,
     robots_parser,
@@ -90,3 +92,27 @@ def test_plan_page_attachments_are_taken():
     for url, anchor in links[:3] + [("https://k.se/download/4/Planbeskrivning-Forskolan.pdf", "Planbeskrivning - Förskolan på norr")]:
         crawler.take_pdf_link(url, anchor, 5, "https://k.se/bygga/bygglov", 2)
     assert taken == ["Planbeskrivning-Forskolan.pdf"]  # not a plan page: no hint, or a negative word ("protokoll")
+
+
+BANNER = ('<div class="js-cookiealert cookiealert" role="region" aria-label="Kakor (cookies)"><p>Kakor på uppsala.se</p>'
+          '<p>Vi använder nödvändiga kakor (cookies) för att webbplatsen ska fungera. Vi skulle vilja sätta lite fler '
+          'kakor för olika funktioner som hjälper dig som användare.</p></div>')
+CONTENT = ("<main><h1>Kullens förskola</h1><p>Aktbeteckning: 0380K-P2024/5</p><p>Skolfastigheter har inkommit med "
+           "begäran om planbesked för att möjliggöra en ny förskola med sex till åtta avdelningar med tillräcklig "
+           "friyta i Flogsta.</p></main>")
+
+
+def test_main_text_leaves_the_cookie_banner_out():
+    text = main_text(f"<html><body>{BANNER}{CONTENT}</body></html>", "https://www.uppsala.se/kullen/")
+    assert "0380K-P2024/5" in text and "Kakor" not in text
+
+
+def test_main_text_keeps_a_page_wrapped_in_an_element_named_after_cookies():
+    long_content = CONTENT.replace("</main>", "<p>" + "Planområdet ligger i Flogsta. " * 100 + "</p></main>")
+    text = main_text(f'<html><body><div class="cookie-consent-open">{long_content}</div></body></html>', "https://a.se/")
+    assert "0380K-P2024/5" in text
+
+
+def test_a_stored_banner_text_is_recognised_and_page_text_is_not():
+    assert is_banner_text("Kakor på uppsala.se\nVi använder nödvändiga kakor (cookies)...")
+    assert not is_banner_text("Kullens förskola\nAktbeteckning: 0380K-P2024/5. Planen gäller kakor? Nej.")

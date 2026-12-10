@@ -29,6 +29,7 @@ import ssl
 import time
 import unicodedata
 from dataclasses import dataclass, field
+from pathlib import Path
 from urllib.parse import unquote, urldefrag, urljoin, urlparse
 from urllib.robotparser import RobotFileParser, RuleLine
 
@@ -45,6 +46,30 @@ from corpus.common import (
 
 # lxml and trafilatura are in the corpus extra, which the server image does not install. The server imports this
 # module (routers.pipeline -> corpus.ocr -> corpus.extract), so they are imported in the functions that use them.
+
+# A cookie banner (class, id or label): trafilatura took Uppsala's "Kakor på uppsala.se" box for the main text of
+# 134 plan pages, whose identical texts were then dropped as duplicates
+_CONSENT = re.compile(r"cookie|consent|kakor|gdpr", re.IGNORECASE)
+_CONSENT_MAX_CHARS = 2000  # a banner is short: a wrapper of the whole page with such a class is kept
+
+
+def main_text(html: str, url: str) -> str:
+    """The page's main text by trafilatura, cookie banners removed first."""
+    import trafilatura  # the corpus extra, see the top of the module
+    from lxml import etree
+    from lxml import html as lxml_html
+
+    try:
+        document = lxml_html.fromstring(html)
+        for element in document.xpath("//body//*[@class or @id or @aria-label]"):
+            label = " ".join(element.get(name, "") for name in ("class", "id", "aria-label"))
+            if _CONSENT.search(label) and len(element.text_content()) <= _CONSENT_MAX_CHARS:
+                element.drop_tree()
+        html = lxml_html.tostring(document, encoding="unicode")
+    except (etree.ParserError, ValueError):
+        pass
+    return trafilatura.extract(html, url=url, include_tables=True, favor_recall=True) or ""
+
 
 # Keyword weights, matched on ASCII-folded, lowercased URL path + link text + title
 _KEYWORDS = {
@@ -415,7 +440,6 @@ class KommunCrawler:
         self.push(url, "pdf", max(score, 1) + page_score // 2, anchor, source, depth)
 
     async def process_page(self, task: Task) -> None:
-        import trafilatura  # the corpus extra, see the top of the module
         from lxml import etree
         from lxml import html as lxml_html
 
@@ -444,7 +468,7 @@ class KommunCrawler:
         keep = content_relevance(urlparse(final_url).path, title) >= KEEP_SCORE
 
         if keep:
-            text = trafilatura.extract(response.text, url=final_url, include_tables=True, favor_recall=True) or ""
+            text = main_text(response.text, final_url)
             digest = hashlib.sha1(" ".join(text.split()).encode()).hexdigest()
             if digest in self.page_hashes:  # the same page under another URL: not stored, not counted
                 self.skipped["duplicate"] += 1
@@ -683,6 +707,42 @@ async def crawl(municipalities: list[dict], args) -> None:
         await asyncio.gather(*(one(kommun) for kommun in municipalities))
 
 
+def is_banner_text(text: str) -> bool:
+    """A stored page text that is a cookie banner, from before main_text removed them."""
+    return len(text) <= _CONSENT_MAX_CHARS and bool(_CONSENT.search(text.lstrip().split("\n", 1)[0]))
+
+
+def refetch_banner_pages(codes: list[str] | None, *, web_dir: Path = WEB_DIR, client: httpx.Client | None = None,
+                         delay: float = 1.0) -> dict:
+    """Fetch again the stored pages whose text is a cookie banner and store their main text (one request a second).
+    Returns {"pages", "fixed", "failed"}; a page whose new text is still under 200 characters keeps the old one."""
+    http = client or httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=60, follow_redirects=True)
+    counts = {"pages": 0, "fixed": 0, "failed": 0}
+    for folder in sorted(web_dir.iterdir()) if web_dir.exists() else []:
+        if codes and folder.name not in codes:
+            continue
+        for path in sorted((folder / "pages").glob("*.json")):
+            page = json.loads(path.read_text(encoding="utf-8"))
+            if not is_banner_text(page.get("text") or ""):
+                continue
+            counts["pages"] += 1
+            time.sleep(delay)
+            try:
+                response = http.get(page["url"])
+                response.raise_for_status()
+            except httpx.HTTPError:
+                counts["failed"] += 1
+                continue
+            text = main_text(response.text, page["url"])
+            if len(text) <= 200 or is_banner_text(text):
+                counts["failed"] += 1
+                continue
+            page.update(text=text, fetched_at=now_utc())
+            path.write_text(json.dumps(page, ensure_ascii=False), encoding="utf-8")
+            counts["fixed"] += 1
+    return counts
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Crawl municipal websites for planning documents")
     parser.add_argument("--codes", nargs="*", help="kommun codes (default: all)")
@@ -697,9 +757,14 @@ def main() -> None:
     parser.add_argument("--revisit", action="store_true",
                         help="only re-read the pages that linked PDFs and add the PDF links a manifest older than "
                              "PDF_LINKS_VERSION lacks (no full crawl)")
+    parser.add_argument("--refetch-banners", action="store_true",
+                        help="only fetch again the stored pages whose text is a cookie banner")
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args()
 
+    if args.refetch_banners:
+        print(refetch_banner_pages(args.codes, delay=args.delay))
+        return
     municipalities = json.loads(MUNICIPALITIES_PATH.read_text(encoding="utf-8"))
     if args.codes:
         municipalities = [m for m in municipalities if m["code"] in set(args.codes)]

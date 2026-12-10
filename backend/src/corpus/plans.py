@@ -8,7 +8,10 @@ so the agent can list a kommun's plans and read a plan's rules as a table (agent
 Rule-based, no LLM:
 - a plan = the detaljplan PDFs of one kommun whose file names reduce to the same key once role words
   (plankarta, planbeskrivning...), dates and versions are removed; PDFs without a usable key take the plan
-  page that links them. Plan pages without PDFs are plans too (often the page holds the description).
+  page that links them. A key found under several pages of the kommun ("foljebrev", "samradsredogorelse") is a
+  document type, not a plan, and takes the page too: Uppsala names its PDFs "plankarta.pdf", "samradlista.pdf"... on
+  each plan page, which merged them into plans of 100+ documents from many plans. Plan pages without PDFs are plans
+  too (often the page holds the description).
 - status from the linking page (gällande / pågående / upphävda) and the documents ("laga kraft 2019-05-02",
   ANTAGANDEHANDLING, GRANSKNINGSHANDLING, SAMRÅDSHANDLING).
 - provisions = lines of the plankarta / planbestämmelser with a Boverket code (e1, f2, h1, B, GATA, +0.0...) or a
@@ -220,6 +223,8 @@ def chunk_for(provision_text: str, chunks: list[tuple[str, str]]) -> str | None:
 
 
 PlanSpec = tuple[str, str, list[dict], dict | None, list[str]]  # kommun code, name, documents, own page, linking pages
+GENERIC_KEY_PAGES = 3  # a file-name key found under this many pages of one kommun names a document type, not a plan
+NAMELESS_SHARE = 0.25  # a page whose PDFs are at least this share nameless is one plan's page
 
 
 def is_plan_document(document: dict) -> bool:
@@ -231,24 +236,39 @@ def plan_groups(documents: list[dict]) -> list[PlanSpec]:
     documents with the same plan IDs as the registry."""
     documents = [d for d in documents if is_plan_document(d)]
     pages = {d["url"]: d for d in documents if d["doc_id"].startswith("page")}
+    pdfs = [d for d in documents if not d["doc_id"].startswith("page")]
+    file_keys = {d["doc_id"]: plan_key(file_stem(d.get("url"))) for d in pdfs}
+    pages_of_key: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for document in pdfs:
+        pages_of_key[(document["kommun_code"], file_keys[document["doc_id"]])].add(document.get("source_page"))
+    # A page whose PDFs are largely nameless ("plankarta.pdf", "planbeskrivning2.pdf") is the page of one plan: the
+    # plan pages of Uppsala (half their PDFs), not the listing pages of many plans (1-7 %: Haparanda, Bjuv)
+    linked, nameless = Counter(d.get("source_page") for d in pdfs), Counter()
+    for document in pdfs:
+        nameless[document.get("source_page")] += len(file_keys[document["doc_id"]]) < 3
+    one_plan = {url for url in pages if linked[url] and nameless[url] / linked[url] >= NAMELESS_SHARE}
     groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
     keys_by_page: dict[str, set[str]] = defaultdict(set)
-    for document in documents:
-        if document["doc_id"].startswith("page"):
-            continue
-        key = plan_key(file_stem(document.get("url")))
+    for document in pdfs:
+        key, source = file_keys[document["doc_id"]], document.get("source_page")
+        spread = pages_of_key[(document["kommun_code"], key)]
         if len(key) < 3:  # "A1-L", "Plankarta": the linking page names the plan
-            source = pages.get(document.get("source_page"))
-            key = "page:" + document["source_page"] if source else "doc:" + document["doc_id"]
+            key = "page:" + source if source in pages else "doc:" + document["doc_id"]
+        elif len(spread) >= GENERIC_KEY_PAGES or (source in one_plan and spread == {source}):
+            # a document type ("foljebrev", "samradsredogorelse"), or a name found only on one plan's page
+            # ("samradlista2"): that page's plan, else a plan of its own
+            key = "page:" + source if source in one_plan else "doc:" + document["doc_id"]
         groups[(document["kommun_code"], key)].append(document)
-        keys_by_page[document.get("source_page")].add(key)
+        keys_by_page[source].add(key)
 
     specs: list[PlanSpec] = []
     for (code, key), docs in groups.items():
         page_urls = [d.get("source_page") for d in docs if d.get("source_page")]
         page = pages.get(max(set(page_urls), key=page_urls.count)) if page_urls else None
-        # A page that links only this plan's documents names it; a listing page of many plans does not
-        own_page = page is not None and keys_by_page[page["url"]] == {key}
+        # A page that links only this plan's documents names it, and so does the page whose nameless PDFs make the
+        # plan; a listing page of many plans does not
+        own_page = page is not None and (keys_by_page[page["url"]] == {key} or (
+            page["url"] in one_plan and key == "page:" + page["url"] and not LISTING_PAGE.search(page["title"] or "")))
         fallback = key if not key.startswith(("page:", "doc:")) else (docs[0]["title"] or key)
         name = page["title"] if own_page else (title_from_text([d.get("text") or "" for d in docs]) or fallback)
         specs.append((code, name, docs, page if own_page else None, page_urls))

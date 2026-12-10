@@ -26,6 +26,7 @@ from urllib.parse import urljoin
 import httpx
 
 from corpus.common import WEB_DIR, stable_id
+from corpus.crawl import main_text
 from place.sources import USER_AGENT
 from place.store import GEO_DIR
 
@@ -83,8 +84,6 @@ def fetch_plan_documents(code: str, *, limit: int | None = None, client: httpx.C
                          web_dir: Path = WEB_DIR, geo_dir: Path = GEO_DIR, delay: float = DELAY_S) -> dict:
     """Fetch the page and PDFs of every plan of kommun `code` not fetched yet (at most `limit` plans), adding them
     to the kommun's crawl manifest. Returns {"plans", "pages", "pdfs", "skipped_pdfs", "errors"}."""
-    import trafilatura
-
     out, mapping_path = web_dir / code, geo_dir / code / "plan_pages.json"
     mapping = json.loads(mapping_path.read_text(encoding="utf-8")) if mapping_path.exists() else {}
     manifest = out / "manifest.jsonl"
@@ -131,7 +130,7 @@ def fetch_plan_documents(code: str, *, limit: int | None = None, client: httpx.C
                 title = " ".join((lxml_html.fromstring(response.text).findtext(".//title") or "").split())
             except ValueError:
                 pass
-            text = trafilatura.extract(response.text, url=page_url, include_tables=True, favor_recall=True) or ""
+            text = main_text(response.text, page_url)
             if page_id not in known:
                 (out / "pages" / f"{page_id}.json").write_text(json.dumps(
                     {"url": page_url, "title": title, "text": text, "score": SCORE}, ensure_ascii=False), encoding="utf-8")
