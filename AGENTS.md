@@ -127,7 +127,9 @@ Note: `docker-compose.yml` still defines a local `db` pgvector container (seeded
 | DELETE | `/api/sessions/{session_id}`       | Delete one chat session                   |
 | PATCH  | `/api/sessions/{session_id}`       | Rename a chat session                     |
 | POST   | `/api/chat`                        | Send message, get response                |
-| POST   | `/api/chat/stream`                 | Send message, stream response (SSE), used by the UI |
+| POST   | `/api/chat/stream`                 | Send message, stream response (SSE), used by the UI. Its first events name the session (`session_id`, new chats) and the saved messages (`message_ids`); a stopped answer ends with `stopped` instead of `done`. `regenerate: true` answers the chat's last question again in place of its last answer (409 when the chat does not end with that question, or its answer is still being generated) (AID-79) |
+| POST   | `/api/chat/messages/{message_id}/stop` | Stop an answer being generated: status `stopping`, then `stopped` with its partial text and trace, seen at the answer's next event (another worker process sees it at its next save). Answers `{id, status}`; an answer already over keeps its status. 404 not an answer in the user's chats (AID-79) |
+| PUT    | `/api/chat/messages/{message_id}/rating` | `{rating: 1 \| -1 \| null}` on a finished answer, saved with it and sent back in the history. 404 not the user's message, 409 a question or an answer still generating or failed (AID-79) |
 | GET    | `/api/history`                     | Message history                           |
 | POST   | `/api/chat/messages/{message_id}/claim-check` | Run again the claim check of an answer whose check could not run; answers with the `claim_check` event data and saves it in place of the failed one. 404 not the user's message, 409 no failed check to run again (#139) |
 | POST   | `/api/chunks/ingest-detaljplan`    | Ingest one detaljplan PDF or Markdown     |
