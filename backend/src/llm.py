@@ -8,12 +8,17 @@ from openai import OpenAI
 
 VERCEL_AI_GATEWAY_BASE_URL = "https://ai-gateway.vercel.sh/v1"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
-_CHAT_PROVIDERS = {"openai", "gateway", "openrouter"}
+# Hopscotch (KTH AI Society has credit there): an OpenAI-compatible router that serves the Responses API. Its model ids
+# name the provider that serves the call, so OpenAI's own models are "openai-main/<model>", not "openai/<model>".
+HOPSCOTCH_BASE_URL = "https://api.hopscotchlabs.ai/v1"
+HOPSCOTCH_OPENAI_PROVIDER = "openai-main"
+_CHAT_PROVIDERS = {"openai", "gateway", "openrouter", "hopscotch"}
 # The decision model (TypeSafe Jev): answers fixed questions with probabilities instead of writing text, through
-# OpenRouter's System One endpoint with the OpenRouter key. DECISION_MODEL overrides the model id.
+# OpenRouter's System One endpoint with the OpenRouter key. The model to ask is the caller's (CheckOptions.model, #150).
 SYSTEM_ONE_URL = f"{OPENROUTER_BASE_URL}/systemone"
 DEFAULT_DECISION_MODEL = "typesafe/jev-1.14"
 DECISION_TIMEOUT_S = 10.0  # one decision model call; Jev answers in about half a second
+_ERROR_CHARS = 500  # of a refused call's body kept in its error
 _DECISION_RETRY_STATUS = {429, 500, 502, 503, 504, 529}  # answered once more: rate limit or an overloaded server
 
 
@@ -60,8 +65,8 @@ def public_error(exc: BaseException) -> str:
 
 
 def redact(text: str) -> str:
-    """`text` without the user's or the shared OpenRouter key."""
-    for key in {_user_openrouter_key.get(), _shared_openrouter_key()}:
+    """`text` without the user's or the shared OpenRouter key, nor the Hopscotch key."""
+    for key in {_user_openrouter_key.get(), _shared_openrouter_key(), _get_hopscotch_key()}:
         if key:
             text = text.replace(key, f"…{key[-4:]}")
     return text
@@ -71,12 +76,16 @@ def _get_ai_gateway_key() -> str:
     return os.getenv("AI_GATEWAY_API_KEY", "").strip()
 
 
+def _get_hopscotch_key() -> str:
+    return os.getenv("HOPSCOTCH_API_KEY", "").strip()
+
+
 def _get_openai_api_key() -> str:
     return os.getenv("OPENAI_API_KEY", "").strip()
 
 
 def chat_provider() -> str:
-    """LLM_PROVIDER (openai | gateway | openrouter); defaults to gateway when AI_GATEWAY_API_KEY is set."""
+    """LLM_PROVIDER (openai | gateway | openrouter | hopscotch); defaults to gateway when AI_GATEWAY_API_KEY is set."""
     provider = os.getenv("LLM_PROVIDER", "").strip().lower()
     if provider:
         if provider not in _CHAT_PROVIDERS:
@@ -91,6 +100,9 @@ def chat_client_settings() -> tuple[str, str | None]:
     if provider == "openrouter":
         # The user's own key when they set one (openrouter_key()), else the shared one
         api_key, base_url, key_name = openrouter_api_key(), OPENROUTER_BASE_URL, "OPENROUTER_API_KEY"
+    elif provider == "hopscotch":
+        api_key, key_name = _get_hopscotch_key(), "HOPSCOTCH_API_KEY"
+        base_url = os.getenv("HOPSCOTCH_BASE_URL", "").strip() or HOPSCOTCH_BASE_URL
     elif provider == "gateway":
         api_key, base_url, key_name = _get_ai_gateway_key(), VERCEL_AI_GATEWAY_BASE_URL, "AI_GATEWAY_API_KEY"
     else:
@@ -109,7 +121,15 @@ def resolve_model_name(model_name: str) -> str:
     if not normalized:
         raise ValueError("Model name cannot be empty")
 
-    if chat_provider() in {"gateway", "openrouter"}:
+    provider = chat_provider()
+    if provider == "hopscotch":
+        # "provider/model" ids, where the provider serves the call: our "openai/..." defaults go to OpenAI's own entry.
+        # A bare id is refused by Hopscotch (400 model_id_not_pinned), so it is pinned to OpenAI too.
+        if normalized.startswith("openai/"):
+            normalized = normalized.split("/", 1)[1]
+        return normalized if "/" in normalized else f"{HOPSCOTCH_OPENAI_PROVIDER}/{normalized}"
+
+    if provider in {"gateway", "openrouter"}:
         # Both route on "vendor/model" ids
         return normalized if "/" in normalized else f"openai/{normalized}"
 
@@ -152,24 +172,34 @@ def get_openai_client() -> OpenAI:
     return OpenAI(api_key=api_key, base_url=base_url, timeout=float(os.getenv("LLM_TIMEOUT_S", "180")), max_retries=1)
 
 
-def decision_model() -> str:
-    """The decision model's id: DECISION_MODEL, else DEFAULT_DECISION_MODEL."""
-    return os.getenv("DECISION_MODEL", "").strip() or DEFAULT_DECISION_MODEL
-
-
-def ask_decision_model(state: Any, questions: dict[str, dict],
+def ask_decision_model(state: Any, questions: dict[str, dict], *, model: str,
                        timeout_s: float = DECISION_TIMEOUT_S) -> dict[str, dict]:
-    """Ask the decision model `questions` about `state` (System One format: a question's `instructions` name state
-    fields in backticks; types "noul" (yes/no), "choice" and "score") and return its answers by question name, e.g.
-    {"supported": {"type": "noul", "noul": 0.87}}. A rate limit or server error (429, 5xx) is asked once more.
-    Runs on the user's own key inside openrouter_key(), else the shared one. Raises RuntimeError without an OpenRouter
-    key and httpx.HTTPError when the call fails or takes longer than `timeout_s`."""
+    """Ask the decision model `model` (an OpenRouter System One model id, e.g. DEFAULT_DECISION_MODEL) `questions`
+    about `state` (System One format: a question's `instructions` name state fields in backticks; types "noul"
+    (yes/no), "choice" and "score") and return its answers by question name, e.g.
+    {"supported": {"type": "noul", "noul": 0.87}}. `model` is sent as given: no environment variable overrides it
+    (#150; the claim check takes it from CheckOptions.model). A rate limit or server error (429, 5xx) is asked once
+    more. Runs on the user's own key inside openrouter_key(), else the shared one. Raises RuntimeError without an
+    OpenRouter key and httpx.HTTPError when the call fails (a model the provider does not serve included: its error
+    text kept in the exception) or takes longer than `timeout_s`."""
     key = openrouter_api_key()
     if not key:
         raise RuntimeError("OPENROUTER_API_KEY is required for the decision model")
-    body = {"model": decision_model(), "state": state, "questions": questions}
+    body = {"model": model, "state": state, "questions": questions}
     response = httpx.post(SYSTEM_ONE_URL, json=body, headers={"Authorization": f"Bearer {key}"}, timeout=timeout_s)
     if response.status_code in _DECISION_RETRY_STATUS:
         response = httpx.post(SYSTEM_ONE_URL, json=body, headers={"Authorization": f"Bearer {key}"}, timeout=timeout_s)
-    response.raise_for_status()
+    try:
+        response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        raise httpx.HTTPStatusError(f"{exc}: {_provider_error(response)}", request=exc.request,
+                                    response=exc.response) from exc
     return response.json()["answers"]
+
+
+def _provider_error(response: httpx.Response) -> str:
+    """The provider's own error text of a refused call: OpenRouter's error message, else the start of the body."""
+    try:
+        return str(response.json()["error"]["message"])
+    except (ValueError, KeyError, TypeError):
+        return response.text[:_ERROR_CHARS]

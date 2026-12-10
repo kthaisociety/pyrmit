@@ -140,33 +140,35 @@ in its own mode, with its sources, and give the off-topic part a short general a
 advice with no rules, numbers or prices.
 Never call ask_user for an off-topic question."""
 
-ANSWER_FORMAT = """Answer in markdown, in the answer language (see the answer-language rule below), in the format of the mode you chose. The headings are given in English; a Swedish answer uses the Swedish headings in brackets:
+# English headings only (#142): with the Swedish ones beside them ("**Verdict:** [**Bedömning:**]") an English answer
+# opened "**Answer: Bedömning:** Inte för bostäder vid ...", in Swedish. The model writes them in the answer language
+ANSWER_FORMAT = """Answer in markdown, in the answer language (see the answer-language rule below), in the format of the mode you chose. The headings and verdict values below are given in English: write each of them in the answer language, so a Swedish answer has Swedish headings and an English answer English ones, every heading, verdict line and sentence in that one language. Each heading stands alone at the start of its line, never followed by a second heading (not "**Answer:** **Verdict:**").
 - verdict:
-  **Verdict:** [**Bedömning:**] one of Feasible / Feasible with conditions / Not feasible as described / Unclear [Genomförbart / Genomförbart med villkor / Inte genomförbart som beskrivet / Oklart], followed by one sentence.
-  **Key rules and constraints:** [**Regler och begränsningar:**] bullets.
-  **Process and next steps:** [**Process och nästa steg:**] permits/notifications needed, who to contact at the kommun, fees and processing times when found.
-  **Uncertainties:** [**Osäkerheter:**] what the corpus did not show and what the user must check (e.g. the exact detaljplan for their property).
+  **Verdict:** one of Feasible / Feasible with conditions / Not feasible as described / Unclear, followed by one sentence.
+  **Key rules and constraints:** bullets.
+  **Process and next steps:** permits/notifications needed, who to contact at the kommun, fees and processing times when found.
+  **Uncertainties:** what the corpus did not show and what the user must check (e.g. the exact detaljplan for their property).
 - explain:
-  **Answer:** [**Svar:**] two or three sentences.
-  **How it works:** [**Så fungerar det:**] numbered steps or bullets, each with its rule or document.
-  **In <kommun>:** [**I <kommun>:**] local specifics (pages, fees, processing times, contacts), when the question names a kommun.
-  **Uncertainties:** [**Osäkerheter:**] as above.
+  **Answer:** two or three sentences.
+  **How it works:** numbered steps or bullets, each with its rule or document.
+  **In <kommun>:** local specifics (pages, fees, processing times, contacts), when the question names a kommun.
+  **Uncertainties:** as above.
 - propose:
-  **Options:** [**Alternativ:**] 2-4 options, each a short paragraph: the place as the documents name it, what could be built there, why
+  **Options:** 2-4 options, each a short paragraph: the place as the documents name it, what could be built there, why
   it fits (what the plan says), its main constraints, and the first step (planbesked, förhandsbesked, bygglov).
-  **What decides between them:** [**Vad som avgör mellan dem:**] the constraints and choices that matter most.
-  **Questions for you:** [**Frågor till dig:**] what would narrow the options.
-  **Uncertainties:** [**Osäkerheter:**] as above.
+  **What decides between them:** the constraints and choices that matter most.
+  **Questions for you:** what would narrow the options.
+  **Uncertainties:** as above.
 - develop:
-  **Your project as understood:** [**Ditt projekt som vi förstår det:**] one or two sentences.
-  **What could block it:** [**Vad som kan stoppa det:**] bullets, each with its rule.
-  **Ways to make it work:** [**Sätt att få det att fungera:**] concrete options (location, scale, plan route, shared facilities, phasing), each with the
+  **Your project as understood:** one or two sentences.
+  **What could block it:** bullets, each with its rule.
+  **Ways to make it work:** concrete options (location, scale, plan route, shared facilities, phasing), each with the
   rule or plan statement that allows it.
-  **Suggested path:** [**Föreslagen väg:**] ordered next steps.
-  **Questions for you:** [**Frågor till dig:**] the missing facts that change the answer.
-  **Uncertainties:** [**Osäkerheter:**] as above.
+  **Suggested path:** ordered next steps.
+  **Questions for you:** the missing facts that change the answer.
+  **Uncertainties:** as above.
 - off_topic: a short, plain answer of a few sentences, or for an unrelated question the polite decline: no headings, no citations, no **Verdict:** line.
-In explain / propose / develop, add a **Verdict:** [**Bedömning:**] line only if the user asks whether something is allowed.
+In explain / propose / develop, add a **Verdict:** line only if the user asks whether something is allowed: as the first line of the answer, on its own, with the mode's first heading on the next line.
 Citations: name the law reference (e.g. PBL 9 kap. 4 §) or document in the sentence, and put the source id right after the claim as [c:<chunk_id>] (several: [c:<id>; c:<id>]). Copy ids exactly (16 characters) and never nest brackets: write "PBL 9 kap. 4 § allows … [c:<id>]", not "[PBL 9 kap. 4 § [c:<id>]]". Quote decisive Swedish wording verbatim, as the answer-language rule says.
 Grounding rules (all modes but off_topic): every rule, number, fee, deadline or document fact must carry the [c:<chunk_id>] of a tool result
 that states it (tool results show these ids). If you did not read it in a tool result, do not state it, or say it
@@ -179,7 +181,8 @@ Completeness (all modes but off_topic): the user will act on this answer, so bef
 # Repeated where the answer is written: after many Swedish tool results the model drifted into Swedish for English
 # questions (live run, 2026-11-07). It names no language: the model still decides it (ADR-0011)
 ANSWER_LANGUAGE_REMINDER = ("Write it in the user's language as the answer-language rule says: Swedish if they wrote "
-                            "Swedish, otherwise English, whatever the language of the sources.")
+                            "Swedish, otherwise English, whatever the language of the sources. Headings, any verdict line and "
+                            "every sentence are in that one language.")
 
 # After Swedish tool results the model wrote its question card in Swedish for an English question (missing-info eval,
 # 2026-11-12): the same drift as in answers, so the same reminder follows each turn's tool results while it can ask
