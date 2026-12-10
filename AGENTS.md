@@ -127,7 +127,9 @@ Note: `docker-compose.yml` still defines a local `db` pgvector container (seeded
 | DELETE | `/api/sessions/{session_id}`       | Delete one chat session                   |
 | PATCH  | `/api/sessions/{session_id}`       | Rename a chat session                     |
 | POST   | `/api/chat`                        | Send message, get response                |
-| POST   | `/api/chat/stream`                 | Send message, stream response (SSE), used by the UI |
+| POST   | `/api/chat/stream`                 | Send message, stream response (SSE), used by the UI. Its first events name the session (`session_id`, new chats) and the saved messages (`message_ids`); a stopped answer ends with `stopped` instead of `done`. `regenerate: true` answers the chat's last question again in place of its last answer (409 when the chat does not end with that question, or its answer is still being generated) (AID-79) |
+| POST   | `/api/chat/messages/{message_id}/stop` | Stop an answer being generated: status `stopping`, then `stopped` with its partial text and trace, seen at the answer's next event (another worker process sees it at its next save). Answers `{id, status}`; an answer already over keeps its status. 404 not an answer in the user's chats (AID-79) |
+| PUT    | `/api/chat/messages/{message_id}/rating` | `{rating: 1 \| -1 \| null}` on a finished answer, saved with it and sent back in the history. 404 not the user's message, 409 a question or an answer still generating or failed (AID-79) |
 | GET    | `/api/history`                     | Message history                           |
 | POST   | `/api/chat/messages/{message_id}/claim-check` | Run again the claim check of an answer whose check could not run; answers with the `claim_check` event data and saves it in place of the failed one. 404 not the user's message, 409 no failed check to run again (#139) |
 | POST   | `/api/chunks/ingest-detaljplan`    | Ingest one detaljplan PDF or Markdown     |
@@ -155,7 +157,7 @@ Note: `docker-compose.yml` still defines a local `db` pgvector container (seeded
 | GET    | `/api/benchmark/run/{job_id}`      | Progress and result of that job (polled) |
 | GET    | `/api/pipeline`                    | Measures of each corpus-building step (crawl coverage, PDF filter errors, OCR benchmark, checks, retrieval eval, plans, tool latency) read from the files the steps write; cached until one changes. Without a corpus: the national snapshot `data/agentic/pipeline-national.json` |
 | GET    | `/api/place/profile?lat=&lon=&language=` | Place profile of a pinned point, its notes and permits in the page language (`sv`/`en`, default `en`, ADR-0013): property (live), plans with their documents, zones, plans in progress, inside / outside detaljplan (no model call, ADR-0003) |
-| GET    | `/api/place/coverage`              | Every kommun with a snapshot, pilot or plan-layer (code, name, bbox, fetch date), for the map's first view |
+| GET    | `/api/place/coverage`              | Every kommun with a snapshot, pilot or plan-layer (code, name, bbox, fetch date); the map no longer reads it, it opens straight on central Uppsala (`PlacePanel.FIRST_VIEW`, set before its first frame) |
 | GET    | `/api/place/review/coverage`       | Every registry kommun and snapshot as a GeoJSON outline: covered, polygons, matched, fetch date, why not (review mode) |
 | GET    | `/api/place/review/plans?bbox=`    | The plan polygons in a box of at most 2° by 1°, at most 4,000, with their match level and `truncated`; 422 for a wider or malformed box (ADR-0008) |
 | GET    | `/api/place/search?q=`             | Address / place search for the map (the pilot kommun's address register, else Nominatim at 1 request/s); 503 when Nominatim is down |
@@ -241,7 +243,7 @@ Backend (`backend/.env`), names as read by the code:
 
 - `DATABASE_URL`
 - `AI_GATEWAY_API_KEY` (if set, model calls go through the Vercel AI Gateway) or `OPENAI_API_KEY`
-- `LLM_PROVIDER` (openai | gateway | openrouter, with `OPENROUTER_API_KEY` or `OPENROUTER_KEY`), `LLM_MODEL` -- optional chat override (`backend/src/llm.py`)
+- `LLM_PROVIDER` (openai | gateway | openrouter, with `OPENROUTER_API_KEY` or `OPENROUTER_KEY` | hopscotch, with `HOPSCOTCH_API_KEY` and optional `HOPSCOTCH_BASE_URL`), `LLM_MODEL` -- optional chat override (`backend/src/llm.py`). Hopscotch model ids name the provider that serves the call: `openai/<model>` becomes `openai-main/<model>`; take other ids from its `GET /v1/models`. The decision model (Jev) stays on OpenRouter
 - `API_KEY_ENCRYPTION_KEY` -- Fernet key (`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`) that encrypts users' own OpenRouter keys (`backend/src/user_keys.py`, #108). Unset: users can't store a key and the shared `OPENROUTER_API_KEY` pays for everything. Comma-separated to rotate (the first encrypts, all decrypt); losing it makes stored keys unreadable (they count as no key)
 - `LLM_TIMEOUT_S` (default 180) -- max wait per API response or stream chunk, one retry
 - `LLM_REASONING_EFFORT` (answers), `LLM_REWRITE_REASONING_EFFORT` (query rewrite, default low)
@@ -365,7 +367,7 @@ Frontend (`frontend/.env`):
   `PlaceCard` (iOS-style grouped sections with icon tiles; "None found" vs "could not be reached"), `PlaceSearch`
   (floating search, Enter only; a match becomes a grey proposed pin with "Pin here"), `PlaceChip` (the chat's pinned
   place above the input), `glass.ts` (the shared glass style); `frontend/lib/place.ts` -- types
-  and `fetchPlaceProfile` / `fetchPlaceCoverage`
+  and `fetchPlaceProfile`
 - `frontend/components/BenchmarkOverview.tsx` -- the Benchmark tab's first view, "Approaches tested" (#116): one table per study, solutions by benchmark set with the success rate, cost and time per answer, the best result per set in green (ties too), the study's best configuration and the one in use badged, a solution's full measures and source files on click
 - `frontend/components/BenchmarkUppsala.tsx` -- the Benchmark tab "Uppsala case study", in cards like "Approaches tested": headline tiles, the hand-written reading (`uppsala_findings.json`: a figure, a title, two sentences each), the four modes with the mode confusion as a heatmap, the answer formats against the four mode formats (paired difference and interval as a dot and a line), pin vs address vs address looked up with `locate_place`, when asking back is right, the claim check (d1.3 ultra) as one stacked bar against Jev, document coverage (plans in force with documents by decade, guidance topics), and every case grouped by mode with its answers as markdown
 - `frontend/components/BenchmarkBrowser.tsx` -- Benchmark view (sidebar, above Database), opening on "Approaches tested" with "Uppsala case study" and "Case by case" beside it: browse the case sets, a case's
@@ -766,7 +768,10 @@ A specific question a general rule answers (windows, a pond) gets that rule, the
 each turn's tool results so the card stays in the user's language. The chat saves the card as the `choices` pipeline
 event `{questions, offer_pin}` (an open question too) and skips the claim check; `frontend/components/QuestionCard.tsx`
 shows it with an "Other" field per question, one reply message for the whole card, locked once answered (old saved
-`{options}` cards still read). A message typed below an open card is sent with `answer_to_question`, so the agent
+`{options}` cards still read). Its "Pin it on the map" opens the map and waits for a pin: map clicks and "Pin here"
+only move it, the top of the map's place sheet (`PlacePanel`'s `action`) names the place (its coordinates until it is looked up, or when the lookup fails) and
+its Confirm (or Enter outside a text field) sends it as the answer; closing the map ends the wait, sending nothing
+(#151). A message typed below an open card is sent with `answer_to_question`, so the agent
 answers instead of asking again: such a run (`allow_ask=False`) gets `ANSWERED_GUIDE` in place of the asking rule `ASK_GUIDE`, since the rule alone
 made it ask again in plain text.
 Missing-info eval: `python -m agentic.bench --cases-file cases_missing_info.jsonl --explore-effort medium --repeats 2
@@ -908,7 +913,7 @@ address typed, as the chat builds them) graded by `grade_answer` (whose `place` 
 place's data) and put to the claim check; `modes --single-format` is the ablation (mode guide and the four formats
 replaced by one); `modes --variant <name> --set hosted` runs an answer format of `VARIANTS` (`live` = the agent's,
 `modes` = the four old mode formats kept in `MODE_FORMATS`, `single`, `hybrid`, `hybrid-cite`, `hybrid-cite-v2` = what
-went live) on the larger hosted dev set (`hosted_dev_cases`), and `summary` compares every variant with `modes` on the
+went live, its headings in English only since #147) on the larger hosted dev set (`hosted_dev_cases`), and `summary` compares every variant with `modes` on the
 questions both answered (`format_comparison`: paired difference with a bootstrap interval); `jev <files>` reruns the claim check of stored answers with Jev and stores its verdicts per stretch
 (`claim_compare`); `coverage` (free) measures Uppsala in the corpus database: plans in force of the plan layer with
 linked documents / plankarta / text, by decade, and guidance topics by title; `summary --pins <place-answers file> [--locate <place-answers file of a locate_place run>]`

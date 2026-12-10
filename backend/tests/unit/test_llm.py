@@ -297,3 +297,59 @@ def test_a_refused_shared_key_is_not_blamed_on_the_user(openrouter):
         status_code = 401
 
     assert "Settings" not in llm.public_error(Refused("Error code: 401"))
+
+
+# --- Hopscotch (AID-109) -----------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def hopscotch(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "hopscotch")
+    monkeypatch.setenv("HOPSCOTCH_API_KEY", "sk-hopscotch-test")
+    monkeypatch.delenv("HOPSCOTCH_BASE_URL", raising=False)
+
+
+def test_the_chat_model_can_run_through_hopscotch(hopscotch):
+    import llm
+
+    assert llm.chat_client_settings() == ("sk-hopscotch-test", "https://api.hopscotchlabs.ai/v1")
+    assert str(llm.get_openai_client().base_url).rstrip("/") == llm.HOPSCOTCH_BASE_URL
+
+
+def test_hopscotch_keeps_its_key_when_the_user_has_an_openrouter_key(hopscotch):
+    import llm
+
+    with llm.openrouter_key(USER_KEY):
+        assert llm.chat_client_settings()[0] == "sk-hopscotch-test"
+
+
+def test_hopscotch_needs_its_key(hopscotch, monkeypatch):
+    import llm
+
+    monkeypatch.delenv("HOPSCOTCH_API_KEY")
+    with pytest.raises(RuntimeError, match="HOPSCOTCH_API_KEY"):
+        llm.chat_client_settings()
+
+
+def test_hopscotch_base_url_can_be_overridden(hopscotch, monkeypatch):
+    import llm
+
+    monkeypatch.setenv("HOPSCOTCH_BASE_URL", "https://proxy.example/v1")
+    assert llm.chat_client_settings()[1] == "https://proxy.example/v1"
+
+
+@pytest.mark.parametrize(("model", "expected"), [
+    ("openai/gpt-5.4-nano", "openai-main/gpt-5.4-nano"),  # the APP_ENV defaults go to OpenAI's own entry
+    ("gpt-5.4-mini", "openai-main/gpt-5.4-mini"),  # a bare id would be refused (model_id_not_pinned)
+    ("anthropic/claude-sonnet-5", "anthropic/claude-sonnet-5"),
+    ("fireworks/kimi-k3", "fireworks/kimi-k3"),
+])
+def test_hopscotch_model_ids_name_the_serving_provider(hopscotch, model, expected):
+    import llm
+
+    assert llm.resolve_model_name(model) == expected
+
+
+def test_the_hopscotch_key_is_redacted_from_errors(hopscotch):
+    import llm
+
+    assert llm.redact("401 for key sk-hopscotch-test") == "401 for key …test"

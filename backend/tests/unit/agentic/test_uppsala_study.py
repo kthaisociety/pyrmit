@@ -52,10 +52,14 @@ def test_the_hybrid_keeps_the_mode_guide_and_shares_one_format():
     assert "**Key rules and constraints:**" in uppsala_study.VARIANTS["hybrid-cite-v2"]()
 
 
-def test_the_live_format_is_the_shared_format_v2_and_modes_is_the_old_one():
-    """The agent answers in hybrid-cite-v2 since the study; the "modes" variant still runs the four mode formats."""
-    live = agent.SYSTEM_PROMPT.replace("no citations, no **Verdict:** line.", "no citations.")  # kept from the old format
-    assert uppsala_study.VARIANTS["hybrid-cite-v2"]() == live
+def test_the_live_format_is_the_shared_format_with_english_headings_and_modes_is_the_old_one():
+    """The agent answers in the shared format of hybrid-cite-v2 since the study, its headings in English only, written
+    in the answer language (#142); the "modes" variant still runs the four mode formats."""
+    assert "one shared format whatever the mode" in agent.ANSWER_FORMAT and "[**" not in agent.ANSWER_FORMAT
+    for heading in ("**Verdict:**", "**Answer:**", "**Key rules and constraints:**", "**Process and next steps:**",
+                    "**Questions for you:**", "**Uncertainties:**"):
+        assert heading in agent.ANSWER_FORMAT and heading in uppsala_study.SHARED_FORMAT
+    assert uppsala_study.CITE_ONLY_SOURCE.strip() in agent.ANSWER_FORMAT
     old = uppsala_study.VARIANTS["modes"]()
     assert "**Options:**" in old and "**Your project as understood:**" in old
     assert agent.MODES_GUIDE in old and "Grounding rules" in old

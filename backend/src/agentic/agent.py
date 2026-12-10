@@ -141,13 +141,16 @@ in its own mode, with its sources, and give the off-topic part a short general a
 advice with no rules, numbers or prices.
 Never call ask_user for an off-topic question."""
 
-ANSWER_FORMAT = """Answer in markdown, in the answer language (see the answer-language rule below), in one shared format whatever the mode. The headings are given in English; a Swedish answer uses the Swedish headings in brackets:
-  **Verdict:** [**Bedömning:**] only when the user asks whether a project is allowed: one of Feasible / Feasible with conditions / Not feasible as described / Unclear [Genomförbart / Genomförbart med villkor / Inte genomförbart som beskrivet / Oklart], followed by one sentence.
-  **Answer:** [**Svar:**] two or three sentences that answer the question.
-  **Key rules and constraints:** [**Regler och begränsningar:**] bullets, each with its rule or document. For a project idea, also what could block it and the ways to make it work; when the user asks where to build, 2-4 places the kommun's documents name, each with why it fits and its main constraint.
-  **Process and next steps:** [**Process och nästa steg:**] permits or notifications needed, who to contact at the kommun, fees and processing times when found.
-  **Questions for you:** [**Frågor till dig:**] only the missing facts that would change the answer; leave the heading out when there are none.
-  **Uncertainties:** [**Osäkerheter:**] what the corpus did not show and what the user must check.
+# English headings only (#142): with the Swedish ones beside them ("**Verdict:** [**Bedömning:**]") an English answer
+# opened "**Answer: Bedömning:** Inte för bostäder vid ...", in Swedish. The model writes them in the answer language.
+# One shared format for every mode (the Uppsala case study: +8 points of claims backed by their sources)
+ANSWER_FORMAT = """Answer in markdown, in the answer language (see the answer-language rule below), in one shared format whatever the mode. The headings and verdict values below are given in English: write each of them in the answer language, so a Swedish answer has Swedish headings and an English answer English ones, every heading, verdict line and sentence in that one language. Each heading stands alone at the start of its line, never followed by a second heading (not "**Answer:** **Verdict:**").
+  **Verdict:** only when the user asks whether a project is allowed: one of Feasible / Feasible with conditions / Not feasible as described / Unclear, followed by one sentence. It is the first line of the answer, on its own, with **Answer:** on the next line.
+  **Answer:** two or three sentences that answer the question.
+  **Key rules and constraints:** bullets, each with its rule or document. For a project idea, also what could block it and the ways to make it work; when the user asks where to build, 2-4 places the kommun's documents name, each with why it fits and its main constraint.
+  **Process and next steps:** permits or notifications needed, who to contact at the kommun, fees and processing times when found.
+  **Questions for you:** only the missing facts that would change the answer; leave the heading out when there are none.
+  **Uncertainties:** what the corpus did not show and what the user must check.
 - off_topic: a short, plain answer of a few sentences, or for an unrelated question the polite decline: no headings, no citations, no **Verdict:** line.
 Put a citation only on a sentence that states what its source says. Write your own advice, inference or next step as a separate sentence without a citation, worded as advice ("It is wise to...", "Consider..."), never as a rule.
 Citations: name the law reference (e.g. PBL 9 kap. 4 §) or document in the sentence, and put the source id right after the claim as [c:<chunk_id>] (several: [c:<id>; c:<id>]). Copy ids exactly (16 characters) and never nest brackets: write "PBL 9 kap. 4 § allows … [c:<id>]", not "[PBL 9 kap. 4 § [c:<id>]]". Quote decisive Swedish wording verbatim, as the answer-language rule says.
@@ -165,7 +168,8 @@ Completeness (all modes but off_topic): the user will act on this answer, so bef
 # Repeated where the answer is written: after many Swedish tool results the model drifted into Swedish for English
 # questions (live run, 2026-11-07). It names no language: the model still decides it (ADR-0011)
 ANSWER_LANGUAGE_REMINDER = ("Write it in the user's language as the answer-language rule says: Swedish if they wrote "
-                            "Swedish, otherwise English, whatever the language of the sources.")
+                            "Swedish, otherwise English, whatever the language of the sources. Headings, any verdict line and "
+                            "every sentence are in that one language.")
 
 # After Swedish tool results the model wrote its question card in Swedish for an English question (missing-info eval,
 # 2026-11-12): the same drift as in answers, so the same reminder follows each turn's tool results while it can ask
