@@ -844,7 +844,26 @@ first); `list_documents` pages by `offset` (max 100). `view_map_area` on a page 
 in the OCR words (`_ocr_words`, `_label_key`: "5.125" / "5,125" read for "5:125", several words in a row) and lists the
 codes the OCR read in the area; not OCRed yet -> no_data. Disk-store queries on kommun
 chunks filter `kind IN LOCAL_KINDS` (page, pdf) so SQLite uses the (kind, kommun_code) index (`kind != 'law'` scanned
-the table, ~0.7 s per query). Robustness: ids of 8-15 hex characters (the model sometimes truncates) resolve by unique prefix
+the table, ~0.7 s per query). Descriptions and behaviour (#153): each
+description in `TOOL_SCHEMAS` says what the tool needs, what it gives back and what can be cited from it, where it
+stops and how to get the rest. Its numbers and listed values are written from the constants the tool applies (`SNIPPET`,
+`SEARCH_K` / `SEARCH_MAX_K`, `GREP_RESULTS` / `GREP_MAX_RESULTS`, `LIST_PAGE` / `LIST_MAX_PAGE`, `PLANS_PAGE` /
+`PLANS_MAX_PAGE`, `PLAN_DOCUMENTS`, `READ_CHUNKS` / `READ_MAX_CHUNKS`, `READ_LIMIT`, `PLAN_READ_LIMIT`, `SCOPES`,
+`GREP_OUTPUTS`, `PLAN_STATUSES`, `corpus.plans.TOPICS`), so the two cannot drift, and a test checks that a schema and
+its function name the same parameters. `read` and `read_plan` end with the call that continues and never return less
+than one chunk; `list_documents` and `plans` come in pages (`offset`, the next one on the first line); `search` and
+`grep` have no next page and say how to narrow (grep's count stops at `_DiskCorpus.GREP_SCAN_LIMIT`, shown as "or
+more"). A value outside a listed choice (scope, output, status, topic) is refused with the list, 'all' / 'any' meaning
+no filter; a `kommun` the gazetteer does not know is refused by `search` too (it used to search every kommun), and a
+statute search or grep ignores it. `plan_rules` tells a topic without provisions (`not_found`, with the plan's topics)
+from a plan without provisions (`no_data`) and shows no tag for the ~2 % of provisions tied to no chunk;
+`view_pdf_page` and `view_map_area` give the document's first chunk to cite; `find_kommun`, `list_documents` and
+`plans` are lookups with nothing to cite. Every failure and every empty result says what to try; an empty search, grep
+or listing keeps `error` empty (a normal answer for `agentic.health`), and `run_tool` never raises: an unknown tool
+lists the tools, wrong arguments list the parameters. The chat's Process timeline reads the first line of a result
+(`summarizeToolCall` and `TOOL_ERROR` in `Chat.tsx`): keep "N matching chunks", "N documents", "N of M plans",
+"N provisions:" and the error prefixes when changing a message (a topic without provisions opens with the plan's
+header, so that line does not show it as failed). Robustness: ids of 8-15 hex characters (the model sometimes truncates) resolve by unique prefix
 (`CorpusTools.get_chunk` -> `ids_with_prefix`), unknown ids are dropped (no "?"), and groups are split on ";" (commas
 only between ids, so "PBL 9 kap. 3 §, 4 §" stays whole). The frontend turns "[n]" / "[n; m]" into clickable chips
 (`linkCitations` in `Chat.tsx`; mixed or nested groups such as "[1; MB 7 kap. 15 § [2]]" become chips followed by the
