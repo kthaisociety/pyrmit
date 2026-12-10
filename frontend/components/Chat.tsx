@@ -39,7 +39,7 @@ import SourceViewer, { type Citation } from '@/components/SourceViewer';
 import CitedMarkdown, { type ClaimFlag } from '@/components/CitedMarkdown';
 import PlaceChip from '@/components/place/PlaceChip';
 import PlacePanel from '@/components/place/PlacePanel';
-import { placeFromHistory, placeLabel, type Pin } from '@/lib/place';
+import { placeFromHistory, placeLabel, pointLabel, type Pin } from '@/lib/place';
 
 interface Message {
   id?: number;
@@ -927,6 +927,43 @@ function AssistantBubble({
   );
 }
 
+// An element that handles Enter itself: a text field or a button
+function takesEnter(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(target.tagName);
+}
+
+/**
+ * The top of the map's place sheet while the agent's question card waits for a pin (#151): the place the pin will
+ * answer with (`place`, null before a pin is placed) and Confirm, enabled by `canConfirm`.
+ */
+function PinConfirmBar({ place, canConfirm, onConfirm }: {
+  place: string | null; canConfirm: boolean; onConfirm: () => void;
+}) {
+  const { t } = useLanguage();
+  return (
+    <div role="group" aria-label={t('chat.pinBar')} className="space-y-2">
+      <p className="truncate text-[12px] text-zinc-500 dark:text-zinc-400">
+        {place ? (
+          <>
+            {t('chat.pinBar')}:{' '}
+            <span className="font-semibold text-zinc-900 dark:text-zinc-50">{place}</span>
+          </>
+        ) : t('place.clickToPin')}
+      </p>
+      <button
+        type="button"
+        onClick={onConfirm}
+        disabled={!canConfirm}
+        className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-blue-500 text-[15px] font-semibold text-white transition duration-100 hover:bg-blue-600 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-zinc-200 disabled:text-zinc-400 dark:disabled:bg-zinc-700 dark:disabled:text-zinc-500"
+      >
+        <Check size={17} strokeWidth={2.5} aria-hidden />
+        {t('chat.confirmPin')}
+      </button>
+    </div>
+  );
+}
+
 export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
   const { t } = useLanguage();
   const [messages, setMessages] = useState<Message[]>([]);
@@ -939,8 +976,9 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
   // The chat's pinned place: the pin and, once looked up, its label (kept apart so a label never moves the pin)
   const [pin, setPin] = useState<Pin | null>(null);
   const [pinLabel, setPinLabel] = useState<string | null>(null);
-  // "Pin it on the map" was clicked: the pin set after it (not the one already there) answers the agent's question
-  const [awaitingPin, setAwaitingPin] = useState<{ from: Pin | null } | null>(null);
+  // "Pin it on the map" was clicked: the pin set after it (not the one already there) answers the agent's question,
+  // once the user confirms it (#151); `placed` once such a pin is on the map
+  const [awaitingPin, setAwaitingPin] = useState<{ placed: boolean } | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const pendingSessionIdRef = useRef<string | null>(null);
   // Session we just created ourselves: its messages are already in state (with
@@ -985,6 +1023,13 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
   const movePin = (next: Pin) => {
     setPin(next);
     setPinLabel(null);
+    setAwaitingPin((waiting) => waiting && { placed: true });
+  };
+
+  // Closing the map ends the wait for a pin: nothing is sent, the pin stays
+  const closeMap = () => {
+    setMapOpen(false);
+    setAwaitingPin(null);
   };
 
   const loadHistory = (id: string, showLoading: boolean) => {
@@ -1009,6 +1054,7 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
 
   useEffect(() => {
     followLatest();
+    setAwaitingPin(null); // a pin waits to answer its own chat's card only
     if (streamsRef.current.size > 0 && sessionId !== streamSessionRef.current) {
       streamsRef.current.forEach((controller) => controller.abort());
       streamsRef.current.clear();
@@ -1111,16 +1157,28 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
     await send(input, last?.role === 'assistant' && cardOf(last) !== null);
   };
 
-  // The pin set after "Pin it on the map" goes back to the agent as the answer, with the place (once it is named)
+  // The pin placed after "Pin it on the map" goes back to the agent as the answer once the user confirms it, named
+  // by its place, or by its point until (or unless) the place is looked up. A pin confirmed while an answer is on its
+  // way would be lost, so Confirm waits for it.
+  const pinnedPlace = pin ? pinLabel ?? pointLabel(pin) : null;
+  const canConfirmPin = awaitingPin?.placed === true && pinnedPlace !== null && !busy;
+  const confirmPin = () => {
+    if (!canConfirmPin || pinnedPlace === null) return;
+    void send(fill(t('chat.pinnedMessage'), { place: pinnedPlace }), true);
+  };
+  const confirmPinRef = useRef(confirmPin);
+  confirmPinRef.current = confirmPin;
+  // Enter confirms the pin, unless the focus is on something that takes Enter itself
   useEffect(() => {
-    // A pin set while an answer is on its way waits for it: dropping it would lose the answer silently
-    if (!awaitingPin || !pin || !pinLabel || busy) return;
-    const from = awaitingPin.from;
-    if (from && from.lat === pin.lat && from.lon === pin.lon) return;
-    setAwaitingPin(null);
-    void send(fill(t('chat.pinnedMessage'), { place: pinLabel }), true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [awaitingPin, pin, pinLabel, busy]);
+    if (!canConfirmPin) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Enter' || event.isComposing || takesEnter(event.target)) return;
+      event.preventDefault();
+      confirmPinRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [canConfirmPin]);
 
   // `answer`: the message answers the agent's question card (from the card, the chat input, or a pin from its button).
   // `again` (AID-79): ask the last question again in place of the last answer, "regenerate" when that answer was
@@ -1128,6 +1186,7 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
   const send = async (text: string, answer = false, again?: 'regenerate' | 'resend') => {
     const trimmedInput = text.trim();
     if (!trimmedInput || busy) return;
+    if (answer) setAwaitingPin(null); // the card is answered: no pin waits to answer it any more
 
     followLatest();
     const newHistory = again ? messages.slice(0, -1) : [...messages, { role: 'user', content: trimmedInput }];
@@ -1422,7 +1481,7 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
                   onShare={exportConversation}
                   onAnswer={i === lastIdx && !loading ? (answer) => void send(answer, true) : undefined}
                   reply={messages[i + 1]?.role === 'user' ? messages[i + 1].content : undefined}
-                  onPin={() => { setMapOpen(true); setAwaitingPin({ from: pin }); }}
+                  onPin={() => { setMapOpen(true); setAwaitingPin({ placed: false }); }}
                   awaitingPin={awaitingPin !== null && i === lastIdx}
                 />
               )}
@@ -1451,7 +1510,7 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
           <form onSubmit={sendMessage} aria-busy={busy} className="relative shadow-lg rounded-xl">
             <button
               type="button"
-              onClick={() => setMapOpen((open) => !open)}
+              onClick={() => (mapOpen ? closeMap() : setMapOpen(true))}
               aria-label={mapOpen ? t('chat.hideMap') : t('chat.openMap')}
               aria-pressed={mapOpen}
               className={`absolute left-2 top-2 bottom-2 px-2.5 rounded-lg transition-transform duration-100 active:scale-95 flex items-center justify-center ${mapOpen ? 'bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-300' : 'text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-700'}`}
@@ -1496,8 +1555,12 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
       </div>
     </div>
     {mapOpen && (
-      <PlacePanel pin={pin} onPinChange={movePin} onClose={() => setMapOpen(false)}
-                  onProfile={(profile) => setPinLabel(placeLabel(profile))} />
+      <PlacePanel pin={pin} onPinChange={movePin} onClose={closeMap}
+                  onProfile={(profile) => setPinLabel(placeLabel(profile))}
+                  action={awaitingPin && (
+                    <PinConfirmBar place={awaitingPin.placed ? pinnedPlace : null} canConfirm={canConfirmPin}
+                                   onConfirm={confirmPin} />
+                  )} />
     )}
     </div>
   );
