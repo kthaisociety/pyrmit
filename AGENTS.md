@@ -590,10 +590,10 @@ python -m corpus.check            # data checks after a rebuild (exit 1 on an er
   Page text is `crawl.main_text`: trafilatura after removing cookie banners (class / id / label with cookie,
   consent, kakor, translate): until 2026-12-10 it kept "Kakor på uppsala.se" as the text of 134 Uppsala
   plan pages (and Hylte's), dropped as duplicates; `corpus.crawl --refetch-banners` fetches the stored banner pages
-  again (2026-12-10: 188 of 238 in 24 kommuner, all 134 of Uppsala; the 50 others kept their text). Pages lost to the duplicate test are not stored: Hylte (1315) counted 1,223, they need
-  a `--force` crawl. Translation widgets go too (`translate` in the class: Danderyd's "Choose language in the dropdown below", whose
-  1,497 duplicates need a `--force` crawl); a widget is removed when it holds at most 2,000 characters or a quarter
-  of the page (Danderyd's language list: 4.7k).
+  again (2026-12-10: 188 of 238 in 24 kommuner, all 134 of Uppsala; the 50 others kept their text). Translation widgets go too (`translate` in the class: Danderyd's "Choose language in the dropdown
+  below"); a widget is removed when it holds at most 2,000 characters or a quarter of the page (Danderyd's language
+  list: 4.7k). The done line's `skipped.duplicate` counts pages and PDFs together, mostly PDFs: Hylte's 1,223 and
+  Danderyd's 1,497 were identical PDFs, not lost pages (the `--force` crawl of 2026-12-11 kept 136 and 227 pages).
   A page with a negative word that names a plan's purpose (`_PLAN_SUBJECTS`: skola, förskola, idrott, omsorg...) is on
   topic when it also has a plan word (`_PLAN_PAGE`): until 2026-12-10 the plan pages of schools and sports grounds
   were dropped (crawl and `corpus.extract`; 81 stored Uppsala pages, 10 of its 85 plans from the 2020s), news and
