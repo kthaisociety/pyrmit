@@ -309,3 +309,17 @@ def test_buying_a_house_is_not_called_off_topic():
 def test_the_off_topic_part_of_a_mixed_question_states_no_rules():
     """That part is unsourced, so it is worded as general advice with no rules, numbers or prices."""
     assert "general advice with no rules, numbers or prices" in OFF_TOPIC
+
+
+# --- AID-125: earlier answers' work, carried into a follow-up -------------------------------------------------------
+
+def test_the_ids_of_earlier_answers_count_as_seen_evidence(monkeypatch):
+    """Chunk ids an earlier answer cited (its work note) start the run's seen chunks, beside what it reads now."""
+    monkeypatch.setattr(agent, "get_openai_client", lambda: OffTopicClient())
+    run = agent.run_agent("Och på engelska?", tools=None, model="test/model", known=["e" * 16])
+    assert run.seen_chunks == ["e" * 16]
+
+
+def test_the_grounding_rule_accepts_the_ids_of_a_work_note():
+    """The agent may cite again, from an earlier answer's work note, what that answer stated from a source."""
+    assert "work note" in flat(agent.ANSWER_FORMAT)
