@@ -895,7 +895,7 @@ reference in italics) that open
 `#page=N&zoom=scale,left,top&navpanes=0`, passage highlighted; web pages and statutes opened in a new tab with a
 `#:~:text=` fragment that Chrome scrolls to and highlights; scanned PDFs: page from the OCR text, no highlight).
 The page is found by searching the chunk's 6-word phrases in the PDF (chunks store no page numbers).
-The agent branch runs before the rewrite step and returns early. With a map pin (`request.place`, #37) the worker builds
+The agent branch runs before the rewrite step and returns early. Its history is built on the server from the saved chat (`chat._agent_history`, AID-125): the last 6 messages before the question, each earlier answer followed by its work note (`service.work_note`, from its trace: mode (the `mode` pipeline event), pinned place, tool calls, `[n] = c:<id> label`), and the ids those notes name go to the agent as `known` (seen from the start), so a follow-up can cite an earlier answer's sources without calling its tools again; the client's `messages` only give the question. With a map pin (`request.place`, #37) the worker builds
 the place profile (`get_place_profile` dependency), puts `place.context.place_context` before the question ("do not ask
 where", "ask which place" when another is named) and emits a `place` pipeline event `{pin, profile}` (profile without
 geometries); without a pin the question gets `NO_PIN_HINT`. The chat session's place is the latest `place` event of its
