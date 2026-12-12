@@ -451,11 +451,20 @@ class CorpusTools:
         """Where a chunk is from, as a result line names it: the statute's title, or the kommun and the document's."""
         return chunk["title"] if chunk["kind"] == "law" else f"{chunk.get('kommun')} – {chunk['title']}"
 
+    @staticmethod
+    def _version(chunk: dict | None) -> str:
+        """Which version of its document a chunk is (AID-127): the plan stage and the day it was fetched, ", stage
+        adopted, fetched 2026-10-23"; "" when the corpus has neither. Lets the agent tell a draft from an adopted plan
+        and an older copy from a newer one."""
+        labels = [f"stage {chunk['plan_stage']}" if (chunk or {}).get("plan_stage") else "",
+                  f"fetched {str(chunk['fetched_at'])[:10]}" if (chunk or {}).get("fetched_at") else ""]
+        return "".join(f", {label}" for label in labels if label)
+
     def _line(self, chunk: dict, snippet: str | None = None) -> str:
         text = snippet if snippet is not None else " ".join(chunk["text"].split())[:SNIPPET]
         where = chunk["section"] if chunk["kind"] == "law" else (chunk.get("section") or "")
         return (f"[c:{chunk['chunk_id']}] {self._source(chunk)}{f' | {where}' if where else ''} "
-                f"(doc {chunk['doc_id']})\n    {text}")
+                f"(doc {chunk['doc_id']}{self._version(chunk)})\n    {text}")
 
     def _doc_id(self, doc_id: str | None) -> str | None:
         """The doc_id as stored: the model sometimes drops the 'pdf:' / 'page:' prefix ('0115:be42...') or copies the
@@ -722,7 +731,7 @@ class CorpusTools:
         if start + len(shown) < len(ids):
             parts.append(f"More to read: read(doc_id={doc_id!r}, start={start + len(shown)})")
         header = (f"{doc['title']} ({doc.get('kommun') or 'law'}, {doc['doc_type']}, {len(ids)} chunks"
-                  f"{', url ' + doc['url'] if doc.get('url') else ''})")
+                  f"{self._version(self.corpus.chunk(ids[0]))}{', url ' + doc['url'] if doc.get('url') else ''})")
         return ToolResult(header + "\n" + "\n".join(parts), shown)
 
     def law_section(self, law: str, section: str) -> ToolResult:
@@ -1132,7 +1141,7 @@ TOOL_SCHEMAS = [
      "parameters": {"type": "object", "properties": {"place": {"type": "string"}}, "required": ["place"]}},
     {"type": "function", "name": "search",
      "description": "Semantic search over Swedish laws and municipal documents. Write the query in Swedish with the legal/planning terms (bygglov, detaljplan, strandskydd, enskilt avlopp...). scope: 'law', 'kommun' or 'all' (the default: the laws first, then the kommun documents). Give the kommun to restrict municipal results; without it they are those of the kommuner the query names, or of every kommun when it names none. doc_types / title_contains restrict them to some documents (e.g. doc_types=['oversiktsplan'] for the kommun's growth intentions) and do not filter the laws. "
-                    f"Gives the k best chunks of each pool, each as {_CITE}, its source, heading and (doc <doc_id>), with the first {SNIPPET} characters of its text: read(chunk_id) gives the whole chunk and its neighbours. There is no next page: for more, raise k or change the query.",
+                    f"Gives the k best chunks of each pool, each as {_CITE}, its source, heading and (doc <doc_id>, its plan stage and fetch day when known), with the first {SNIPPET} characters of its text: read(chunk_id) gives the whole chunk and its neighbours. There is no next page: for more, raise k or change the query.",
      "parameters": {"type": "object", "properties": {
          "query": {"type": "string"}, "scope": {"type": "string", "enum": list(SCOPES)},
          "kommun": {"type": "string", "description": "kommun name or 4-digit code"},
@@ -1142,7 +1151,7 @@ TOOL_SCHEMAS = [
          "required": ["query"]}},
     {"type": "function", "name": "grep",
      "description": "Exact / regex search (case-insensitive) in chunk texts. Best for precise terms: plan numbers (B670323), property designations (Vallentuna-Mörby 1:357), place names, 'nockhöjd', 'byggnadsarea', amounts in kronor. Needs a kommun, whose documents and the laws are then searched, or scope='law' for the laws only: it never searches every kommun. doc_types / title_contains keep to some of the kommun's documents and leave the laws out. "
-                    f"Gives the number of matching chunks (counted up to {_DiskCorpus.GREP_SCAN_LIMIT}) and the first max_results of them, each as {_CITE}, its source and (doc <doc_id>), with {SNIPPET} characters around the match: read(chunk_id) gives the whole chunk. output='documents' gives one line per matching document instead, most matches first. There is no next page: when more match than are shown, narrow the pattern or the documents.",
+                    f"Gives the number of matching chunks (counted up to {_DiskCorpus.GREP_SCAN_LIMIT}) and the first max_results of them, each as {_CITE}, its source and (doc <doc_id>, its plan stage and fetch day when known), with {SNIPPET} characters around the match: read(chunk_id) gives the whole chunk. output='documents' gives one line per matching document instead, most matches first. There is no next page: when more match than are shown, narrow the pattern or the documents.",
      "parameters": {"type": "object", "properties": {
          "pattern": {"type": "string"}, "kommun": {"type": "string", "description": "kommun name or 4-digit code"},
          "scope": {"type": "string", "enum": list(SCOPES)},
@@ -1160,7 +1169,7 @@ TOOL_SCHEMAS = [
          "title_contains": {"type": "string"}, "offset": {"type": "integer"}, "limit": {"type": "integer"}},
          "required": ["kommun"]}},
     {"type": "function", "name": "read",
-     "description": f"Read text in full. With chunk_id: that chunk, the one before it and those after it. With doc_id: the document from chunk position start. Write the ids as the tools print them. Gives up to count chunks and at most {READ_LIMIT} characters, each chunk tagged {_CITE} to cite, with its position in the document. When the document goes on, the text ends with the read call that continues.",
+     "description": f"Read text in full; the first line names the document, with its plan stage and fetch day when known. With chunk_id: that chunk, the one before it and those after it. With doc_id: the document from chunk position start. Write the ids as the tools print them. Gives up to count chunks and at most {READ_LIMIT} characters, each chunk tagged {_CITE} to cite, with its position in the document. When the document goes on, the text ends with the read call that continues.",
      "parameters": {"type": "object", "properties": {
          "chunk_id": {"type": "string"}, "doc_id": {"type": "string"},
          "start": {"type": "integer", "description": "chunk position to read from with doc_id, default 0"},

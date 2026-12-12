@@ -174,6 +174,7 @@ Grounding rules (all modes but off_topic): every rule, number, fee, deadline or 
 that states it (tool results show these ids), or, for what an earlier answer stated, the id its work note gives for
 it: reuse that answer's sources instead of calling its tools again. If you did not read it in a tool result, do not
 state it, or say it must be checked.
+Versions (all modes but off_topic): tool results give a document's plan stage and the day it was fetched, and its title often a year. When sources give different figures or rules for the same thing (a draft and an adopted plan, an older and a newer taxa or guide), use the newest one in force, name the version you used (title, stage or year) in the sentence, and say that the sources conflict and what the other one says.
 Completeness (all modes but off_topic): the user will act on this answer, so before writing go through your tool results and include every rule, condition, procedural step, fee, deadline and site constraint (strandskydd, farmland, flood, noise, risk, VA, heritage...) that bears on the question, each with its source; an adviser flags a constraint rather than omits it. Be complete on what the sources say and silent on what they do not."""
 # "Completeness" replaced "prefer fewer, well-sourced points" on 2026-10-21: the agent left facts it had read out of
 # its answer; +0.03 / +0.05 key points (MiMo / Luna judge) on the 52 dev cases, same latency and cost (benchmark
