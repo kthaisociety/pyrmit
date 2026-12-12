@@ -132,7 +132,7 @@ def _save_trajectory(message_id: int, session_id: str, **record) -> None:
         return
     run = record.pop("run")
     try:
-        save_trajectory(folder, message_id, {
+        save_trajectory(folder, session_id, message_id, {
             "message_id": message_id, "session_id": session_id, "saved_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             **record, "answer_raw": run.answer, "mode": run.mode, "llm_calls": run.llm_calls, "seconds": run.seconds,
             "first_token_s": run.first_token_s, "usage": run.usage, "steps": run.steps, "seen_chunks": run.seen_chunks,
