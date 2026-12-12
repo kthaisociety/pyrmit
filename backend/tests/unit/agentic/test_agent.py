@@ -323,3 +323,11 @@ def test_the_ids_of_earlier_answers_count_as_seen_evidence(monkeypatch):
 def test_the_grounding_rule_accepts_the_ids_of_a_work_note():
     """The agent may cite again, from an earlier answer's work note, what that answer stated from a source."""
     assert "work note" in flat(agent.ANSWER_FORMAT)
+
+
+# --- AID-126: follow a rule's exceptions and references --------------------------------------------------------------
+
+def test_the_method_says_to_read_what_a_rule_refers_to_and_what_overrides_it():
+    """Before concluding on a statute rule, the agent reads the sections law_section lists around it."""
+    method = flat(agent.TOOLS_GUIDE)
+    assert "Referred to by" in method and "exception" in method

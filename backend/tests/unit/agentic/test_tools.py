@@ -872,3 +872,73 @@ def test_read_plan_needs_nothing_but_the_corpus(hosted_tools, monkeypatch, tmp_p
     monkeypatch.setattr(tools_module, "pdf_path", on_disk)
     monkeypatch.setattr(tools_module, "ocr_path", on_disk)
     assert len(hosted_tools.read_plan([MAP, DESCRIPTION]).chunk_ids) == 4
+
+
+# --- AID-126: law_section points to the sections a rule refers to and those that refer to it -------------------------
+
+PBL_TITLE = "Plan- och bygglag (2010:900)"
+CHAPTER_9 = [
+    _law("9900000000000004", PBL_TITLE, "9 kap. 4 §", "Det krävs inte bygglov för en komplementbyggnad enligt 2 §."),
+    _law("9900000000000002", PBL_TITLE, "9 kap. 2 §", "Det krävs bygglov för nybyggnad."),
+    _law("9900000000000034", PBL_TITLE, "9 kap. 34 §", "Trots 4–6 §§ krävs bygglov om åtgärden vidtas närmare gränsen."),
+    _law("9900000000000040", PBL_TITLE, "9 kap. 40 §", "Bestämmelserna i 4 a § gäller även fritidshus."),
+    _law("9900000000000041", PBL_TITLE, "9 kap. 41 §", "Se 4 § miljöbalken och 7 kap. 28 a § miljöbalken."),
+    _law("1000000000000003", PBL_TITLE, "10 kap. 3 §", "Startbesked krävs inte för åtgärder enligt 9 kap. 4 §."),
+    _law("9900000000000099", "Miljöbalk (1998:808)", "9 kap. 99 §", "Undantag från 9 kap. 4 §."),
+]
+
+
+@pytest.fixture
+def law_tools(build):
+    return build(CHAPTER_9)
+
+
+@pytest.fixture
+def hosted_law_tools(build):
+    """law_tools over the hosted corpus's SQL."""
+    columns = tuple(CHAPTER_9[0])
+    connection = sqlite3.connect(":memory:", check_same_thread=False)
+    connection.row_factory = sqlite3.Row
+    connection.execute(f"CREATE TABLE chunks ({', '.join(columns)})")
+    connection.executemany(f"INSERT INTO chunks VALUES ({','.join('?' * len(columns))})",
+                           [tuple(row[column] for column in columns) for row in CHAPTER_9])
+    return build(store=SimpleNamespace(query=lambda sql, params=(): connection.execute(sql, tuple(params)).fetchall(),
+                                       _chunk=DiskStore._chunk))
+
+
+def referred_by(text: str) -> str:
+    return next(line for line in text.splitlines() if line.startswith("Referred to by"))
+
+
+def test_law_section_lists_the_sections_its_text_refers_to(law_tools):
+    """A section's own references are named, to read before concluding."""
+    text = law_tools.law_section("PBL", "9 kap. 4 §").text
+    assert "Refers to: 9 kap. 2 §" in text
+
+
+def test_law_section_lists_a_section_that_refers_to_it_through_a_range(law_tools):
+    """A later section that overrides it through a range ("Trots 4–6 §§") is named as referring to it."""
+    assert "9 kap. 34 §" in referred_by(law_tools.law_section("PBL", "9 kap. 4 §").text)
+
+
+def test_law_section_lists_a_section_of_another_chapter_that_refers_to_it(law_tools):
+    """A reference written with its chapter ("enligt 9 kap. 4 §") from another chapter counts."""
+    assert "10 kap. 3 §" in referred_by(law_tools.law_section("PBL", "9 kap. 4 §").text)
+
+
+def test_law_section_leaves_out_references_to_another_law_and_to_lettered_sections(law_tools):
+    """"4 § miljöbalken", "4 a §" and a section of another law are not references to PBL 9 kap. 4 §."""
+    line = referred_by(law_tools.law_section("PBL", "9 kap. 4 §").text)
+    assert "41 §" not in line and "40 §" not in line and "99 §" not in line
+
+
+def test_law_section_without_references_adds_no_lines(law_tools):
+    """A section that refers to no section of its law, and that none refers to, comes back as its text alone."""
+    text = law_tools.law_section("PBL", "9 kap. 40 §").text
+    assert "Refers to" not in text and "Referred to by" not in text
+
+
+def test_law_section_finds_the_sections_that_refer_to_it_through_the_hosted_corpus(hosted_law_tools):
+    """The hosted corpus's SQL gives the same sections."""
+    line = referred_by(hosted_law_tools.law_section("PBL", "9 kap. 4 §").text)
+    assert "9 kap. 34 §" in line and "10 kap. 3 §" in line
