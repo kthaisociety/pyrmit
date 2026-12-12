@@ -814,7 +814,7 @@ develop = obstacles, ways to make it work, questions for the user); `AgentRun.mo
 `AGENT_EXPLORE_EFFORT` (default medium, chosen on the benchmark; low = fast mode), the tool calls of one turn run in parallel, the model calls `answer_ready` when
 it has enough, and only the final answer runs at `AGENT_EFFORT` (default medium), **streamed** (`answer_delta`
 events); `AGENT_MAX_STEPS` (default 10) forces the answer. `CorpusTools.warm_up()` loads the query embedding model
-up front (else the first search takes ~30 s). Tool outputs tag chunks as `[c:<chunk_id>]`; the answer must cite them.
+up front (else the first search takes ~30 s). Tool outputs tag chunks as `[c:<chunk_id>]`; the answer must cite them. A municipal chunk's line (search, grep) and read's first line also give its document's version, `stage <plan_stage>` and `fetched <day>` when the corpus has them (`CorpusTools._version`, AID-127), and `ANSWER_FORMAT`'s Versions rule says to use the newest source in force, name the version used and say when sources conflict.
 In the chat, `agentic/service.py` runs it in a thread: tool calls stream as `tool_call`/`tool_result` SSE events,
 each model turn and tool call is recorded for the inspector ("Explore (agent)" step), and the answer streams as
 `response.output_text.delta` with citations numbered on the fly (`CitationNumberer`: one number per source label,
