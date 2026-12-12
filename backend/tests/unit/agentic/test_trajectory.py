@@ -70,12 +70,14 @@ def test_saving_is_off_without_the_setting(monkeypatch):
     assert trajectory.trajectory_dir() is None
 
 
-def test_one_file_per_answer_named_by_its_message(tmp_path, recorded):
-    path = trajectory.save_trajectory(tmp_path, 42, {"transcript": recorded[0].transcript})
-    assert path == tmp_path / "42.json" and json.loads(path.read_text())["transcript"]["turns"]
+def test_a_chat_is_one_folder_with_a_file_per_answer(tmp_path, recorded):
+    first = trajectory.save_trajectory(tmp_path, "chat-a", 41, {"transcript": recorded[0].transcript})
+    second = trajectory.save_trajectory(tmp_path, "chat-a", 42, {"transcript": recorded[0].transcript})
+    assert (first, second) == (tmp_path / "chat-a" / "41.json", tmp_path / "chat-a" / "42.json")
+    assert json.loads(second.read_text())["transcript"]["turns"]
 
 
 def test_an_image_is_saved_as_a_file_beside_it(tmp_path, recorded):
-    path = trajectory.save_trajectory(tmp_path, 42, {"transcript": recorded[0].transcript})
-    images = list((tmp_path / "42").glob("*.png"))
+    path = trajectory.save_trajectory(tmp_path, "chat-a", 42, {"transcript": recorded[0].transcript})
+    images = list((tmp_path / "chat-a" / "42").glob("*.png"))
     assert len(images) == 1 and images[0].read_bytes() == b"png" and "base64" not in path.read_text()
