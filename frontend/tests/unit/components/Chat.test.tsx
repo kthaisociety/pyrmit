@@ -1,5 +1,5 @@
 // Unit tests for components/Chat.tsx.
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { createElement } from 'react';
@@ -13,6 +13,11 @@ import { server } from '../../mocks/server';
 
 // jsdom has no layout: the chat scrolls to its last message on render
 Element.prototype.scrollIntoView = vi.fn();
+
+// An answer being written holds each word in an element of its own (the words fade in): match its whole paragraph
+const written = (text: string | RegExp) => (_content: string, element: Element | null) =>
+  element?.tagName === 'P'
+  && (typeof text === 'string' ? element.textContent === text : text.test(element.textContent ?? ''));
 
 vi.mock('@/components/place/PlaceMap', () => ({
   default: (props: PlaceMapProps) =>
@@ -28,7 +33,7 @@ vi.mock('@/components/place/PlaceMap', () => ({
 describe('map panel', () => {
   it('opens beside the conversation from the chat', async () => {
     /** The chat has a button that opens the map panel next to the messages. */
-    render(createElement(Chat, { sessionId: null, onSessionCreated: () => undefined, user: { name: 'anna' } }), { wrapper: LanguageProvider });
+    render(createElement(Chat, { sessionId: null, onSessionCreated: () => undefined }), { wrapper: LanguageProvider });
 
     await userEvent.click(screen.getByRole('button', { name: 'Open map' }));
 
@@ -44,7 +49,7 @@ const PLACE_EVENT = {
 };
 
 function chat(sessionId: string | null = null) {
-  return render(createElement(Chat, { sessionId, onSessionCreated: () => undefined, user: { name: 'anna' } }), { wrapper: LanguageProvider });
+  return render(createElement(Chat, { sessionId, onSessionCreated: () => undefined }), { wrapper: LanguageProvider });
 }
 
 async function pinKungsangen() {
@@ -170,11 +175,39 @@ describe('the pinned place in the chat', () => {
     const view = chat('s1');
     await screen.findByRole('button', { name: /Uppsala Kungsängen 7:8/ });
 
-    view.rerender(createElement(Chat, { sessionId: null, onSessionCreated: () => undefined, user: { name: 'anna' } }));
+    view.rerender(createElement(Chat, { sessionId: null, onSessionCreated: () => undefined }));
 
     await waitFor(() => expect(screen.queryByRole('button', { name: /Uppsala Kungsängen 7:8/ })).not.toBeInTheDocument());
   });
 
+});
+
+const INPUT_PLACEHOLDER = 'Ask about building permits...';
+const HEADLINE = { level: 1, name: 'What would you like to build?' };
+const SUGGESTION = 'What does PBL say about building height restrictions?';
+
+describe('a new chat after a conversation', () => {
+  it('shows the start screen again, without the conversation', async () => {
+    /** New chat brings the headline and the suggested questions back, and the question and its answer are gone. */
+    server.use(http.post('*/api/chat/stream', () =>
+      sse({ type: 'session_id', session_id: 's9' }, { type: 'response.output_text.delta', delta: 'An answer.' },
+          { type: 'done', session_id: 's9' })));
+    const view = chat();
+    await userEvent.type(screen.getByPlaceholderText(INPUT_PLACEHOLDER), 'A question');
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await screen.findByText(written('An answer.'));
+    expect(screen.queryByRole('heading', HEADLINE)).not.toBeInTheDocument();
+
+    const open = (sessionId: string | null) =>
+      view.rerender(createElement(Chat, { sessionId, onSessionCreated: () => undefined }));
+    open('s9'); // the page follows the chat the answer created
+    open(null); // New chat
+
+    expect(await screen.findByRole('heading', HEADLINE)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: SUGGESTION })).toBeInTheDocument();
+    expect(screen.queryByText('A question')).not.toBeInTheDocument();
+    expect(screen.queryByText(written('An answer.'))).not.toBeInTheDocument();
+  });
 });
 
 describe('questions with options', () => {
@@ -417,7 +450,7 @@ describe('confirming the pin that answers a question card', () => {
     await askForPin();
     await clickKungsangen();
 
-    view!.rerender(createElement(Chat, { sessionId: null, onSessionCreated: () => undefined, user: { name: 'anna' } }));
+    view!.rerender(createElement(Chat, { sessionId: null, onSessionCreated: () => undefined, }));
 
     await waitFor(() =>
       expect(screen.queryByRole('group', { name: 'Place to send as your answer' })).not.toBeInTheDocument());
@@ -497,14 +530,14 @@ async function ask() {
   await userEvent.click(screen.getByRole('button', { name: 'Send' }));
 }
 
+// The text a flag is about: tinted while the flag is hovered, or while its sources are open
+const tinted = () => [...document.querySelectorAll('[data-tinted="true"]')].map((element) => element.textContent);
+
 describe('claims the sources do not back', () => {
   const FEE_FLAGGED = { text: FEE, verdict: 'unsupported', chunk_ids: [B], supporting: [], unbacked: [FEE] };
   const FEE_UNCITED = { text: FEE, verdict: 'uncited', chunk_ids: [], supporting: [], unbacked: [] };
   const flags = () => [...screen.queryAllByRole('button', { name: MAY_NOT_BACK }),
                        ...screen.queryAllByRole('button', { name: NO_SOURCE })];
-  // The text a flag is about: tinted while the flag is hovered
-  const tinted = () => [...document.querySelectorAll('[data-tinted="true"]')].map((element) => element.textContent);
-
   it('puts a red flag after a claim its sources do not back', async () => {
     /** A claim the check found unsupported gets a flag saying the sources may not back it. */
     history(answer(2, [CITATIONS, checked(HOUSE_SUPPORTED, FEE_FLAGGED)]));
@@ -655,7 +688,7 @@ describe('a flag opens the claim with its sources', () => {
     chat('s1');
 
     await userEvent.click(await screen.findByRole('button', { name: MAY_NOT_BACK }));
-    const panel = within(screen.getByRole('complementary'));
+    const panel = within(screen.getByRole('dialog'));
     expect(panel.getAllByText('Taxa.').length).toBeGreaterThan(0);
     expect(panel.queryByText('Bygglov krävs.')).not.toBeInTheDocument();
   });
@@ -666,7 +699,7 @@ describe('a flag opens the claim with its sources', () => {
     chat('s1');
 
     await userEvent.click(await screen.findByRole('button', { name: NO_SOURCE }));
-    const panel = within(screen.getByRole('complementary'));
+    const panel = within(screen.getByRole('dialog'));
     expect(panel.getByText('No source is cited for this claim.')).toBeInTheDocument();
     expect(panel.queryByText('Taxa.')).not.toBeInTheDocument();
     expect(panel.queryByText('Bygglov krävs.')).not.toBeInTheDocument();
@@ -702,7 +735,7 @@ describe('a flag opens the claim with its sources', () => {
 
     await screen.findByRole('button', { name: MAY_NOT_BACK });
     await userEvent.click(screen.getByRole('button', { name: '1' }));
-    expect(screen.getByRole('complementary')).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(screen.queryByRole('region', CLAIM_VIEW)).not.toBeInTheDocument();
   });
 
@@ -714,6 +747,68 @@ describe('a flag opens the claim with its sources', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: 'Ingen källa angiven' }));
     expect(screen.getByText('Ingen källa anges för det här påståendet.')).toBeInTheDocument();
+  });
+});
+
+describe('an answer while the next question is typed', () => {
+  it('keeps its citation numbers and flags as they are', async () => {
+    /** Typing draws the chat again at every key: the numbers and flags of the answers stay the same elements, so
+     *  they neither flicker nor play their entrance again. */
+    history(answer(2, [CITATIONS, checked(HOUSE_SUPPORTED, { text: FEE, verdict: 'unsupported', chunk_ids: [B], unbacked: [FEE] })]));
+    chat('s1');
+    const number = (await screen.findAllByRole('button', { name: '1' }))[0];
+    const flag = screen.getByRole('button', { name: MAY_NOT_BACK });
+
+    await userEvent.type(screen.getByPlaceholderText('Ask about building permits...'), 'And the fee?');
+
+    expect(screen.getAllByRole('button', { name: '1' })[0]).toBe(number);
+    expect(screen.getByRole('button', { name: MAY_NOT_BACK })).toBe(flag);
+  });
+});
+
+describe('one source panel for the whole chat', () => {
+  const SOURCE = (name: string) => ({ name, level: 2 });
+  const twoAnswers = () => history(
+    answer(2, [CITATIONS]),
+    { id: 3, role: 'user', content: 'And the fee?', session_id: 's1', created_at: '2026-11-12T10:01:00Z' },
+    answer(4, [CITATIONS]),
+  );
+
+  it('shows the source clicked last, also when it belongs to another answer', async () => {
+    /** A number clicked in a second answer replaces the source of the first: one panel, never two. */
+    twoAnswers();
+    chat('s1');
+
+    await userEvent.click((await screen.findAllByRole('button', { name: '1' }))[0]);
+    expect(screen.getByRole('heading', SOURCE('PBL, 9 kap. 4 §'))).toBeInTheDocument();
+
+    await userEvent.click(screen.getAllByRole('button', { name: '2' })[1]);
+    expect(screen.getByRole('heading', SOURCE('Ydre – Bygglovstaxa'))).toBeInTheDocument();
+    expect(screen.queryByRole('heading', SOURCE('PBL, 9 kap. 4 §'))).not.toBeInTheDocument();
+  });
+
+  it('gives its place to the map when the map is opened', async () => {
+    /** The map button shows the map, so the source panel that had its place closes. */
+    twoAnswers();
+    chat('s1');
+    await userEvent.click((await screen.findAllByRole('button', { name: '1' }))[0]);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Open map' }));
+
+    expect(screen.getByRole('complementary', { name: 'Map' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', SOURCE('PBL, 9 kap. 4 §'))).not.toBeInTheDocument();
+  });
+
+  it('closes when another chat is opened', async () => {
+    /** The panel showed a source of the chat that was open. */
+    twoAnswers();
+    server.use(http.get('*/api/sessions/s2', () => HttpResponse.json([])));
+    const view = chat('s1');
+    await userEvent.click((await screen.findAllByRole('button', { name: '1' }))[0]);
+
+    view.rerender(createElement(Chat, { sessionId: 's2', onSessionCreated: () => undefined }));
+
+    await waitFor(() => expect(screen.queryByRole('heading', SOURCE('PBL, 9 kap. 4 §'))).not.toBeInTheDocument());
   });
 });
 
@@ -789,6 +884,23 @@ describe('the source panel of a checked answer', () => {
     expect(underlined()).toEqual([NEEDED, FEE_RULE]);
   });
 
+  it('underlines the supporting sentence in a panel opened before the check arrived', async () => {
+    /** A source opened while the claims are checked gets its underline when the result comes, without reopening. */
+    const stream = fedStream(...UNTIL_CHECK);
+    answerWith(stream);
+    chat();
+    await ask();
+    await screen.findByText(CHECKING);
+    await userEvent.click(screen.getByRole('button', { name: '1' }));
+    expect(within(screen.getByRole('dialog')).getByText('Bygglov krävs.')).toBeInTheDocument();
+    expect(underlined()).toEqual([]);
+
+    stream.push(...result(CHECK_FLAGGED));
+    stream.close();
+
+    await waitFor(() => expect(underlined()).toEqual(['Bygglov krävs.']));
+  });
+
   it('shows the chunk without underline for an answer saved before the check', async () => {
     /** An old message with no check result opens its chunk with nothing underlined. */
     history(answer(2, [PANEL_CITATIONS]));
@@ -821,6 +933,53 @@ function liveStream() {
   return (event: object | null) => push(event);
 }
 
+describe('the history after a question', () => {
+  it('tells the page when a question is sent in a chat of the history', async () => {
+    /** The server notes the chat as written in when it takes the question: the page refreshes the history, where
+     *  the chat now belongs under today, without waiting for the answer. */
+    const onAsked = vi.fn();
+    history();
+    server.use(http.post('*/api/chat/stream', () => openStream({ type: 'session_id', session_id: 's1' })));
+    render(createElement(Chat, { sessionId: 's1', onSessionCreated: () => undefined, onAsked }), { wrapper: LanguageProvider });
+    await screen.findByText('Do I need bygglov in Ydre?');
+
+    await ask();
+
+    await waitFor(() => expect(onAsked).toHaveBeenCalledTimes(1));
+  });
+
+  it('does not tell the page when the server refused the question', async () => {
+    /** A question the server did not take was not written in the chat. */
+    const onAsked = vi.fn();
+    history();
+    server.use(http.post('*/api/chat/stream', () => HttpResponse.json({ detail: 'No API key' }, { status: 400 })));
+    render(createElement(Chat, { sessionId: 's1', onSessionCreated: () => undefined, onAsked }), { wrapper: LanguageProvider });
+    await screen.findByText('Do I need bygglov in Ydre?');
+
+    await ask();
+
+    await screen.findByText(/No API key/);
+    expect(onAsked).not.toHaveBeenCalled();
+  });
+
+  it('leaves a new chat to the announcement of its session', async () => {
+    /** A chat that did not exist reaches the history through onSessionCreated, not through onAsked as well. */
+    const onAsked = vi.fn();
+    const onSessionCreated = vi.fn();
+    server.use(http.post('*/api/chat/stream', () => sse(
+      { type: 'session_id', session_id: 's1' },
+      { type: 'response.output_text.delta', delta: 'Yes.' },
+      { type: 'done', session_id: 's1' },
+    )));
+    render(createElement(Chat, { sessionId: null, onSessionCreated, onAsked }), { wrapper: LanguageProvider });
+
+    await ask();
+
+    await waitFor(() => expect(onSessionCreated).toHaveBeenCalledWith('s1'));
+    expect(onAsked).not.toHaveBeenCalled();
+  });
+});
+
 describe('typing while an answer is on its way', () => {
   const INPUT = 'Ask about building permits...';
 
@@ -830,7 +989,7 @@ describe('typing while an answer is on its way', () => {
     await ask();
     push({ type: 'session_id', session_id: 's9' });
     push({ type: 'response.output_text.delta', delta: 'The first part.' });
-    await screen.findByText(/The first part/);
+    await screen.findByText(written(/The first part/));
     return Object.assign(push, { view });
   }
 
@@ -869,7 +1028,7 @@ describe('typing while an answer is on its way', () => {
     push({ type: 'done', session_id: 's9' });
     push(null);
     // The page passes the new session back, as onSessionCreated makes it do
-    push.view.rerender(createElement(Chat, { sessionId: 's9', onSessionCreated: () => undefined, user: { name: 'anna' } }));
+    push.view.rerender(createElement(Chat, { sessionId: 's9', onSessionCreated: () => undefined }));
     const sent: { session_id?: string; messages?: { role: string; content: string }[] }[] = [];
     server.use(http.post('*/api/chat/stream', async ({ request }) => {
       sent.push(await request.json() as (typeof sent)[number]);
@@ -917,7 +1076,7 @@ describe('scrolling while an answer streams', () => {
     push({ type: 'session_id', session_id: 's9' });
     scrolled.mockClear();
     push({ type: 'response.output_text.delta', delta: 'The first part.' });
-    await screen.findByText(/The first part/);
+    await screen.findByText(written(/The first part/));
     // The scroll runs in an effect after the text is in the DOM: let it run before the test scrolls
     await waitFor(() => expect(scrolled).toHaveBeenCalled());
     return push;
@@ -926,7 +1085,7 @@ describe('scrolling while an answer streams', () => {
   async function nextPart(push: (event: object) => void, text: string) {
     scrolled.mockClear();
     push({ type: 'response.output_text.delta', delta: ` ${text}` });
-    await screen.findByText(new RegExp(text));
+    await screen.findByText(written(new RegExp(text)));
   }
 
   it('leaves the view where the reader scrolled up to', async () => {
@@ -995,7 +1154,7 @@ describe('scrolling while an answer streams', () => {
     ])));
     scrolled.mockClear();
 
-    view.rerender(createElement(Chat, { sessionId: 's2', onSessionCreated: () => undefined, user: { name: 'anna' } }));
+    view.rerender(createElement(Chat, { sessionId: 's2', onSessionCreated: () => undefined }));
     await screen.findByText('Another question');
 
     expect(scrolled).toHaveBeenCalled();
@@ -1195,6 +1354,20 @@ function answerWith(...streams: ReturnType<typeof fedStream>[]) {
 }
 
 describe('sending while an answer is checked', () => {
+  it('lets the finished text be copied while its claims are checked', async () => {
+    /** The text is complete once the check starts: the copy button does not wait for the verdicts. */
+    const user = userEvent.setup(); // gives the page a clipboard
+    answerWith(fedStream(...UNTIL_CHECK));
+    chat();
+    await ask();
+    await screen.findByText(CHECKING);
+
+    await user.click(screen.getByRole('button', { name: 'Copy to clipboard' }));
+
+    expect(await screen.findByText('Copied')).toBeInTheDocument();
+    expect(await navigator.clipboard.readText()).toBe(`${HOUSE} [1]. ${FEE} [2].`);
+  });
+
   it('lets the next question be sent once the answer text is finished', async () => {
     /** The check of an answer does not hold the next question back. */
     answerWith(fedStream(...UNTIL_CHECK));
@@ -1227,15 +1400,14 @@ describe('sending while an answer is checked', () => {
     await ask();
     await screen.findByText(CHECKING);
     await ask();
-    await screen.findByText('The second answer');
+    await screen.findByText(written('The second answer'));
 
     first.push(...result(CHECK_FLAGGED));
     first.close();
 
     await userEvent.hover(await screen.findByRole('button', { name: MAY_NOT_BACK }));
-    const tinted = [...document.querySelectorAll('[data-tinted="true"]')].map((element) => element.textContent);
-    expect(tinted).toEqual([FEE]);
-    expect(screen.getByText('The second answer')).toBeInTheDocument();
+    expect(tinted()).toEqual([FEE]);
+    expect(screen.getByText(written('The second answer'))).toBeInTheDocument();
   });
 
   it('keeps writing the later answer after the earlier check has landed', async () => {
@@ -1248,28 +1420,27 @@ describe('sending while an answer is checked', () => {
     await ask();
     await screen.findByText(CHECKING);
     await ask();
-    await screen.findByText('The second');
+    await screen.findByText(written('The second'));
 
     first.push(...result(CHECK_FLAGGED));
     first.close();
     await screen.findByRole('button', { name: MAY_NOT_BACK });
     second.push({ type: 'response.output_text.delta', delta: ' answer goes on' });
 
-    expect(await screen.findByText('The second answer goes on')).toBeInTheDocument();
+    expect(await screen.findByText(written('The second answer goes on'))).toBeInTheDocument();
     expect(screen.getAllByText(new RegExp(FEE))).toHaveLength(1);
   });
 });
 
 describe('the status line of an answer being checked', () => {
-  it('pulses on the answer while its claims are checked', async () => {
-    /** A discreet line that pulses says the check is running, with no spinner. */
+  it('shows on the answer while its claims are checked', async () => {
+    /** A discreet line under the finished text says the check is running. */
     answerWith(fedStream(...UNTIL_CHECK));
     chat();
     await ask();
 
-    const line = await screen.findByText(CHECKING);
-    expect(line.className).toContain('animate-pulse');
-    expect(line.parentElement?.querySelector('.animate-spin')).toBeNull();
+    expect(await screen.findByText(CHECKING)).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(FEE))).toBeInTheDocument();
   });
 
   it('is in Swedish on the Swedish page', async () => {
@@ -1306,17 +1477,17 @@ describe('the status line of an answer being checked', () => {
     await ask();
     await screen.findByText(CHECKING);
     await ask();
-    await screen.findByText('The second answer');
+    await screen.findByText(written('The second answer'));
 
     expect(screen.getByText(CHECKING)).toBeInTheDocument();
   });
 
-  it('pulses on an answer still being checked when its chat is reopened', async () => {
-    /** A chat reopened during the check shows the pulsing line on that answer. */
+  it('shows on an answer still being checked when its chat is reopened', async () => {
+    /** A chat reopened during the check shows the status line on that answer. */
     history(answer(2, [CITATIONS], { status: 'streaming' }));
     chat('s1');
 
-    expect((await screen.findByText(CHECKING)).className).toContain('animate-pulse');
+    expect(await screen.findByText(CHECKING)).toBeInTheDocument();
   });
 
   it('gives way to the result of a reopened answer once its check is done', async () => {
@@ -1398,7 +1569,7 @@ describe('retrying a check that could not run', () => {
     await waitFor(() => expect(asked).toEqual(['2']));
   });
 
-  it('shows the pulsing status line while the retry runs', async () => {
+  it('shows the status line while the retry runs', async () => {
     /** During a retry the grey line and its button give way to the status line. */
     history(answer(2, [CITATIONS, failed]));
     let release: () => void = () => {};
@@ -1406,7 +1577,7 @@ describe('retrying a check that could not run', () => {
     chat('s1');
 
     await userEvent.click(await screen.findByRole('button', RETRY));
-    expect((await screen.findByText(CHECKING)).className).toContain('animate-pulse');
+    expect(await screen.findByText(CHECKING)).toBeInTheDocument();
     expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', RETRY)).not.toBeInTheDocument();
     release();
@@ -1496,6 +1667,347 @@ describe('retrying a check that could not run', () => {
     chat('s1');
 
     expect(await screen.findByRole('button', { name: 'Försök igen' })).toBeInTheDocument();
+  });
+});
+
+describe('the message box', () => {
+  function asked(): { messages: { content: string }[] }[] {
+    const sent: { messages: { content: string }[] }[] = [];
+    server.use(http.post('*/api/chat/stream', async ({ request }) => {
+      sent.push((await request.json()) as (typeof sent)[number]);
+      return sse({ type: 'done', session_id: 's9' });
+    }));
+    return sent;
+  }
+
+  it('sends the question on Enter', async () => {
+    /** Enter in the message box sends what was typed, as the Send button does. */
+    const sent = asked();
+    chat();
+
+    await userEvent.type(screen.getByPlaceholderText('Ask about building permits...'), 'What can I build here?{Enter}');
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].messages.at(-1)!.content).toBe('What can I build here?');
+  });
+
+  it('starts a new line on Shift+Enter and keeps every line of a long question', async () => {
+    /** Shift+Enter breaks the line without sending; the question is sent whole, both lines, once Send is pressed. */
+    const sent = asked();
+    chat();
+    const field = screen.getByPlaceholderText('Ask about building permits...');
+
+    await userEvent.type(field, 'A long question,{Shift>}{Enter}{/Shift}on two lines');
+    expect(field).toHaveValue('A long question,\non two lines');
+    expect(sent).toHaveLength(0);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].messages.at(-1)!.content).toBe('A long question,\non two lines');
+  });
+});
+
+// --- what an answer carries besides its text: copy, steps, sources -----------------------------------
+
+describe('copying an answer', () => {
+  const COPY = { name: 'Copy to clipboard' };
+
+  it('copies the answer and says so', async () => {
+    /** The copy button puts the answer's text on the clipboard, without its source list, and a notice says
+     *  "Copied". */
+    const user = userEvent.setup(); // gives the page a clipboard
+    history(answer(2, [CITATIONS]));
+    chat('s1');
+
+    await user.click(await screen.findByRole('button', COPY));
+
+    expect(await screen.findByText('Copied')).toBeInTheDocument();
+    expect(await navigator.clipboard.readText()).toBe(`${HOUSE} [1]. ${FEE} [2].`);
+  });
+
+  it('takes the notice away after two seconds', async () => {
+    /** "Copied" shows for two seconds, then goes. */
+    userEvent.setup(); // gives the page a clipboard
+    history(answer(2, [CITATIONS]));
+    chat('s1');
+    const copy = await screen.findByRole('button', COPY);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      fireEvent.click(copy);
+      await act(async () => {}); // the clipboard has taken the text
+      expect(screen.getByText('Copied')).toBeInTheDocument();
+
+      act(() => { vi.advanceTimersByTime(1900); });
+      expect(screen.getByText('Copied')).toBeInTheDocument();
+
+      act(() => { vi.advanceTimersByTime(200); });
+      expect(screen.queryByText('Copied')).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('offers no copy button while the text is still being written', async () => {
+    /** A half-written answer cannot be copied; the button comes once its text is finished. */
+    const push = liveStream();
+    chat();
+    await ask();
+    push({ type: 'session_id', session_id: 's9' });
+    push({ type: 'response.output_text.delta', delta: 'The first part.' });
+    await screen.findByText(written(/The first part/));
+
+    expect(screen.queryByRole('button', COPY)).not.toBeInTheDocument();
+
+    push({ type: 'done', session_id: 's9' });
+    push(null);
+    expect(await screen.findByRole('button', COPY)).toBeInTheDocument();
+  });
+});
+
+describe('the start screen of a new chat', () => {
+  it('asks a suggested question when its card is clicked', async () => {
+    /** Clicking a suggestion sends it as the chat's first question. */
+    let sent: { messages: { role: string; content: string }[] } | null = null;
+    server.use(http.post('*/api/chat/stream', async ({ request }) => {
+      sent = (await request.json()) as typeof sent;
+      return sse({ type: 'session_id', session_id: 's9' }, { type: 'done', session_id: 's9' });
+    }));
+    chat();
+
+    await userEvent.click(screen.getByRole('button', { name: SUGGESTION }));
+
+    await waitFor(() => expect(sent).not.toBeNull());
+    expect(sent!.messages).toEqual([{ role: 'user', content: SUGGESTION }]);
+  });
+
+  it('leaves the start screen once a question is asked', async () => {
+    /** With the first question the headline and the suggestions give way to the conversation. */
+    liveStream();
+    chat();
+    expect(screen.getByRole('heading', HEADLINE)).toBeInTheDocument();
+
+    await ask();
+
+    expect(screen.getByText('Do I need bygglov in Ydre?')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: SUGGESTION })).not.toBeInTheDocument();
+  });
+
+  it('shows no start screen in a saved chat', async () => {
+    /** A chat of the history is not a new chat, also when it holds no message. */
+    server.use(http.get('*/api/sessions/s2', () => HttpResponse.json([])));
+    chat('s2');
+
+    await waitFor(() =>
+      expect(screen.getByPlaceholderText(INPUT_PLACEHOLDER).closest('form')).toHaveAttribute('aria-busy', 'false'));
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: SUGGESTION })).not.toBeInTheDocument();
+  });
+});
+
+describe('the work log of an answer', () => {
+  const SEARCH = JSON.stringify({ query: 'bygglov Ydre' });
+  const ASKED = '“bygglov Ydre”';
+  const FOUND = { type: 'tool_result', name: 'search', result: 'Three passages', chunks: 3, ms: 4200 };
+
+  // A question whose agent has made one search that has not answered yet
+  async function working() {
+    const push = liveStream();
+    chat();
+    await ask();
+    push({ type: 'session_id', session_id: 's9' });
+    push({ type: 'tool_call', name: 'search', input: SEARCH });
+    await screen.findByText(ASKED);
+    return push;
+  }
+
+  it("lists the agent's steps while it works", async () => {
+    /** Before the text starts the answer says "Working" and has one row per tool call: the tool and what it
+     *  asked, then what it got and how long that took. */
+    const push = await working();
+    expect(screen.getByText('Working')).toBeInTheDocument();
+    expect(screen.getByText('Search')).toBeInTheDocument();
+    expect(screen.queryByText('3 passages')).not.toBeInTheDocument();
+
+    push(FOUND);
+
+    expect(await screen.findByText('3 passages')).toBeInTheDocument();
+    expect(screen.getByText('4.2 s')).toBeInTheDocument();
+  });
+
+  it('folds the steps to one line once the text starts', async () => {
+    /** With the first words of the answer the rows give way to one line, the time worked and the number of tool
+     *  calls, which opens them again. */
+    const push = await working();
+    push(FOUND);
+    push({ type: 'response.output_text.delta', delta: 'Yes, you do.' });
+
+    const line = await screen.findByRole('button', { name: /Worked for \d+ s/ });
+    expect(line).toHaveTextContent('1 tool call');
+    expect(screen.queryByText('Working')).not.toBeInTheDocument();
+    expect(screen.queryByText(ASKED)).not.toBeInTheDocument();
+
+    await userEvent.click(line);
+    expect(screen.getByText(ASKED)).toBeInTheDocument();
+  });
+
+  it('shows the saved steps of a reopened answer', async () => {
+    /** An answer of the history keeps its steps, from its saved trace, behind a "Steps" line. */
+    history(answer(2, [{ stage: 'call', data: { kind: 'tool', tool: 'search', name: 'search(bygglov Ydre)',
+                                                 input: SEARCH, output: 'Three passages', matches: 3,
+                                                 duration_ms: 4200 } }]));
+    chat('s1');
+
+    const line = await screen.findByRole('button', { name: /^Steps/ });
+    expect(line).toHaveTextContent('1 tool call');
+    expect(screen.queryByText(ASKED)).not.toBeInTheDocument();
+
+    await userEvent.click(line);
+    expect(screen.getByText('Search')).toBeInTheDocument();
+    expect(screen.getByText(ASKED)).toBeInTheDocument();
+    expect(screen.getByText('3 passages')).toBeInTheDocument();
+    expect(screen.getByText('4.2 s')).toBeInTheDocument();
+  });
+});
+
+describe('the pills under an answer', () => {
+  const SOURCES_PILL = { name: /^Sources/ };
+  const PIPELINE_PILL = { name: /^Inspect pipeline/ };
+  const LISTED = (label: string) => ({ name: new RegExp(`${label}.*1 passage`) });
+  // What the plain RAG found, for an answer without numbered citations
+  const RETRIEVAL = { stage: 'retrieval', data: { agent: 'law', matches: [
+    { source: 'PBL, 9 kap. 4 §', chunk_index: 3, distance: 0.42, content: 'Bygglov krävs för nybyggnad.' }] } };
+
+  it('lists the numbered sources under Sources', async () => {
+    /** The Sources pill opens the answer's numbered sources, each with its number of passages; one of them
+     *  opens the source panel. */
+    history(answer(2, [CITATIONS]));
+    chat('s1');
+    const pill = await screen.findByRole('button', SOURCES_PILL);
+    expect(pill).toHaveTextContent('2');
+    expect(screen.queryByRole('button', LISTED('Ydre – Bygglovstaxa'))).not.toBeInTheDocument();
+
+    await userEvent.click(pill);
+    expect(screen.getByRole('button', LISTED('Ydre – Bygglovstaxa'))).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', LISTED('PBL, 9 kap. 4 §')));
+    expect(screen.getByRole('heading', { name: 'PBL, 9 kap. 4 §', level: 2 })).toBeInTheDocument();
+  });
+
+  it('opens one of the two at a time', async () => {
+    /** Opening the pipeline inspector closes the source list. */
+    history(answer(2, [CITATIONS]));
+    chat('s1');
+    const sources = await screen.findByRole('button', SOURCES_PILL);
+    const pipeline = screen.getByRole('button', PIPELINE_PILL);
+
+    await userEvent.click(sources);
+    expect(sources).toHaveAttribute('aria-expanded', 'true');
+    expect(pipeline).toHaveAttribute('aria-expanded', 'false');
+
+    await userEvent.click(pipeline);
+    expect(sources).toHaveAttribute('aria-expanded', 'false');
+    expect(pipeline).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.queryByRole('button', LISTED('PBL, 9 kap. 4 §'))).not.toBeInTheDocument();
+  });
+
+  it('shows no pills while the answer is written', async () => {
+    /** The pills come with the finished answer, not while its text streams. */
+    const push = liveStream();
+    chat();
+    await ask();
+    push({ type: 'session_id', session_id: 's9' });
+    push({ type: 'pipeline', ...CITATIONS });
+    push({ type: 'response.output_text.delta', delta: ANSWER });
+    await screen.findByText(written(new RegExp(HOUSE)));
+
+    expect(screen.queryByRole('button', SOURCES_PILL)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', PIPELINE_PILL)).not.toBeInTheDocument();
+
+    push({ type: 'done', session_id: 's9' });
+    push(null);
+    expect(await screen.findByRole('button', SOURCES_PILL)).toBeInTheDocument();
+    expect(screen.getByRole('button', PIPELINE_PILL)).toBeInTheDocument();
+  });
+
+  it('shows the retrieved chunks of a source', async () => {
+    /** An answer without numbered citations lists the sources named under it; one of them shows the chunks
+     *  that were retrieved from it. */
+    history(answer(2, [RETRIEVAL]));
+    chat('s1');
+
+    await userEvent.click(await screen.findByRole('button', SOURCES_PILL));
+    await userEvent.click(screen.getByRole('button', { name: /^PBL, 9 kap\. 4 §/ }));
+
+    expect(screen.getByText('Bygglov krävs för nybyggnad.')).toBeInTheDocument();
+    expect(screen.getByText('Law')).toBeInTheDocument();
+  });
+
+  it('says so when no chunk was recorded for a source', async () => {
+    /** A source the trace holds no chunk of says that none was recorded. */
+    history(answer(2, [RETRIEVAL]));
+    chat('s1');
+
+    await userEvent.click(await screen.findByRole('button', SOURCES_PILL));
+    await userEvent.click(screen.getByRole('button', { name: /^Ydre – Bygglovstaxa/ }));
+
+    expect(screen.getByText(/No chunk details were recorded for this answer/)).toBeInTheDocument();
+    expect(screen.queryByText('Bygglov krävs för nybyggnad.')).not.toBeInTheDocument();
+  });
+});
+
+describe('the source panel beside the map and the answers', () => {
+  const PANEL_TITLE = { name: 'PBL, 9 kap. 4 §', level: 2 };
+  const closePanel = () => userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
+
+  it('closes from its button', async () => {
+    /** The panel's Close button takes the panel away. */
+    history(answer(2, [CITATIONS]));
+    chat('s1');
+    await userEvent.click(await screen.findByRole('button', { name: '1' }));
+    expect(screen.getByRole('heading', PANEL_TITLE)).toBeInTheDocument();
+
+    await closePanel();
+
+    expect(screen.queryByRole('heading', PANEL_TITLE)).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('gives the map back when the source closes', async () => {
+    /** A source opened over an open map takes its place: the map button offers the map again, and once the
+     *  source is closed the map is shown as before. */
+    history(answer(2, [CITATIONS]));
+    chat('s1');
+    const number = await screen.findByRole('button', { name: '1' });
+    await userEvent.click(screen.getByRole('button', { name: 'Open map' }));
+    expect(screen.getByRole('button', { name: 'Hide map' })).toHaveAttribute('aria-pressed', 'true');
+
+    await userEvent.click(number);
+    expect(screen.getByRole('button', { name: 'Open map' })).toHaveAttribute('aria-pressed', 'false');
+
+    await closePanel();
+    expect(screen.getByRole('button', { name: 'Hide map' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('complementary', { name: 'Map' })).toBeInTheDocument();
+  });
+
+  it('tints a flagged claim only in the answer it belongs to', async () => {
+    /** Two answers flag the same claim, each for another sentence: the flag clicked in the second answer tints
+     *  that answer's sentence alone. */
+    const LATE = 'It is paid in advance';
+    const lacking = (sentence: string) => answer(sentence === FEE ? 2 : 4, [CITATIONS, checked(HOUSE_SUPPORTED,
+      { text: `${FEE}. ${LATE}`, verdict: 'unsupported', chunk_ids: [B], supporting: [], unbacked: [sentence] })],
+      { content: `${HOUSE} [1]. ${FEE}. ${LATE} [2].${SOURCES}` });
+    history(
+      lacking(FEE),
+      { id: 3, role: 'user', content: 'And the fee?', session_id: 's1', created_at: '2026-11-12T10:01:00Z' },
+      lacking(LATE),
+    );
+    chat('s1');
+
+    await userEvent.click((await screen.findAllByRole('button', { name: MAY_NOT_BACK }))[1]);
+
+    expect(screen.getByRole('region', { name: 'Claim that could not be confirmed' })).toBeInTheDocument();
+    expect(tinted()).toEqual([LATE]);
   });
 });
 
@@ -1677,7 +2189,7 @@ describe('answer actions', () => {
     push({ type: 'session_id', session_id: 's9' });
     push({ type: 'message_ids', user_message_id: 6, assistant_message_id: 7 });
     push({ type: 'response.output_text.delta', delta: 'The first part.' });
-    await screen.findByText(/The first part/);
+    await screen.findByText(written(/The first part/));
 
     await userEvent.click(screen.getByRole('button', { name: 'Stop' }));
     await waitFor(() => expect(stops).toEqual(['7']));

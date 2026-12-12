@@ -8,7 +8,7 @@ import type { ExpressionSpecification, GeoJSONSource, Map as MapLibreMap, MapMou
 import type { MessageKey } from '@/lib/messages';
 import { COVERAGE_COLOURS, MATCH_COLOURS, type BBox, type Pin, type ReviewCoverage, type ReviewPlanProperties,
          type ReviewPlans } from '@/lib/place';
-import { fill, useLanguage } from '@/lib/i18n';
+import { fill, type Translate, useLanguage } from '@/lib/i18n';
 
 export interface PlaceOutline {
   id: string;
@@ -59,6 +59,24 @@ const KIND_STYLE: { kind: PlaceOutline['kind']; color: string; fill: number; wid
   { kind: 'property', color: '#0a84ff', fill: 0.14, width: 2.5 },
 ];
 const EMPTY: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
+const PIN_SHAPE = 'M17 43C17 43 32 27.5 32 16.5a15 15 0 1 0-30 0C2 27.5 17 43 17 43Z';
+
+// The pin's element, 34 x 44 px with its tip at the bottom centre. MapLibre places this root (absolute, moved with
+// a transform), so the motion is on what `dropPin` puts inside it
+function pinElement(): HTMLElement {
+  const root = document.createElement('div');
+  root.className = 'pointer-events-none h-11 w-[34px]';
+  return root;
+}
+
+// Draws the pin again, which plays its drop from the start (and, unless `proposed`, the ripple that spreads from its tip).
+// The markup is fixed text, never data
+function dropPin(root: HTMLElement, proposed: boolean) {
+  const colour = proposed ? 'var(--ink3)' : 'var(--brand)';
+  root.innerHTML = `<svg viewBox="0 0 34 44" aria-hidden="true" class="ui-pin-drop absolute inset-0 drop-shadow-[0_3px_4px_rgba(0,0,0,0.28)]">`
+    + `<path d="${PIN_SHAPE}" fill="${colour}" stroke="#fff" stroke-width="2.5"/><circle cx="17" cy="16.5" r="5.5" fill="#fff"/></svg>`
+    + (proposed ? '' : '<i class="ui-pin-ripple absolute -bottom-[7px] left-1/2 -ml-[7px] block size-3.5 rounded-full border-2 border-brand"></i>');
+}
 
 function featureCollection(outlines: PlaceOutline[]): GeoJSON.FeatureCollection {
   return {
@@ -127,7 +145,7 @@ function viewOf(map: MapLibreMap): MapView {
 const MATCH_LABEL: Record<string, MessageKey> = { link: 'place.matchLink', akt: 'place.matchAkt', name: 'place.matchName' };
 
 // The plan's aktbeteckning, name and match level, as text (never HTML from the data)
-function planPopup(properties: ReviewPlanProperties, t: (key: MessageKey) => string): HTMLElement {
+function planPopup(properties: ReviewPlanProperties, t: Translate): HTMLElement {
   const root = document.createElement('div');
   root.className = 'space-y-0.5 text-[13px] text-zinc-900';
   const lines = [
@@ -146,7 +164,7 @@ function planPopup(properties: ReviewPlanProperties, t: (key: MessageKey) => str
   return root;
 }
 
-function matchedBy(match: string, t: (key: MessageKey) => string): string {
+function matchedBy(match: string, t: Translate): string {
   const key = MATCH_LABEL[match];
   return fill(t('place.matchedBy'), { match: key ? t(key).toLowerCase() : match });
 }
@@ -223,8 +241,8 @@ export default function PlaceMap({ pin, outlines, bounds, bottomInset = 0, propo
         setReady(true);
         onViewChangeRef.current?.(viewOf(map));
       });
-      markerRef.current = new maplibregl.Marker({ color: '#ff375f' });
-      proposalRef.current = new maplibregl.Marker({ color: '#8e8e93' }); // grey until the user pins it
+      markerRef.current = new maplibregl.Marker({ element: pinElement(), anchor: 'bottom' });
+      proposalRef.current = new maplibregl.Marker({ element: pinElement(), anchor: 'bottom' }); // grey until pinned
       mapRef.current = map;
     });
     return () => {
@@ -254,16 +272,25 @@ export default function PlaceMap({ pin, outlines, bounds, bottomInset = 0, propo
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the card moving must not refit the kommun
   }, [ready, bounds, pin]);
 
+  // A pin set or moved drops in; the map zooms to it, at once when the panel opens on a place already pinned
+  const opening = useRef(true);
   useEffect(() => {
     const map = mapRef.current;
     const marker = markerRef.current;
     if (!ready || !map || !marker) return;
+    const first = opening.current;
+    opening.current = false;
     if (!pin) {
       marker.remove();
       return;
     }
+    dropPin(marker.getElement(), false);
     marker.setLngLat([pin.lon, pin.lat]).addTo(map);
-    if (map.getZoom() < PIN_ZOOM) map.easeTo({ center: [pin.lon, pin.lat], zoom: PIN_ZOOM, duration: 400 });
+    // With the card's inset: this move replaces the one that follows the card, which starts in the same render
+    if (map.getZoom() < PIN_ZOOM) {
+      map.easeTo({ center: [pin.lon, pin.lat], zoom: PIN_ZOOM, padding: padding(map, bottomInset), duration: first ? 0 : 400 });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the card moving must not move the map to the pin again
   }, [ready, pin]);
 
   useEffect(() => {
@@ -274,6 +301,7 @@ export default function PlaceMap({ pin, outlines, bounds, bottomInset = 0, propo
       marker.remove();
       return;
     }
+    dropPin(marker.getElement(), true);
     marker.setLngLat([proposal.lon, proposal.lat]).addTo(map);
     map.easeTo({ center: [proposal.lon, proposal.lat], zoom: Math.max(map.getZoom(), PIN_ZOOM), duration: 500 });
   }, [ready, proposal]);

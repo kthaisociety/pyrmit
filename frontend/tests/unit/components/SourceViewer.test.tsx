@@ -1,8 +1,9 @@
 // Component tests for components/SourceViewer.tsx.
-import { render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { useState } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import SourceViewer, { Citation } from '@/components/SourceViewer';
 import { LanguageProvider } from '@/lib/i18n';
@@ -49,6 +50,230 @@ const downloadFirst = (): (() => void) => {
   );
   return finishDownload;
 };
+
+describe('beside the chat or over the page', () => {
+  const widen = (width: number) => {
+    Object.defineProperty(window, 'innerWidth', { value: width, configurable: true });
+    window.dispatchEvent(new Event('resize'));
+  };
+  // What surrounds the panel. Over the page that is the backdrop filling the window, so in a browser a click
+  // anywhere beside the panel lands on it; jsdom lays nothing out, so the tests click it through the panel's parent.
+  const around = (panel: HTMLElement) => panel.parentElement as HTMLElement;
+  afterEach(() => widen(1024));
+
+  it('sits beside the chat on a wide window', () => {
+    /** With room for both, the panel is docked: a part of the page, not a dialog over the answer it belongs to. */
+    widen(1440);
+    render(<SourceViewer citation={citation} onClose={vi.fn()} dock />, { wrapper: LanguageProvider });
+
+    expect(screen.getByRole('complementary')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('lies over the page on a narrow window', () => {
+    /** Docked, the panel would leave the chat too little room: it is a dialog over the page. */
+    widen(1024);
+    render(<SourceViewer citation={citation} onClose={vi.fn()} dock />, { wrapper: LanguageProvider });
+
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+  });
+
+  it('follows the window as it is resized', () => {
+    /** A docked panel becomes an overlay when the window gets too narrow for it. */
+    widen(1440);
+    render(<SourceViewer citation={citation} onClose={vi.fn()} dock />, { wrapper: LanguageProvider });
+
+    act(() => widen(1024));
+
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+  });
+
+  it('lies over the page without the dock, however wide the window', () => {
+    /** Only the chat docks the panel: anywhere else (the Database view) it is a dialog over the page. */
+    widen(1440);
+    render(<SourceViewer citation={citation} onClose={vi.fn()} />, { wrapper: LanguageProvider });
+
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('opens a PDF over the page even on a wide window', async () => {
+    /** A PDF page needs the width: the docked panel becomes a dialog over the page once a PDF is open. */
+    server.use(http.get('*/api/docs/locate', () => HttpResponse.json(located)));
+    widen(1440);
+    render(<SourceViewer citation={citation} onClose={vi.fn()} dock />, { wrapper: LanguageProvider });
+    expect(screen.getByRole('complementary')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: /Open the PDF at this passage/ }));
+    await screen.findByText(OPENED);
+
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+  });
+
+  it('is named by its title', () => {
+    /** Docked or over the page, the panel is announced by the label of the source it shows. */
+    widen(1440);
+    render(<SourceViewer citation={citation} onClose={vi.fn()} dock />, { wrapper: LanguageProvider });
+
+    expect(screen.getByRole('complementary', { name: citation.label })).toBeInTheDocument();
+
+    act(() => widen(1024));
+
+    expect(screen.getByRole('dialog', { name: citation.label })).toBeInTheDocument();
+  });
+
+  it('closes on a click outside the panel', async () => {
+    /** Over the page, a click beside the panel closes it; a click in the panel does not. */
+    widen(1024);
+    const onClose = vi.fn();
+    render(<SourceViewer citation={citation} onClose={onClose} dock />, { wrapper: LanguageProvider });
+    const panel = screen.getByRole('dialog');
+
+    await userEvent.click(within(panel).getByRole('heading', { name: citation.label }));
+    expect(onClose).not.toHaveBeenCalled();
+
+    await userEvent.click(around(panel));
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('has nothing outside to click when docked', async () => {
+    /** Beside the chat nothing covers the page: a click elsewhere, as on the chat, leaves the panel open. */
+    widen(1440);
+    const onClose = vi.fn();
+    render(<><button>Ask</button><SourceViewer citation={citation} onClose={onClose} dock /></>,
+      { wrapper: LanguageProvider });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Ask' }));
+    await userEvent.click(around(screen.getByRole('complementary')));
+    await userEvent.click(document.body);
+
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
+describe('opening and closing', () => {
+  const CLOSE = { name: 'Close' };
+  const another: Citation = { ...citation, n: 2, label: 'Vallentuna – Planbeskrivning Kårsta' };
+
+  // Plays `scene` in a browser that can be asked about motion (jsdom has no matchMedia: the panel then closes at
+  // once), `reduced` being its answer to "prefers reduced motion", with the clock held still. Both are put back.
+  // Clicks in a scene go through fireEvent: userEvent waits on a timer of its own, which a held clock never fires.
+  const withMotion = (reduced: boolean, scene: () => void) => {
+    const before = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: () => ({ matches: reduced, addEventListener() {}, removeEventListener() {} }),
+    });
+    vi.useFakeTimers();
+    try {
+      scene();
+    } finally {
+      vi.useRealTimers();
+      if (before) Object.defineProperty(window, 'matchMedia', before);
+      else Reflect.deleteProperty(window, 'matchMedia');
+    }
+  };
+  const wait = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
+
+  // A page with the number that opens the panel, as the chat has
+  function Page() {
+    const [open, setOpen] = useState(false);
+    return (
+      <>
+        <button onClick={() => setOpen(true)}>Source 1</button>
+        {open && <SourceViewer citation={citation} onClose={() => setOpen(false)} />}
+      </>
+    );
+  }
+
+  it('closes after its glide', () => {
+    /** Where motion is allowed, Close lets the panel glide out for 160 ms before the page takes it away. */
+    withMotion(false, () => {
+      const onClose = vi.fn();
+      render(<SourceViewer citation={citation} onClose={onClose} />, { wrapper: LanguageProvider });
+
+      fireEvent.click(screen.getByRole('button', CLOSE));
+      expect(onClose).not.toHaveBeenCalled();
+      wait(100);
+      expect(onClose).not.toHaveBeenCalled();
+      wait(60);
+
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('closes at once where motion is reduced', () => {
+    /** A visitor who asked for less motion gets no glide: Close takes the panel away immediately. */
+    withMotion(true, () => {
+      const onClose = vi.fn();
+      render(<SourceViewer citation={citation} onClose={onClose} />, { wrapper: LanguageProvider });
+
+      fireEvent.click(screen.getByRole('button', CLOSE));
+
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('stays open when another source is opened while it closes', () => {
+    /** A citation clicked during the glide out calls the close off: the panel shows that source and stays. */
+    withMotion(false, () => {
+      const onClose = vi.fn();
+      const { rerender } = render(<SourceViewer citation={citation} onClose={onClose} />, { wrapper: LanguageProvider });
+
+      fireEvent.click(screen.getByRole('button', CLOSE));
+      rerender(<SourceViewer citation={another} onClose={onClose} />);
+      wait(200);
+
+      expect(onClose).not.toHaveBeenCalled();
+      expect(screen.getByRole('dialog', { name: another.label })).toBeInTheDocument();
+    });
+  });
+
+  it('moves the keyboard focus into the panel and back to what opened it', async () => {
+    /** Opening puts the focus in the panel, so the keyboard continues there; closing gives it back to the opener. */
+    render(<Page />, { wrapper: LanguageProvider });
+    const opener = screen.getByRole('button', { name: 'Source 1' });
+
+    await userEvent.click(opener);
+    expect(screen.getByRole('dialog')).toContainElement(document.activeElement as HTMLElement);
+
+    await userEvent.click(screen.getByRole('button', CLOSE));
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
+  });
+
+  it('closes on Escape', async () => {
+    /** Escape closes the panel, like its Close button. */
+    const onClose = vi.fn();
+    render(<SourceViewer citation={citation} onClose={onClose} />, { wrapper: LanguageProvider });
+
+    await userEvent.keyboard('{Escape}');
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves Escape to a field that already took it', async () => {
+    /** A field that cancels on Escape, as the sidebar's rename field does, keeps the key: the panel stays open. */
+    const onClose = vi.fn();
+    render(
+      <>
+        <input aria-label="Rename the chat" onKeyDown={(event) => { if (event.key === 'Escape') event.preventDefault(); }} />
+        <SourceViewer citation={citation} onClose={onClose} />
+      </>,
+      { wrapper: LanguageProvider },
+    );
+
+    act(() => screen.getByRole('textbox', { name: 'Rename the chat' }).focus());
+    await userEvent.keyboard('{Escape}');
+
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});
 
 const legacy: Citation = {
   n: 2,

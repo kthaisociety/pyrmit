@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { createContext, useContext, useState, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import type { Citation } from '@/components/SourceViewer';
 import { Flag } from 'lucide-react';
@@ -62,19 +62,24 @@ function FlagButton({ label, onClick, onHover }: {
     <button type="button" title={label} aria-label={label} onClick={onClick}
             onMouseEnter={() => onHover?.(true)} onMouseLeave={() => onHover?.(false)}
             onFocus={() => onHover?.(true)} onBlur={() => onHover?.(false)}
-            className="ml-0.5 inline-flex translate-y-[1px] rounded p-0.5 align-baseline text-red-600 transition hover:bg-red-50 hover:text-red-700 dark:text-red-500 dark:hover:bg-red-950/60">
+            className="ui-flag ml-0.5 inline-flex translate-y-[2px] rounded-md p-1 align-baseline">
       <Flag size={12} fill="currentColor" aria-hidden />
     </button>
   );
 }
 
 // A text of the answer a flag is about: unmarked, tinted only while its flag is hovered or focused
-function FlaggedText({ label, onOpen, children }: { label: string; onOpen: () => void; children: ReactNode }) {
+// (open: its sources are shown in the source panel)
+function FlaggedText({ label, onOpen, open = false, children }: {
+  label: string;
+  onOpen: () => void;
+  open?: boolean;
+  children: ReactNode;
+}) {
   const [hovered, setHovered] = useState(false);
   return (
     <>
-      <mark data-tinted={hovered}
-            className={`rounded-sm text-inherit transition-colors ${hovered ? 'bg-red-100 dark:bg-red-950/70' : 'bg-transparent'}`}>
+      <mark data-tinted={hovered || open} className="ui-claim">
         {children}
       </mark>
       {'⁠' /* word joiner: the flag never wraps to a line of its own */}
@@ -82,6 +87,45 @@ function FlaggedText({ label, onOpen, children }: { label: string; onOpen: () =>
     </>
   );
 }
+
+// While an answer is written, each of its words sits in a span of its own, so a new word fades in (class ui-word)
+// and the words already there stay as they are. Code is left alone.
+interface HastNode {
+  type: string;
+  tagName?: string;
+  value?: string;
+  properties?: Record<string, unknown>;
+  children?: HastNode[];
+}
+
+function wrapWords(node: HastNode): void {
+  if (!node.children || node.tagName === 'code' || node.tagName === 'pre') return;
+  node.children = node.children.flatMap((child) => {
+    if (child.type !== 'text' || !child.value?.trim()) {
+      wrapWords(child);
+      return [child];
+    }
+    return (child.value.match(/\s*\S+\s*/g) ?? []).map((word) => ({
+      type: 'element', tagName: 'span', properties: { className: ['ui-word'] }, children: [{ type: 'text', value: word }],
+    }));
+  });
+}
+
+const fadeInWords = () => wrapWords;
+
+// A flag's link becomes an element of a kind of its own. react-markdown names a paragraph's children by their tag
+// and their place among that tag: a flag counted with the links would rename every citation number after it when
+// the claim check arrives, and React would build those numbers again (entrance replayed, keyboard focus dropped)
+const FLAG_TAG = 'claim-flag';
+
+function tagFlags(node: HastNode): void {
+  for (const child of node.children ?? []) {
+    if (child.tagName === 'a' && String(child.properties?.href).startsWith('#flag-')) child.tagName = FLAG_TAG;
+    tagFlags(child);
+  }
+}
+
+const tagClaimFlags = () => tagFlags;
 
 // A flag's text becomes markdown link text, which cannot hold brackets
 const canMark = (text: string) => text.length > 0 && !/[[\]]/.test(text);
@@ -106,54 +150,79 @@ function markFlags(body: string, flags: ClaimFlag[]): { marked: string; missing:
   return { marked, missing };
 }
 
+// What a link of the answer's markdown needs to become a citation chip or a flagged text
+interface Links {
+  citations: Citation[];
+  flags: ClaimFlag[];
+  openFlag?: ClaimFlag;
+  onOpen: (citation: Citation) => void;
+  onOpenFlag?: (flag: ClaimFlag) => void;
+}
+
+const LinksContext = createContext<Links | null>(null);
+
+// A link of the answer: a citation chip (#cite-n), a flagged text (#flag-i), else a link to another site. It
+// reads the answer's citations and flags from the context, so it is the same component at every render: one made
+// anew in CitedMarkdown would have React build every chip and flag again each time the chat re-renders, replaying
+// their entrance and dropping the keyboard focus
+function MarkdownLink({ href, children }: { href?: string; children?: ReactNode }) {
+  const { t } = useLanguage();
+  const links = useContext(LinksContext);
+  if (links && href?.startsWith('#cite-')) {
+    const citation = links.citations.find((item) => item.n === Number(href.slice(6)));
+    return (
+      <button
+        type="button"
+        onClick={() => citation && links.onOpen(citation)}
+        disabled={!citation}
+        title={citation?.label ?? t('source.detailsUnavailable')}
+        className="ui-cite mx-0.5 inline-grid h-[19px] min-w-[19px] translate-y-[-1px] place-items-center rounded-md px-[5px] align-baseline text-[11px] font-semibold leading-none no-underline disabled:cursor-default disabled:bg-zinc-100 disabled:text-zinc-500 dark:disabled:bg-zinc-800"
+      >
+        {children}
+      </button>
+    );
+  }
+  const flag = links && href?.startsWith('#flag-') ? links.flags[Number(href.slice(6))] : undefined;
+  if (links && flag) {
+    return (
+      <FlaggedText label={t(FLAG_HOVER[flag.verdict])} onOpen={() => links.onOpenFlag?.(flag)}
+                   open={links.openFlag?.text === flag.text}>
+        {children}
+      </FlaggedText>
+    );
+  }
+  return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+}
+
+const COMPONENTS = { a: MarkdownLink, [FLAG_TAG]: MarkdownLink };
+const PLUGINS = [tagClaimFlags];
+const WRITING_PLUGINS = [tagClaimFlags, fadeInWords];
+
 // Markdown answer whose [n] citations are chips opening the cited source (onOpen); used by the chat and the
 // benchmark view. Each flag's text is left unmarked and followed by a red flag (#138) whose hover text says that
 // the sources may not back the claim, or that it cites none, in the page language; hovering the flag tints the text
 // it is about, a click hands the flag to onOpenFlag. A flag whose text is not in the answer is listed below it with
 // its flag. When any claim is flagged, one line under the answer counts them.
-export default function CitedMarkdown({ body, citations, onOpen, flags = [], onOpenFlag }: {
+// openFlag: the flag whose sources are open (its text stays tinted); writing: the answer's text is still coming,
+// so its new words fade in.
+export default function CitedMarkdown({ body, citations, onOpen, flags = [], onOpenFlag, openFlag, writing = false }: {
   body: string;
   citations: Citation[];
   onOpen: (citation: Citation) => void;
   flags?: ClaimFlag[];
   onOpenFlag?: (flag: ClaimFlag) => void;
+  openFlag?: ClaimFlag;
+  writing?: boolean;
 }) {
   const { marked, missing } = markFlags(citations.length > 0 ? linkCitations(body) : body, flags);
   const { t } = useLanguage();
   return (
     <>
-    <ReactMarkdown
-      components={{
-        a: ({ href, children }) => {
-          const cited = href?.startsWith('#cite-') ? Number(href.slice(6)) : null;
-          if (cited !== null) {
-            const citation = citations.find((item) => item.n === cited);
-            return (
-              <button
-                type="button"
-                onClick={() => citation && onOpen(citation)}
-                disabled={!citation}
-                title={citation?.label ?? t('source.detailsUnavailable')}
-                className="mx-px inline-flex min-w-[1.25rem] translate-y-[-1px] items-center justify-center rounded bg-blue-100 px-1 align-baseline text-[10px] font-semibold leading-4 text-blue-700 no-underline hover:bg-blue-200 disabled:cursor-default disabled:bg-zinc-100 disabled:text-zinc-500 dark:bg-blue-950 dark:text-blue-300 dark:hover:bg-blue-900"
-              >
-                {children}
-              </button>
-            );
-          }
-          const flag = href?.startsWith('#flag-') ? flags[Number(href.slice(6))] : undefined;
-          if (flag) {
-            return (
-              <FlaggedText label={t(FLAG_HOVER[flag.verdict])} onOpen={() => onOpenFlag?.(flag)}>
-                {children}
-              </FlaggedText>
-            );
-          }
-          return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
-        },
-      }}
-    >
-      {marked}
-    </ReactMarkdown>
+    <LinksContext.Provider value={{ citations, flags, openFlag, onOpen, onOpenFlag }}>
+      <ReactMarkdown rehypePlugins={writing ? WRITING_PLUGINS : PLUGINS} components={COMPONENTS}>
+        {marked}
+      </ReactMarkdown>
+    </LinksContext.Provider>
     {missing.length > 0 && (
       <ul className="mt-2 list-none space-y-1 pl-0 text-xs text-zinc-600 dark:text-zinc-300">
         {missing.map((flag) => (
@@ -165,7 +234,8 @@ export default function CitedMarkdown({ body, citations, onOpen, flags = [], onO
       </ul>
     )}
     {flags.length > 0 && (
-      <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
+      <p className="mt-3 flex items-center gap-1.5 text-[13px] text-danger">
+        <Flag size={12} fill="currentColor" aria-hidden className="shrink-0" />
         {flags.length === 1 ? t('claim.countOne') : fill(t('claim.countMany'), { n: String(flags.length) })}
       </p>
     )}

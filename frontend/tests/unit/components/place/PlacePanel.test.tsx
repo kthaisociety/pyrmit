@@ -11,7 +11,7 @@ import type { PlaceMapProps } from '@/components/place/PlaceMap';
 import type { BBox, Pin, PlaceSearchResult } from '@/lib/place';
 import { LanguageProvider } from '@/lib/i18n';
 
-import { kungsangen, reviewCoverage, reviewPlans } from '../../../mocks/place';
+import { kaboOutside, kungsangen, reviewCoverage, reviewPlans } from '../../../mocks/place';
 import { server } from '../../../mocks/server';
 
 const NACKA: BBox = [18.0, 59.25, 18.4, 59.4];
@@ -46,6 +46,17 @@ function WithLanguageSwitch() {
   return createElement('div', null, createElement(LanguageSwitch), createElement(Harness));
 }
 
+// The place lookup answers only once the returned function is called
+function profileOnHold(): () => void {
+  let answer: () => void = () => {};
+  const asked = new Promise<void>((resolve) => { answer = resolve; });
+  server.use(http.get('*/api/place/profile', async ({ request }) => {
+    await asked;
+    return HttpResponse.json(Number(new URL(request.url).searchParams.get('lat')) > 59.87 ? kaboOutside : kungsangen);
+  }));
+  return answer;
+}
+
 async function openKungsangen() {
   render(createElement(WithLanguageSwitch), { wrapper: LanguageProvider });
   await userEvent.click(screen.getByRole('button', { name: 'Click Kungsängen' }));
@@ -63,6 +74,65 @@ describe('map panel', () => {
     expect(south).toBeLessThan(59.86);
     expect(north).toBeGreaterThan(59.86);
     expect(screen.getByTestId('map')).toHaveAttribute('data-bounds', FIRST_VIEW.join(','));
+  });
+
+  it('says to click the map before a place is pinned', async () => {
+    /** With no pin the panel says what to do; the line is gone once a place has its card. */
+    render(createElement(Harness), { wrapper: LanguageProvider });
+    expect(screen.getByText('Click the map to pin a place in Uppsala.')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Click Kungsängen' }));
+
+    expect(await screen.findByText('Uppsala Kungsängen 7:8')).toBeInTheDocument();
+    expect(screen.queryByText('Click the map to pin a place in Uppsala.')).not.toBeInTheDocument();
+  });
+
+  it('says the place is being looked up', async () => {
+    /** Until the place's data has come the panel says it is looking the place up, then shows the card instead. */
+    const answer = profileOnHold();
+    render(createElement(Harness), { wrapper: LanguageProvider });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Click Kungsängen' }));
+
+    expect(screen.getByRole('status')).toHaveTextContent('Looking up the place…');
+    expect(screen.queryByText('Uppsala Kungsängen 7:8')).not.toBeInTheDocument();
+
+    answer();
+
+    expect(await screen.findByText('Uppsala Kungsängen 7:8')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('keeps the previous card while the next place is looked up', async () => {
+    /** Moving the pin leaves the card of the place before on screen, with the lookup said, until the new one comes. */
+    render(createElement(Harness), { wrapper: LanguageProvider });
+    await userEvent.click(screen.getByRole('button', { name: 'Click Kungsängen' }));
+    await screen.findByText('Uppsala Kungsängen 7:8');
+    const answer = profileOnHold();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Click Kåbo' }));
+
+    expect(screen.getByRole('status')).toHaveTextContent('Looking up the place…');
+    expect(screen.getByText('Uppsala Kungsängen 7:8')).toBeInTheDocument();
+
+    answer();
+
+    expect(await screen.findByText('Uppsala Kåbo 1:1')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('folds and unfolds the card', async () => {
+    /** The grabber on top of the card folds it to a strip and unfolds it again, and says which it will do. */
+    render(createElement(Harness), { wrapper: LanguageProvider });
+    await userEvent.click(screen.getByRole('button', { name: 'Click Kungsängen' }));
+    await screen.findByText('Uppsala Kungsängen 7:8');
+    expect(screen.getByRole('button', { name: 'Collapse place card' })).toHaveAttribute('aria-expanded', 'true');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Collapse place card' }));
+    expect(screen.getByRole('button', { name: 'Expand place card' })).toHaveAttribute('aria-expanded', 'false');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Expand place card' }));
+    expect(screen.getByRole('button', { name: 'Collapse place card' })).toHaveAttribute('aria-expanded', 'true');
   });
 
   it('shows an action at the top of the place sheet', async () => {
