@@ -246,6 +246,9 @@ class AgentRun:
     questions: list[AskedQuestion] = field(default_factory=list)
     offer_pin: bool = False  # ask_user: the card also offers to pin the place on the map
     error: str | None = None
+    # record=True (AID-124): {"instructions", "tools": the schemas offered, "turns": one per model call, with the
+    # input it was sent, its output items, usage and time, and the "tool_results" of the calls it made, whole}
+    transcript: dict = field(default_factory=dict)
 
 
 def _add_usage(total: dict, usage) -> None:
@@ -334,6 +337,11 @@ def questions_text(questions: list[AskedQuestion]) -> str:
     return "\n".join(asked.question for asked in questions)
 
 
+def _copy(items: list) -> list:
+    """A deep copy that later changes to the conversation do not reach (the recorded input of a model call)."""
+    return json.loads(json.dumps(items, ensure_ascii=False, default=str))
+
+
 def _run_call(tools: CorpusTools, call) -> tuple:
     try:
         arguments = json.loads(call.arguments or "{}")
@@ -347,10 +355,11 @@ def _run_call(tools: CorpusTools, call) -> tuple:
 def run_agent(question: str, tools: CorpusTools, history: list[dict] | None = None, model: str | None = None,
               effort: str = "medium", explore_effort: str | None = "low", max_steps: int = 10,
               on_event: Callable[[dict], None] | None = None, disabled_tools: set[str] | None = None,
-              allow_ask: bool = True) -> AgentRun:
+              allow_ask: bool = True, record: bool = False) -> AgentRun:
     """`effort` for the final answer, `explore_effort` for the tool-calling turns (None: same as `effort`).
     `disabled_tools` removes tools for a run (benchmark ablations, e.g. no map reading); `allow_ask=False` leaves
-    ask_user out (the message answers the agent's own question)."""
+    ask_user out (the message answers the agent's own question). `record=True` keeps the whole loop in
+    `run.transcript` and asks the model for its reasoning summary."""
     client = get_openai_client()
     model = resolve_model_name(model or os.getenv("AGENT_MODEL", DEFAULT_MODEL))
     explore_effort = explore_effort or effort
@@ -367,6 +376,22 @@ def run_agent(question: str, tools: CorpusTools, history: list[dict] | None = No
     instructions = SYSTEM_PROMPT.replace(NATIONAL_SCOPE, kommun_scope(tools)) + note
     if not allow_ask:
         instructions = instructions.replace(ASK_GUIDE, ANSWERED_GUIDE)
+    summary = {"summary": "auto"} if record else {}
+    if record:
+        run.transcript = {"instructions": instructions, "tools": schemas, "turns": []}
+
+    def record_turn(step: int, turn_effort: str, sent: list | None, offered: list, response, output_text: str,
+                    turn_started: float, tool_choice: str | None = None) -> None:
+        if not record:
+            return
+        usage: dict = {}
+        _usage_dict(usage, getattr(response, "usage", None))
+        run.transcript["turns"].append({
+            "turn": step, "model": model, "effort": turn_effort, "tools": [tool["name"] for tool in offered],
+            "tool_choice": tool_choice, "input": sent,
+            "output": _copy([item.model_dump(exclude_none=True) for item in getattr(response, "output", None) or []]),
+            "output_text": output_text, "usage": usage, "ms": round((time.perf_counter() - turn_started) * 1000),
+            "tool_results": []})
     # An image goes with the next model call only (re-sending every image each turn multiplied the input tokens):
     # `fresh` = attached, not sent yet; `shown` = sent once, replaced by text before the following call
     fresh: list[int] = []
@@ -392,13 +417,17 @@ def run_agent(question: str, tools: CorpusTools, history: list[dict] | None = No
             conversation.append({"role": "user", "content": "Tool budget reached: call answer_ready now with the "
                                                             "mode of the question."})
         send_images_once()
+        offered = [ANSWER_READY_TOOL] if last else schemas
+        sent = _copy(conversation) if record else None
         response = client.responses.create(
             model=model, instructions=instructions, input=conversation,
-            tools=[ANSWER_READY_TOOL] if last else schemas, reasoning={"effort": explore_effort},
+            tools=offered, reasoning={"effort": explore_effort, **summary},
             **({"tool_choice": "required"} if last else {}),
         )
         run.llm_calls += 1
         _add_usage(run.usage, response.usage)
+        record_turn(step, explore_effort, sent, offered, response, response.output_text or "", turn_started,
+                    "required" if last else None)
         calls = [item for item in response.output if item.type == "function_call"]
         turn_event(step, explore_effort, response, turn_started,
                    ", ".join(f"{c.name}({c.arguments})" for c in calls) or "answered directly")
@@ -440,6 +469,10 @@ def run_agent(question: str, tools: CorpusTools, history: list[dict] | None = No
             if result.image_png:
                 fresh.append(len(conversation))
                 conversation.append(image_message(result))
+            if record:
+                run.transcript["turns"][-1]["tool_results"].append({
+                    "call_id": call.call_id, "name": call.name, "arguments": arguments, "output": result.text,
+                    "chunk_ids": result.chunk_ids, "error": result.error, "image": bool(result.image_png), "ms": ms})
             run.steps.append({"tool": call.name, "arguments": arguments, "chunks": result.chunk_ids,
                               "output_chars": len(result.text), "image": bool(result.image_png), "ms": ms, "turn": step,
                               "error": result.error})
@@ -459,8 +492,9 @@ def run_agent(question: str, tools: CorpusTools, history: list[dict] | None = No
                                                             f"in the required format. {ANSWER_LANGUAGE_REMINDER}"})
         turn_started = time.perf_counter()
         send_images_once()
+        sent = _copy(conversation) if record else None
         stream = client.responses.create(model=model, instructions=instructions, input=conversation,
-                                         reasoning={"effort": effort}, stream=True)
+                                         reasoning={"effort": effort, **summary}, stream=True)
         parts, final = [], None
         for event in stream:
             if event.type == "response.output_text.delta" and event.delta:
@@ -475,6 +509,7 @@ def run_agent(question: str, tools: CorpusTools, history: list[dict] | None = No
         if final is not None:
             _add_usage(run.usage, final.usage)
             turn_event(run.llm_calls, effort, final, turn_started, "final answer")
+        record_turn(run.llm_calls, effort, sent, [], final, run.answer, turn_started)
 
     # Every "c:<id>", also inside grouped citations like "[c:<id>; c:<id>]" or "[PBL 9 kap. 4 §; c:<id>]"
     run.cited_chunks = list(dict.fromkeys(re.findall(r"c:([0-9a-f]{8,16})(?![0-9a-f])", run.answer)))

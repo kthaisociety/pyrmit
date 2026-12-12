@@ -186,6 +186,7 @@ def stream_agent(question: str, history: list[dict], record: Callable[..., None]
     event, or once the generator is closed."""
     from agentic.agent import OFF_TOPIC, run_agent
     from agentic.tools import resolve_cited
+    from agentic.trajectory import trajectory_dir
 
     tools = get_tools()
     events: queue.Queue = queue.Queue()
@@ -205,7 +206,7 @@ def stream_agent(question: str, history: list[dict], record: Callable[..., None]
                 effort=os.getenv("AGENT_EFFORT", "medium").strip(),
                 explore_effort=os.getenv("AGENT_EXPLORE_EFFORT", "medium").strip() or None,
                 max_steps=int(os.getenv("AGENT_MAX_STEPS", "10")),
-                on_event=on_event, allow_ask=allow_ask,
+                on_event=on_event, allow_ask=allow_ask, record=trajectory_dir() is not None,
             )
         except Exception as exc:  # noqa: BLE001 - one failing case, call or item must not stop the run
             outcome["error"] = exc

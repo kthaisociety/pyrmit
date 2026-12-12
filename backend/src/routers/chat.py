@@ -26,6 +26,7 @@ from dependencies import get_current_user
 from agentic.agent import OFF_TOPIC
 from agentic.claim_check import check_claims
 from agentic.service import AgentStopped, agent_enabled
+from agentic.trajectory import save_trajectory, trajectory_dir
 from localrag.service import SWEDISH_QUERY_SUFFIX, local_backend_enabled, retrieve as local_retrieve, split_rewrite
 from llm import (
     build_responses_input,
@@ -122,6 +123,22 @@ def _check_claims(run, place: str | None = None) -> dict:
         return resolve_cited(tools.get_chunk, chunk_id, run.seen_chunks)
 
     return check_claims(run.answer, get_chunk, place).as_event()
+
+
+def _save_trajectory(message_id: int, session_id: str, **record) -> None:
+    """The answer's whole agent loop as a file, when AGENT_TRAJECTORY_DIR is set (AID-124); never fails the chat."""
+    folder = trajectory_dir()
+    if folder is None:
+        return
+    run = record.pop("run")
+    try:
+        save_trajectory(folder, message_id, {
+            "message_id": message_id, "session_id": session_id, "saved_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            **record, "answer_raw": run.answer, "mode": run.mode, "llm_calls": run.llm_calls, "seconds": run.seconds,
+            "first_token_s": run.first_token_s, "usage": run.usage, "steps": run.steps, "seen_chunks": run.seen_chunks,
+            "cited_chunks": run.cited_chunks, "transcript": run.transcript})
+    except Exception:  # a full disk or bad path must not lose the answer
+        logger.warning("Could not save the trajectory of message %s", message_id, exc_info=True)
 
 
 def _failed_check(run, place: str | None, message_id: int) -> dict:
@@ -559,12 +576,18 @@ def chat_stream(
                     yield _sse({"type": "response.output_text.delta", "delta": suffix})
                     yield emit("citations", items=outcome["citations"])
                     run = outcome.get("run")
+                    check = None
                     if _makes_claims(run, asked):
                         yield _sse({"type": "thinking", "label": "Checking the claims"})
                         check = _check_claims(run, place)
                         if check["status"] == "failed":  # kept with what a retry needs (#139)
                             check = _failed_check(run, place, assistant_id)
                         yield emit("claim_check", **check)
+                    _save_trajectory(assistant_id, session_id, run=run, user_message=original_content,
+                                     answer_to_question=answered, pin=pinned.model_dump() if pinned else None,
+                                     question_sent=question, history=history, answer=accumulated,
+                                     citations=outcome["citations"], questions=outcome.get("questions") or [],
+                                     claim_check=check)
                     yield _sse({"type": "response.completed"})
                     yield _sse({"type": "done", "session_id": session_id})
                     return
