@@ -47,6 +47,7 @@ from tests.unit.agentic.claims import (
     C,
     get_chunk,
 )
+from tests.unit.agentic.test_service import EARLIER_TRACE
 from tests.unit.place.snapshot import PIN
 
 ANSWER_PARTS = [f"part{i} " for i in range(12)]
@@ -984,8 +985,6 @@ def test_a_retry_reads_a_miscopied_citation_from_the_chunks_the_agent_read(check
 
 
 # --- AID-125: a follow-up gets the earlier answers' work, from the saved chat ------------------------------------------
-
-from tests.unit.agentic.test_service import EARLIER_TRACE  # noqa: E402
 
 
 @pytest.fixture

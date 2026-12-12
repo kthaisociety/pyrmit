@@ -414,7 +414,7 @@ def test_a_stop_reaches_the_agent_while_its_reader_waits(monkeypatch):
 def test_an_agent_answer_stopped_mid_tool_call_is_saved_as_stopped(app, monkeypatch, caplog):
     """The agent fails with AgentStopped at its next event: the answer is "stopped", not an error, and no failure is
     logged."""
-    def stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None):
+    def stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None, known=()):
         yield sse({"type": "tool_call", "name": "search", "input": "{}"})
         assert stop.wait(10)
         raise agentic.service.AgentStopped

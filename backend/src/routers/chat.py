@@ -501,6 +501,7 @@ def chat_stream(
 
     # Capture for use inside generator
     messages_snapshot = list(request.messages)
+    history, known = _agent_history(session_id, user_message_id, db) if agent_enabled() else ([], [])
     original_content = last_message.content
     pinned = request.place
 
@@ -541,8 +542,6 @@ def chat_stream(
 
                     yield _sse({"type": "thinking", "label": "Exploring the documents"})
                     yield emit("intent", location=None, units=None, project_type=None, route="agent")
-                    history = [{"role": m.role, "content": m.content} for m in messages_snapshot[:-1][-6:]
-                               if m.role in ("user", "assistant") and m.content]
 
                     def record(**call):
                         recorder.record(**call)
@@ -559,7 +558,7 @@ def chat_stream(
 
                     outcome = yield from stream_agent(question, history, record, _sse,
                                                       flush=lambda: list(emit_calls()), allow_ask=not answered,
-                                                      stop=stop)
+                                                      stop=stop, known=known)
                     yield from emit_calls()
                     yield emit("retrieval", agent="law", query=original_content, embedding_ok=True,
                                matches=outcome["law_rows"])
@@ -576,6 +575,8 @@ def chat_stream(
                     yield _sse({"type": "response.output_text.delta", "delta": suffix})
                     yield emit("citations", items=outcome["citations"])
                     run = outcome.get("run")
+                    if getattr(run, "mode", None):  # named by this answer's work note in later follow-ups
+                        yield emit("mode", mode=run.mode)
                     check = None
                     if _makes_claims(run, asked):
                         yield _sse({"type": "thinking", "label": "Checking the claims"})
@@ -964,6 +965,23 @@ def chat_stream(
             "Connection": "keep-alive",
         },
     )
+
+
+def _agent_history(session_id: str, before_id: int, db: Session) -> tuple[list[dict], list[str]]:
+    """The agent's history for a question (AID-125): the chat's last 6 messages before it, as saved, each earlier
+    answer followed by its work note (agentic.service.work_note), and the chunk ids those notes name."""
+    from agentic.service import work_note
+
+    messages = db.query(models.ChatMessage).filter(
+        models.ChatMessage.session_id == session_id, models.ChatMessage.id < before_id,
+        models.ChatMessage.role.in_(("user", "assistant")), models.ChatMessage.content != "",
+    ).order_by(models.ChatMessage.created_at.desc(), models.ChatMessage.id.desc()).limit(6).all()
+    history, known = [], []
+    for message in reversed(messages):
+        note, ids = work_note(message.trace) if message.role == "assistant" else ("", [])
+        history.append({"role": message.role, "content": f"{message.content}\n\n{note}" if note else message.content})
+        known += [chunk_id for chunk_id in ids if chunk_id not in known]
+    return history, known
 
 
 def _replace_last_answer(session_id: str, question: schemas.ChatMessage, db: Session) -> models.ChatMessage:

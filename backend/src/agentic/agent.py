@@ -171,8 +171,9 @@ ANSWER_FORMAT = """Answer in markdown, in the answer language (see the answer-la
 In explain / propose / develop, add a **Verdict:** line only if the user asks whether something is allowed: as the first line of the answer, on its own, with the mode's first heading on the next line.
 Citations: name the law reference (e.g. PBL 9 kap. 4 §) or document in the sentence, and put the source id right after the claim as [c:<chunk_id>] (several: [c:<id>; c:<id>]). Copy ids exactly (16 characters) and never nest brackets: write "PBL 9 kap. 4 § allows … [c:<id>]", not "[PBL 9 kap. 4 § [c:<id>]]". Quote decisive Swedish wording verbatim, as the answer-language rule says.
 Grounding rules (all modes but off_topic): every rule, number, fee, deadline or document fact must carry the [c:<chunk_id>] of a tool result
-that states it (tool results show these ids). If you did not read it in a tool result, do not state it, or say it
-must be checked.
+that states it (tool results show these ids), or, for what an earlier answer stated, the id its work note gives for
+it: reuse that answer's sources instead of calling its tools again. If you did not read it in a tool result, do not
+state it, or say it must be checked.
 Completeness (all modes but off_topic): the user will act on this answer, so before writing go through your tool results and include every rule, condition, procedural step, fee, deadline and site constraint (strandskydd, farmland, flood, noise, risk, VA, heritage...) that bears on the question, each with its source; an adviser flags a constraint rather than omits it. Be complete on what the sources say and silent on what they do not."""
 # "Completeness" replaced "prefer fewer, well-sourced points" on 2026-10-21: the agent left facts it had read out of
 # its answer; +0.03 / +0.05 key points (MiMo / Luna judge) on the 52 dev cases, same latency and cost (benchmark
@@ -355,16 +356,17 @@ def _run_call(tools: CorpusTools, call) -> tuple:
 def run_agent(question: str, tools: CorpusTools, history: list[dict] | None = None, model: str | None = None,
               effort: str = "medium", explore_effort: str | None = "low", max_steps: int = 10,
               on_event: Callable[[dict], None] | None = None, disabled_tools: set[str] | None = None,
-              allow_ask: bool = True, record: bool = False) -> AgentRun:
+              allow_ask: bool = True, record: bool = False, known: list[str] | None = None) -> AgentRun:
     """`effort` for the final answer, `explore_effort` for the tool-calling turns (None: same as `effort`).
     `disabled_tools` removes tools for a run (benchmark ablations, e.g. no map reading); `allow_ask=False` leaves
     ask_user out (the message answers the agent's own question). `record=True` keeps the whole loop in
-    `run.transcript` and asks the model for its reasoning summary."""
+    `run.transcript` and asks the model for its reasoning summary. `known`: chunk ids earlier answers cited (their
+    work notes in `history`), seen from the start."""
     client = get_openai_client()
     model = resolve_model_name(model or os.getenv("AGENT_MODEL", DEFAULT_MODEL))
     explore_effort = explore_effort or effort
     emit = on_event or (lambda event: None)
-    run = AgentRun()
+    run = AgentRun(seen_chunks=list(known or []))
     started = time.perf_counter()
     conversation: list = list(history or []) + [{"role": "user", "content": question}]
     pool = ThreadPoolExecutor(max_workers=6)
