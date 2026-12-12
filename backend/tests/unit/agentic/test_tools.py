@@ -884,6 +884,9 @@ CHAPTER_9 = [
     _law("9900000000000040", PBL_TITLE, "9 kap. 40 §", "Bestämmelserna i 4 a § gäller även fritidshus."),
     _law("9900000000000041", PBL_TITLE, "9 kap. 41 §", "Se 4 § miljöbalken och 7 kap. 28 a § miljöbalken."),
     _law("1000000000000003", PBL_TITLE, "10 kap. 3 §", "Startbesked krävs inte för åtgärder enligt 9 kap. 4 §."),
+    _law("9900000000000036", PBL_TITLE, "9 kap. 36 §",
+         "Det krävs bygglov för åtgärder som inte omfattas av krav på lov enligt andra bestämmelser i detta kapitel."),
+    _law("1100000000000001", PBL_TITLE, "11 kap. 1 §", "Byggnadsnämnden utövar tillsyn."),
     _law("9900000000000099", "Miljöbalk (1998:808)", "9 kap. 99 §", "Undantag från 9 kap. 4 §."),
 ]
 
@@ -934,7 +937,7 @@ def test_law_section_leaves_out_references_to_another_law_and_to_lettered_sectio
 
 def test_law_section_without_references_adds_no_lines(law_tools):
     """A section that refers to no section of its law, and that none refers to, comes back as its text alone."""
-    text = law_tools.law_section("PBL", "9 kap. 40 §").text
+    text = law_tools.law_section("PBL", "11 kap. 1 §").text
     assert "Refers to" not in text and "Referred to by" not in text
 
 
@@ -942,3 +945,13 @@ def test_law_section_finds_the_sections_that_refer_to_it_through_the_hosted_corp
     """The hosted corpus's SQL gives the same sections."""
     line = referred_by(hosted_law_tools.law_section("PBL", "9 kap. 4 §").text)
     assert "9 kap. 34 §" in line and "10 kap. 3 §" in line
+
+
+def test_a_section_that_refers_to_its_whole_chapter_refers_to_each_section_of_it(law_tools):
+    """"Enligt andra bestämmelser i detta kapitel" reaches every section of the chapter, so it is listed for them."""
+    assert "9 kap. 36 §" in referred_by(law_tools.law_section("PBL", "9 kap. 4 §").text)
+
+
+def test_a_reference_to_the_whole_chapter_is_not_listed_as_every_section(law_tools):
+    """The section that refers to its whole chapter does not list each section of it as its own references."""
+    assert "Refers to" not in law_tools.law_section("PBL", "9 kap. 36 §").text

@@ -81,6 +81,44 @@ def normalize_section(section: str) -> str:
     return text.split("§")[0].strip() + " §"  # drop "punkt 1", "första stycket"
 
 
+# A statute's references to its own sections (AID-126): "enligt 2 §", "Trots 4–6 §§", "9 kap. 4 §", "4, 5 och 7 §§";
+# a section of another law ("4 § miljöbalken", "i lagen (2010:900)") is left out
+_SECTION_KEY = re.compile(r"(?:(\d+(?: [a-z])?) kap\. )?(\d+)(?: ([a-z]))? §")
+_ITEM = r"\d+(?: [a-z])?(?:\s*[–-]\s*\d+(?: [a-z])?)?"
+_REFERENCE = re.compile(rf"(?:(\d+(?: [a-z])?) kap\. )?({_ITEM}(?:(?:,\s*|\s+och\s+|\s+eller\s+){_ITEM})*)\s*§§?"
+                        r"(?!\s+(?:i\s+)?(?:\w*(?:balken|lagen|förordningen)\b|\())")
+_NUMBER = re.compile(r"(\d+)(?: ([a-z]))?")
+_WHOLE_CHAPTER = re.compile(r"\bdetta kapitel\b", re.IGNORECASE)
+
+
+def _section_key(section: str) -> tuple | None:
+    """'9 kap. 4 a §' -> ('9', (4, 'a')); '13 §' -> (None, (13, ''))."""
+    match = _SECTION_KEY.fullmatch(section or "")
+    return (match.group(1), (int(match.group(2)), match.group(3) or "")) if match else None
+
+
+def _chapter_number(chapter: str | None) -> tuple:
+    return (int(chapter.split()[0]), chapter[len(chapter.split()[0]):].strip()) if chapter else (0, "")
+
+
+def _names(sections: list[str], limit: int = 12) -> str:
+    more = f" and {len(sections) - limit} more" if len(sections) > limit else ""
+    return ", ".join(sections[:limit]) + more
+
+
+def _references(text: str, chapter: str | None) -> list[tuple]:
+    """The (chapter, first, last) section ranges a statute text refers to, a bare section in `chapter`."""
+    text = " ".join(text.split())
+    # "enligt andra bestämmelser i detta kapitel": the whole chapter, (chapter, None, None)
+    found = [(chapter, None, None)] if _WHOLE_CHAPTER.search(text) else []
+    for match in _REFERENCE.finditer(text):
+        for item in re.split(r",\s*|\s+och\s+|\s+eller\s+", match.group(2)):
+            ends = [(int(n), letter or "") for n, letter in _NUMBER.findall(item)]
+            if ends:
+                found.append((match.group(1) or chapter, ends[0], ends[-1]))
+    return found
+
+
 @dataclass
 class ToolResult:
     """What a tool call gives back: `text` for the model, `chunk_ids` the chunks it showed (what the answer may
@@ -260,6 +298,9 @@ class _MemoryCorpus:
     def law_titles(self) -> list[str]:
         return sorted({c["title"] for c in self.chunks.values() if c["kind"] == "law"})
 
+    def law_chunks(self, title: str) -> list[dict]:
+        return [c for c in self.chunks.values() if c["kind"] == "law" and c["title"] == title]
+
 
 # Kinds of kommun chunks, spelled out so SQLite uses the (kind, kommun_code) index: `kind != 'law'` or no
 # kind filter scans the whole chunks table (~0.7 s per query, find_kommun and list_documents took seconds)
@@ -364,6 +405,10 @@ class _DiskCorpus:
 
     def law_titles(self) -> list[str]:
         return [r[0] for r in self.store.query("SELECT DISTINCT title FROM chunks WHERE kind = 'law' ORDER BY title")]
+
+    def law_chunks(self, title: str) -> list[dict]:
+        return [self.store._chunk(r) for r in self.store.query("SELECT * FROM chunks WHERE kind = 'law' AND title = ?",
+                                                               (title,))]
 
 
 class CorpusTools:
@@ -698,7 +743,47 @@ class CorpusTools:
             known = f"Laws: {self.corpus.law_titles()}." if not titles else f"'{law}' = {', '.join(titles)}."
             return _failed("not_found", f"No section '{normalized}' in '{law}'. {known} Sections look like '9 kap. 4 §' or "
                               f"'13 §' (laws without chapters).{hint}")
-        return ToolResult("\n\n".join(f"[c:{c['chunk_id']}] {chunk_text(c)}" for c in hits), [c["chunk_id"] for c in hits])
+        text = "\n\n".join(f"[c:{c['chunk_id']}] {chunk_text(c)}" for c in hits)
+        return ToolResult(text + self._cross_references(hits[0]["title"], hits[0]["section"]), [c["chunk_id"] for c in hits])
+
+    def _cross_references(self, title: str, section: str) -> str:
+        """The lines law_section adds (AID-126): the sections of the same law this section refers to, and those that
+        refer to it, where exceptions, conditions and rules that bring a requirement back usually sit. Empty when
+        there are none."""
+        sections = self._law_index(title)
+        target = _section_key(section)
+        if target is None or section not in sections:
+            return ""
+        chapter, key = target
+
+        def within(ref, place) -> bool:
+            return ref[0] == place[0] and (ref[1] is None or ref[1] <= place[1] <= ref[2])
+
+        # A reference to the whole chapter counts for the sections it reaches, not as a list of every section
+        own = [ref for ref in sections[section][1] if ref[1] is not None]
+        refers = [name for name, (place, _) in sections.items() if name != section
+                  and any(within(ref, place) for ref in own)]
+        referred = [name for name, (place, refs) in sections.items() if name != section
+                    and any(within(ref, (chapter, key)) for ref in refs)]
+        lines = []
+        if refers:
+            lines.append(f"Refers to: {_names(refers)}.")
+        if referred:
+            lines.append(f"Referred to by: {_names(referred)} (they may add exceptions or conditions, or bring a "
+                         "requirement back: read them with law_section before concluding).")
+        return "\n\n" + "\n".join(lines) if lines else ""
+
+    def _law_index(self, title: str) -> dict[str, tuple]:
+        """Each section of a law, in law order: {section: ((chapter, key), references)}, built once per law."""
+        cache = self.__dict__.setdefault("_law_indexes", {})
+        if title not in cache:
+            texts: dict[str, list[str]] = defaultdict(list)
+            for chunk in self.corpus.law_chunks(title):
+                texts[chunk.get("section") or ""].append(chunk.get("text") or "")
+            places = {name: place for name in texts if (place := _section_key(name))}
+            order = sorted(places, key=lambda name: (_chapter_number(places[name][0]), places[name][1]))
+            cache[title] = {name: (places[name], _references(" ".join(texts[name]), places[name][0])) for name in order}
+        return cache[title]
 
     def read_plan(self, doc_ids, section: str | None = None, start: int = 0) -> ToolResult:
         """The documents of a plan as one text in reading order: `doc_ids` in the order given (a list, one id or a
@@ -1081,7 +1166,7 @@ TOOL_SCHEMAS = [
          "start": {"type": "integer", "description": "chunk position to read from with doc_id, default 0"},
          "count": {"type": "integer", "description": f"chunks to read, default {READ_CHUNKS}, max {READ_MAX_CHUNKS}"}}}},
     {"type": "function", "name": "law_section",
-     "description": f"Exact, whole text of one statute section, tagged {_CITE} to cite, e.g. law='PBL', section='9 kap. 4 §'; law='FMH', section='13 §'. One section per call: to read around it, pass its chunk id to read. A section with a second version in force later comes with both. When the law has no such section, the reply says which laws there are and how their sections are numbered. Laws: PBL, PBF, MB, JB, FBL, BRL, AL (anläggningslag), FMH (förordning om miljöfarlig verksamhet och hälsoskydd), LAV (vattentjänster), expropriationslag, ledningsrättslag, kulturmiljölag, samfälligheter, miljöbedömningsförordning, miljöprövningsförordning.",
+     "description": f"Exact, whole text of one statute section, tagged {_CITE} to cite, e.g. law='PBL', section='9 kap. 4 §'; law='FMH', section='13 §'. One section per call: to read around it, pass its chunk id to read. A section with a second version in force later comes with both. The reply ends with the sections of the same law it refers to (Refers to) and those that refer to it (Referred to by, also through 'detta kapitel'), where its exceptions and conditions usually sit; a reference to another law is not listed. When the law has no such section, the reply says which laws there are and how their sections are numbered. Laws: PBL, PBF, MB, JB, FBL, BRL, AL (anläggningslag), FMH (förordning om miljöfarlig verksamhet och hälsoskydd), LAV (vattentjänster), expropriationslag, ledningsrättslag, kulturmiljölag, samfälligheter, miljöbedömningsförordning, miljöprövningsförordning.",
      "parameters": {"type": "object", "properties": {"law": {"type": "string"}, "section": {"type": "string"}},
                     "required": ["law", "section"]}},
     {"type": "function", "name": "plans",
