@@ -34,6 +34,9 @@ SCOPES = ("law", "kommun", "all")
 GREP_OUTPUTS = ("chunks", "documents")
 PLAN_STATUSES = ("in_force", "adopted", "review", "consultation", "in_progress", "unknown")  # corpus.plans
 MAP_SIZES = {"near": 150, "medium": 250, "wide": 450}  # view_map_area: points shown around the label
+# A page with less text than this is a scan for view_map_area: old stadsplaner carry a stamp or a title as text (a
+# 41-character layer hid the OCR of a Svartbäcken plan, AID-128)
+SCAN_TEXT = 200
 
 # Short names the model is likely to use -> words of the statute title
 LAW_ALIASES = {
@@ -1049,17 +1052,23 @@ class CorpusTools:
         target = pdf[page_index]
         hits = target.search_for(str(around).strip())
         ocr = None
-        if not hits and not target.get_text("text").strip():  # a scan: no text layer
+        layer = target.get_text("text").strip()
+        if not hits and len(layer) < SCAN_TEXT:  # a scan: no text layer, or a stray one (its OCR words, when read)
             ocr = self._ocr_words(stored, page_index)
-            if ocr is None:
-                return _failed("no_data", f"Page {page_index + 1} of {doc_id} is a scan not read by the OCR yet: look "
-                                          "at it with view_pdf_page.")
-            hits = self._find_in_words(ocr, str(around))
+            if ocr is None and not layer:
+                return self._whole_page(stored, pdf, page_index, "no_data", f"Page {page_index + 1} of {doc_id} is a "
+                                        "scan not read by the OCR yet.")
+            hits = self._find_in_words(ocr, str(around)) if ocr is not None else []
         if not hits:
             where = "read by the OCR on the scanned" if ocr is not None else "printed as text on"
-            pages = f" The PDF has {len(pdf)} pages and only this one was searched: pass another page." if len(pdf) > 1 else ""
-            return _failed("not_found", f"'{around}' is not {where} page {page_index + 1} of {doc_id} (another spelling: "
-                              f"try the bare number like '5:125', or view_pdf_page).{pages}")
+            missing = f"'{around}' is not {where} page {page_index + 1} of {doc_id}"
+            if len(pdf) > 1:
+                return _failed("not_found", f"{missing} (another spelling: try the bare number like '5:125', or "
+                                            f"view_pdf_page). The PDF has {len(pdf)} pages and only this one was "
+                                            "searched: pass another page.")
+            # One page: the map does not print it (old plans print no property numbers), so show the map whole
+            return self._whole_page(stored, pdf, page_index, "not_found", f"{missing}: this map may not print it. "
+                                    "Find the place on the image by the streets, blocks and names around it.")
         margin = MAP_SIZES.get(size, MAP_SIZES["medium"])
 
         def area(hit):  # search and word coordinates are unrotated; rendering uses the rotated page
@@ -1118,13 +1127,21 @@ class CorpusTools:
         page_index = max(1, int(page or 1)) - 1
         if page_index >= len(pdf):
             return _failed("bad_args", f"{doc_id} has {len(pdf)} pages.")
+        return self._whole_page(stored, pdf, page_index)
+
+    def _whole_page(self, stored: str, pdf, page_index: int, error: str = "", note: str = "") -> ToolResult:
+        """Page `page_index` of `pdf` as an image, tagged with the document's first chunk; view_map_area gives it with
+        its `error` and `note` when it cannot zoom (AID-128), which saves the view_pdf_page call that followed."""
+        import pymupdf
+
         target = pdf[page_index]
         # ~1600 px on the long side: legible for legends without blowing up the context
         zoom = 1600 / max(target.rect.width, target.rect.height)
         png = target.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom)).tobytes("png")
         chunk_ids = self.corpus.doc_chunk_ids(stored)[:1]
-        return ToolResult(f"{_cite_tag(chunk_ids)}Page {page_index + 1}/{len(pdf)} of {doc_id} attached as an image.",
-                          chunk_ids, image_png=png)
+        attached = f"{'the whole ' if note else ''}page {page_index + 1}/{len(pdf)} of {stored} attached as an image."
+        text = f"{note} Here is {attached}" if note else attached[0].upper() + attached[1:]
+        return ToolResult(f"{_cite_tag(chunk_ids)}{text}", chunk_ids, image_png=png, error=error)
 
 
 _CITE = "[c:<chunk_id>]"  # the tag a chunk carries in every tool result, and in the answer's citations
@@ -1202,7 +1219,7 @@ TOOL_SCHEMAS = [
                     "required": ["plan_id"]}},
     {"type": "function", "name": "view_map_area",
      "description": "Zoom on a plankarta around a label printed on the map (property designation such as '5:125', a street or block name) and get the codes printed there with their meaning. Use it whenever the question is about a specific property or place inside a detaljplan: the plan's rules differ by zone and only the map tells which zone the property is in. Works on scanned plankartor once they are OCRed (labels read by OCR: check them on the image). "
-                    f"Gives an image of the area, the {_CITE} of the plankarta to cite what you read on it, and each code with its meaning and the {_CITE} of its legend line when the registry has it. Only the given page is searched for the label. The image is shown for one step only: note what you read on it.",
+                    f"Gives an image of the area, the {_CITE} of the plankarta to cite what you read on it, and each code with its meaning and the {_CITE} of its legend line when the registry has it. Only the given page is searched for the label. When a one-page map does not print the label (old stadsplaner print no property numbers), or a scan is not OCRed yet, the whole page comes back as the image instead, with the error: no view_pdf_page call is needed. The image is shown for one step only: note what you read on it.",
      "parameters": {"type": "object", "properties": {
          "doc_id": {"type": "string", "description": "the plankarta doc_id, a crawled PDF 'pdf:<code>:<id>' (from plans / plan_rules)"},
          "around": {"type": "string", "description": "text printed on the map, e.g. '5:125'"},
