@@ -339,3 +339,15 @@ def test_the_answer_format_says_how_to_weigh_versions_of_a_source():
     """Between versions the newest in force wins, the answer names the one used and says when sources conflict."""
     rules = flat(agent.ANSWER_FORMAT)
     assert "newest" in rules and "in force" in rules and "conflict" in rules
+
+
+# --- AID-128: the pinned-place preamble ------------------------------------------------------------------------------
+
+def test_the_pin_guide_reads_the_plan_in_the_first_turn_with_the_other_calls():
+    """read_plan goes with the other first calls, not alone in a turn of its own."""
+    assert "same turn" in flat(agent.PIN_GUIDE)
+
+
+def test_the_pin_guide_skips_a_plan_an_earlier_answer_read():
+    """A plan an earlier answer's work note shows as read is not read again."""
+    assert "work note" in flat(agent.PIN_GUIDE)

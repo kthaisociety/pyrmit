@@ -989,3 +989,42 @@ def test_read_names_the_version_of_the_document_it_reads(version_tools):
     """read's header carries the document's stage and fetch date."""
     header = version_tools.read(doc_id="pdf:0115:dd").text.splitlines()[0]
     assert "stage consultation" in header and "fetched 2026-10-23" in header
+
+
+# --- AID-128: view_map_area on old plans --------------------------------------------------------------------------------
+
+@pytest.fixture
+def stray_text_scan_tools(scan_tools, tmp_path):
+    """The scan of scan_tools with a short stray text layer, as old stadsplaner have (a stamp, a title)."""
+    import pymupdf
+
+    path = tmp_path / "0115" / "pdf" / "dd.pdf"
+    pdf = pymupdf.open(path)
+    pdf[0].insert_text((60, 380), "STADSPLAN 1958 Skala 1:1000")
+    pdf.saveIncr()
+    return scan_tools
+
+
+def test_view_map_area_reads_the_ocr_of_a_scan_with_a_short_text_layer(stray_text_scan_tools):
+    """A few stray words in a text layer do not hide the OCR: the label is found among the words it read."""
+    result = stray_text_scan_tools.view_map_area(SCAN, "5:125", size="near")
+    assert result.error == "" and "read by OCR" in result.text
+
+
+def test_a_label_not_on_a_one_page_map_comes_with_the_whole_page(scan_tools):
+    """When the map does not print the label, the whole page is attached, so no second call is needed to see it."""
+    result = scan_tools.view_map_area(SCAN, "7:1")
+    assert result.error == "not_found" and result.image_png and "whole page" in result.text
+
+
+def test_a_scan_the_ocr_has_not_read_comes_with_the_whole_page(scan_tools, tmp_path):
+    """A scan without OCR words still shows its page, as view_pdf_page would."""
+    (tmp_path / "0115" / "ocr" / "dd.json").unlink()
+    result = scan_tools.view_map_area(SCAN, "5:125")
+    assert result.error == "no_data" and result.image_png
+
+
+def test_a_label_not_on_one_page_of_several_attaches_no_page(map_tools):
+    """In a document of several pages the searched page may be the wrong one: nothing is attached, the text says so."""
+    result = map_tools.view_map_area(PLAN, "5:125")
+    assert result.error == "not_found" and result.image_png is None
