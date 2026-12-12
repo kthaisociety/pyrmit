@@ -89,7 +89,7 @@ export default function QuestionCard({ questions, offerPin, onAnswer, onPin, awa
                         type="button"
                         aria-pressed={single ? undefined : chosen}
                         onClick={() => (single ? onAnswer?.(option) : setAnswer(index, chosen ? '' : option, false))}
-                        className={`rounded-full border px-3.5 py-1.5 text-sm font-medium transition active:scale-[0.97] ${
+                        className={`rounded-full border px-3.5 py-1.5 text-sm font-medium transition ${
                           chosen
                             ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-900'
                             : 'border-zinc-300 bg-white text-zinc-800 hover:border-zinc-400 hover:bg-zinc-50 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700'
@@ -121,7 +121,7 @@ export default function QuestionCard({ questions, offerPin, onAnswer, onPin, awa
             <button
               type="button"
               onClick={onPin}
-              className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900 px-3.5 py-1.5 text-sm font-medium text-white transition hover:bg-zinc-700 active:scale-[0.97] dark:bg-white dark:text-zinc-900 dark:hover:bg-zinc-200"
+              className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900 px-3.5 py-1.5 text-sm font-medium text-white transition hover:bg-zinc-700 dark:bg-white dark:text-zinc-900 dark:hover:bg-zinc-200"
             >
               <MapPin size={14} aria-hidden />
               {t('chat.pinOnMap')}

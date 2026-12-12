@@ -9,7 +9,7 @@ import {
 import Term from '@/components/Term';
 import type { MessageKey } from '@/lib/messages';
 import type { PlaceFeature, PlacePermit, PlaceProfile, SectionStatus } from '@/lib/place';
-import { fill, useLanguage } from '@/lib/i18n';
+import { fill, type Translate, useLanguage } from '@/lib/i18n';
 
 // Swedish plan kinds, shown in Swedish in either language
 const KIND_LABEL: Record<string, string> = {
@@ -18,7 +18,7 @@ const KIND_LABEL: Record<string, string> = {
 };
 
 const DETALJPLAN_STATUS: Record<PlaceProfile['detaljplan'], { text: MessageKey; tone: string }> = {
-  inside: { text: 'place.insideDetaljplan', tone: 'bg-blue-500/10 text-blue-700 dark:text-blue-300' },
+  inside: { text: 'place.insideDetaljplan', tone: 'bg-brand-tint text-brand-ink' },
   outside: { text: 'place.outsideDetaljplan', tone: 'bg-zinc-500/10 text-zinc-700 dark:text-zinc-300' },
   unknown: {
     text: 'place.unknownDetaljplan',
@@ -33,6 +33,9 @@ function WithTerm({ text, term }: { text: string; term: string }) {
   return <>{before}<Term term={term} />{rest.join(term)}</>;
 }
 
+// One row of the card: a rounded card of its own that lifts a little under the pointer
+const ROW_CARD = 'ui-row-lift rounded-[13px] bg-white/90 shadow-[0_0_0_1px_rgba(20,24,30,0.04)] dark:bg-zinc-800/70 dark:shadow-[0_0_0_1px_rgba(255,255,255,0.1)]';
+
 // iOS-style icon tiles: one colour per kind of row
 const TILE: Record<string, { icon: LucideIcon; colour: string }> = {
   plan: { icon: FileText, colour: 'bg-orange-500' },
@@ -43,7 +46,7 @@ const TILE: Record<string, { icon: LucideIcon; colour: string }> = {
   national_interest: { icon: Landmark, colour: 'bg-indigo-500' },
   ancient_remain: { icon: Castle, colour: 'bg-amber-700' },
   strandskydd: { icon: Waves, colour: 'bg-sky-500' },
-  permit: { icon: Stamp, colour: 'bg-blue-500' },
+  permit: { icon: Stamp, colour: 'bg-brand' },
   consideration: { icon: Scale, colour: 'bg-zinc-500' },
 };
 
@@ -63,7 +66,7 @@ function SourceLine({ row }: { row: PlaceFeature }) {
 function DocLink({ href, children }: { href: string; children: ReactNode }) {
   return (
     <a href={href} target="_blank" rel="noreferrer"
-       className="inline-flex items-center gap-1 font-medium text-blue-600 hover:underline dark:text-blue-400">
+       className="ui-link inline-flex items-center gap-1 font-medium text-brand-ink hover:underline">
       {children} <ExternalLink size={11} aria-hidden />
     </a>
   );
@@ -71,7 +74,7 @@ function DocLink({ href, children }: { href: string; children: ReactNode }) {
 
 function Row({ kind, children }: { kind: keyof typeof TILE; children: ReactNode }) {
   return (
-    <li className="flex gap-3 px-3 py-2.5 text-[13px] leading-snug">
+    <li className={`flex gap-3 px-3 py-2.5 text-[13px] leading-snug ${ROW_CARD}`}>
       <Tile kind={kind} />
       <div className="min-w-0 flex-1">{children}</div>
     </li>
@@ -91,10 +94,10 @@ function Meta({ children }: { children: ReactNode }) {
 }
 
 function SectionTitle({ children }: { children: ReactNode }) {
-  return <h4 className="px-1 text-[13px] font-semibold text-zinc-500 dark:text-zinc-400">{children}</h4>;
+  return <h4 className="px-0.5 text-[11.5px] font-semibold text-zinc-500 dark:text-zinc-400">{children}</h4>;
 }
 
-// A grouped list in the iOS style: a small header over a rounded group of rows; a `term` title is a Swedish term
+// A small header over its rows, each a card; a `term` title is a Swedish term
 function Section({ title, term = false, status = 'ok', count, children }: {
   title: string; term?: boolean; status?: SectionStatus; count: number; children: ReactNode;
 }) {
@@ -102,21 +105,19 @@ function Section({ title, term = false, status = 'ok', count, children }: {
   let body: ReactNode;
   if (status === 'unavailable') {
     body = (
-      <p className="flex items-center gap-2 px-3 py-2.5 text-[13px] text-amber-700 dark:text-amber-300">
-        <TriangleAlert size={14} aria-hidden /> {t('place.sourceUnavailable')}
+      <p className="flex items-center gap-2 rounded-[13px] bg-warn-tint px-3 py-2.5 text-[13px] text-warn">
+        <TriangleAlert size={14} aria-hidden className="shrink-0" /> {t('place.sourceUnavailable')}
       </p>
     );
   } else if (count === 0) {
-    body = <p className="px-3 py-2.5 text-[13px] text-zinc-500 dark:text-zinc-400">{t('place.noneFound')}</p>;
+    body = <p className={`px-3 py-2.5 text-[13px] text-zinc-500 dark:text-zinc-400 ${ROW_CARD}`}>{t('place.noneFound')}</p>;
   } else {
-    body = <ul aria-label={title} className="divide-y divide-zinc-200/70 dark:divide-white/10">{children}</ul>;
+    body = <ul aria-label={title} className="space-y-1.5">{children}</ul>;
   }
   return (
     <section aria-label={title} className="space-y-1.5">
       <SectionTitle>{term ? <Term term={title} /> : title}</SectionTitle>
-      <div className="overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-black/5 dark:bg-zinc-800/70 dark:ring-white/10">
-        {body}
-      </div>
+      {body}
     </section>
   );
 }
@@ -306,7 +307,7 @@ function Strandskydd({ strandskydd }: { strandskydd: PlaceProfile['strandskydd']
   return (
     <section aria-label="Strandskydd" className="space-y-1.5">
       <SectionTitle><Term term="Strandskydd" /></SectionTitle>
-      <div className="flex gap-3 rounded-xl bg-white px-3 py-2.5 text-[13px] shadow-sm ring-1 ring-black/5 dark:bg-zinc-800/70 dark:ring-white/10">
+      <div className={`flex gap-3 px-3 py-2.5 text-[13px] ${ROW_CARD}`}>
         <Tile kind="strandskydd" />
         <div>
           <Title>{t('place.notChecked')}</Title>
@@ -321,7 +322,7 @@ function Strandskydd({ strandskydd }: { strandskydd: PlaceProfile['strandskydd']
 const SHOWN_ADDRESSES = 4;
 
 /** "Kungsgatan 63A, Kungsgatan 63B", or the first SHOWN_ADDRESSES and how many more. */
-function addressLine(addresses: string[], t: (key: MessageKey) => string): string {
+function addressLine(addresses: string[], t: Translate): string {
   const shown = addresses.slice(0, SHOWN_ADDRESSES).join(', ');
   if (addresses.length <= SHOWN_ADDRESSES) return shown;
   return fill(t('place.addressesMore'), { shown, count: String(addresses.length - SHOWN_ADDRESSES) });
@@ -334,11 +335,11 @@ function Headline({ profile }: { profile: PlaceProfile }) {
   }
   return (
     <div className="space-y-1.5">
-      <h3 className="text-[22px] font-bold leading-tight tracking-[-0.02em] text-zinc-900 dark:text-white">
+      <h3 className="font-display text-[19px] font-semibold leading-tight tracking-[-0.015em] text-zinc-900 dark:text-white">
         {profile.property?.designation ?? t('place.pinnedPoint')}
       </h3>
       {profile.property?.addresses?.length ? (
-        <p className="text-[15px] text-zinc-700 dark:text-zinc-200">{addressLine(profile.property.addresses, t)}</p>
+        <p className="text-[13px] text-zinc-700 dark:text-zinc-200">{addressLine(profile.property.addresses, t)}</p>
       ) : null}
       {profile.kommun && <p className="text-[13px] text-zinc-500 dark:text-zinc-400">{`Kommun: ${profile.kommun.name}`}</p>}
       {profile.property_status === 'none' && (
@@ -368,7 +369,7 @@ export default function PlaceCard({ profile }: { profile: PlaceProfile }) {
   const { t } = useLanguage();
   const status = profile.section_status;
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <Headline profile={profile} />
       {profile.plans.length > 0 && (
         <Section title="Detaljplaner" term count={profile.plans.length}>

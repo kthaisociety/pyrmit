@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type CSSProperties, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ExternalLink, FileText, Flag, Loader2, X } from 'lucide-react';
 import { authFetch } from '@/lib/auth';
 import { fill, useLanguage } from '@/lib/i18n';
@@ -46,8 +46,8 @@ async function locateChunk(chunkId: string, download = true): Promise<Location> 
 }
 
 // A crawled PDF, or a web page / statute with its address. The 7 "legacy:" documents of the early prototype (963
-// Vallentuna chunks, in every corpus) were added by hand without their file or URL: nothing to open
-// open (citations saved by older versions carry no doc_id: the backend decides)
+// Vallentuna chunks, in every corpus) were added by hand without their file or URL: nothing to open.
+// Citations saved by older versions carry no doc_id: the backend decides
 function hasOriginal(chunk: CitedChunk): boolean {
   if (chunk.doc_id === undefined) return true;
   return !chunk.doc_id.startsWith('legacy:') && (chunk.doc_id.startsWith('pdf:') || Boolean(chunk.url));
@@ -93,22 +93,29 @@ function ClaimView({ claim }: { claim: ClaimFlag }) {
     : partly ? 'claim.reasonPartly' : 'claim.reasonUnsupported';
   return (
     <section aria-label={t('claim.panelTitle')}
-             className="rounded-xl border border-red-200 bg-red-50/70 px-4 py-3 dark:border-red-900/70 dark:bg-red-950/30">
-      <p className="text-sm leading-relaxed text-zinc-800 dark:text-zinc-100">
+             className="ui-rise rounded-[14px] bg-danger-tint px-4 py-3.5" style={{ '--i': 1 } as CSSProperties}>
+      <p className="text-[14.5px] leading-normal text-zinc-900 dark:text-zinc-100">
         {parts.map((part, index) => part.lacking ? (
           <mark key={index} title={t('claim.lacksBacking')}
                 className="rounded-sm bg-red-200/80 px-0.5 text-inherit dark:bg-red-900/70">{part.text}</mark>
         ) : <span key={index}>{part.text}</span>)}
       </p>
-      <p className="mt-2 flex items-start gap-1.5 text-xs text-red-700 dark:text-red-300">
-        <Flag size={12} fill="currentColor" aria-hidden className="mt-0.5 shrink-0" />
+      <p className="mt-2 flex items-start gap-1.5 text-[12.5px] text-danger">
+        <Flag size={13} fill="currentColor" aria-hidden className="mt-0.5 shrink-0" />
         <span>{t(reason)}</span>
       </p>
     </section>
   );
 }
 
+// The links that open a source's document: blue text, a tint under the pointer, the icon nudging up and right
+const LINK = 'ui-link inline-flex h-8 items-center gap-1.5 rounded-[9px] px-2.5 text-[13px] font-medium text-brand-ink transition-colors hover:bg-brand-tint';
+
 const CLOSE_MS = 160; // the glide out, a little under the animation's length so no frame shows it gone
+// The docked panel (440 px, globals.css) leaves the chat at least 496 px beside the 264 px sidebar: under this
+// window width the panel is an overlay
+const DOCK_MIN_WIDTH = 1200;
+const MAX_STAGGERED = 8; // the chunks after these come in with them: a long list never waits for its turn
 
 // Side panel: the cited chunks, and the original document opened where the chunk is
 // (PDF at its page with the chunk highlighted, or the web page / statute scrolled to it by Chrome).
@@ -117,12 +124,17 @@ const CLOSE_MS = 160; // the glide out, a little under the animation's length so
 // underlined in that chunk's card only; a chunk missing from it, or no `supporting` at all, shows no underline.
 // claim: the flagged claim the panel was opened for (#138), shown on top of the chunks it cites (`citation` then
 // holds those chunks, none for an uncited claim, with n = 0); like `supporting`, beside the citation (ADR-0015)
-export default function SourceViewer({ citation, onClose, autoOpen = false, supporting = {}, claim }: {
+// dock: the panel sits beside the chat, in the place the chat renders it at, so the answer stays readable next
+// to its sources; without it, on a narrow window, and once a PDF is open (a page needs the width) the panel
+// lies over the page.
+// Opening moves the keyboard focus to the panel, closing gives it back to what opened it.
+export default function SourceViewer({ citation, onClose, autoOpen = false, supporting = {}, claim, dock }: {
   citation: Citation;
   onClose: () => void;
   autoOpen?: boolean;
   supporting?: Record<string, string[]>;
   claim?: ClaimFlag;
+  dock?: boolean;
 }) {
   const { t } = useLanguage();
   const [pdf, setPdf] = useState<{ blobUrl: string; url: string; page: number; note: string } | null>(null);
@@ -135,28 +147,53 @@ export default function SourceViewer({ citation, onClose, autoOpen = false, supp
   // The latest click: a slower earlier request (or one for the previous citation) must not replace its result
   const request = useRef(0);
 
-  // A new citation closes the previous PDF; object URLs are released
+  // Closing glides the panel out before it is taken away (CLOSE_MS matches the animation in globals.css)
+  const [closing, setClosing] = useState(false);
+  const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  const panelRef = useRef<HTMLElement>(null);
+  const openerRef = useRef<Element | null>(null); // the number, flag or button that opened the panel
+  const titleId = useId();
+
+  // A new citation closes the previous PDF and calls off a close on its way; object URLs are released
   useEffect(() => {
+    if (!panelRef.current?.contains(document.activeElement)) openerRef.current = document.activeElement;
+    panelRef.current?.focus({ preventScroll: true });
     request.current += 1;
     setPdf(null);
     setError(null);
     setNotFound(null);
     setLoading(null);
+    clearTimeout(closeTimer.current);
+    setClosing(false);
   }, [citation]);
+  useEffect(() => () => clearTimeout(closeTimer.current), []);
   useEffect(() => () => { if (pdf) URL.revokeObjectURL(pdf.blobUrl); }, [pdf]);
 
-  // Closing glides the panel out before it is taken away (CLOSE_MS matches the animation in globals.css); at
-  // once where motion is reduced or cannot be asked about
-  const [closing, setClosing] = useState(false);
+  // At once where motion is reduced or cannot be asked about
   const close = useCallback(() => {
+    const finish = () => {
+      onClose();
+      if (openerRef.current instanceof HTMLElement && openerRef.current.isConnected) openerRef.current.focus();
+    };
     const still = typeof window.matchMedia !== 'function' || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (still) return onClose();
+    if (still) return finish();
     setClosing(true);
-    setTimeout(onClose, CLOSE_MS);
+    clearTimeout(closeTimer.current);
+    closeTimer.current = setTimeout(finish, CLOSE_MS);
   }, [onClose]);
 
+  // Wide enough for the dock, followed as the window is resized
+  const [wide, setWide] = useState(() => window.innerWidth >= DOCK_MIN_WIDTH);
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') close(); };
+    const onResize = () => setWide(window.innerWidth >= DOCK_MIN_WIDTH);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
+    // Not an Escape something else took (the sidebar's rename field cancels on it)
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented) close(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [close]);
@@ -224,30 +261,45 @@ export default function SourceViewer({ citation, onClose, autoOpen = false, supp
     if (autoOpen && citation.chunks.length > 0) open(citation.chunks[0]);
   }, [citation, autoOpen]);
 
+  const docked = dock && wide && !pdf;
   return (
-    <div className={`source-backdrop fixed inset-0 z-50 flex justify-end bg-black/30 ${closing ? 'closing' : ''}`} onClick={close}>
+    <div
+      className={docked
+        ? `source-dock h-full border-l border-zinc-200 dark:border-zinc-800 ${closing ? 'closing' : ''}`
+        : `source-backdrop fixed inset-0 z-50 flex justify-end bg-zinc-900/10 dark:bg-black/40 ${closing ? 'closing' : ''}`}
+      onClick={docked ? undefined : close}
+    >
       <aside
-        className={`source-panel flex h-full w-full flex-col bg-white shadow-xl dark:bg-zinc-900 ${pdf ? 'max-w-6xl' : 'max-w-xl'}`}
+        ref={panelRef}
+        tabIndex={-1}
+        role={docked ? undefined : 'dialog'}
+        aria-modal={docked ? undefined : true}
+        aria-labelledby={titleId}
+        className={`source-panel flex h-full flex-col bg-white outline-none dark:bg-zinc-900 ${docked
+          ? '' // as wide as the dock (globals.css)
+          : `w-full border-l border-zinc-200 shadow-[0_0_0_1px_rgba(20,24,30,0.06),-16px_0_48px_rgba(20,24,30,0.14)] dark:border-zinc-800 ${pdf ? 'max-w-6xl' : 'max-w-xl'}`}`}
         onClick={(event) => event.stopPropagation()}
       >
-        <header className="flex items-start gap-3 border-b border-zinc-200 px-5 py-4 dark:border-zinc-700">
-          {claim && <Flag size={14} fill="currentColor" aria-hidden className="mt-0.5 shrink-0 text-red-600 dark:text-red-500" />}
-          {citation.n > 0 && (
-            <span className="mt-0.5 rounded-md bg-blue-100 px-2 py-0.5 text-xs font-semibold text-blue-700 dark:bg-blue-950 dark:text-blue-300">
-              {citation.n}
-            </span>
-          )}
-          <h2 className="min-w-0 flex-1 text-sm font-semibold text-zinc-800 dark:text-zinc-100">{citation.label}</h2>
-          <button onClick={close} className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600 dark:hover:bg-zinc-800" title={t('source.close')}>
-            <X size={16} />
+        <header className="flex items-start gap-3 px-[22px] pb-2 pt-5">
+          <div className="ui-rise flex min-w-0 flex-1 items-start gap-2.5 pt-1" style={{ '--i': 0 } as CSSProperties}>
+            {claim && <Flag size={14} fill="currentColor" aria-hidden className="mt-1 shrink-0 text-danger" />}
+            {citation.n > 0 && (
+              <span className="grid h-[22px] min-w-[22px] shrink-0 place-items-center rounded-[7px] bg-brand px-1 text-[11.5px] font-semibold text-white">
+                {citation.n}
+              </span>
+            )}
+            <h2 id={titleId} className="min-w-0 flex-1 font-display text-base font-semibold leading-snug tracking-[-0.01em] text-zinc-900 dark:text-zinc-100">{citation.label}</h2>
+          </div>
+          <button onClick={close} className="ui-close ui-icon-button grid size-8 shrink-0 place-items-center rounded-[10px]" title={t('source.close')}>
+            <X size={17} />
           </button>
         </header>
 
         <div className={`flex min-h-0 flex-1 ${pdf ? 'flex-row' : 'flex-col'}`}>
-          <div className={`space-y-3 overflow-y-auto px-5 py-4 ${pdf ? 'w-72 shrink-0 border-r border-zinc-200 dark:border-zinc-700' : ''}`}>
+          <div className={`space-y-4 overflow-y-auto px-[22px] pb-5 pt-2 ${pdf ? 'w-80 shrink-0' : ''}`}>
             {claim && <ClaimView claim={claim} />}
-            {citation.chunks.map((chunk) => (
-              <div key={chunk.chunk_id} className="space-y-1.5">
+            {citation.chunks.map((chunk, index) => (
+              <div key={chunk.chunk_id} className="ui-rise space-y-1.5" style={{ '--i': Math.min(index, MAX_STAGGERED) + 2 } as CSSProperties}>
                 <ChunkCard source={chunk.source} chunkIndex={chunk.chunk_index} content={chunk.content} defaultOpen={!pdf}
                   underline={supporting[chunk.chunk_id]} />
                 {hasOriginal(chunk) ? (
@@ -255,11 +307,11 @@ export default function SourceViewer({ citation, onClose, autoOpen = false, supp
                   <button
                     onClick={() => open(chunk)}
                     disabled={loading === chunk.chunk_id}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-2.5 py-1 text-xs text-zinc-600 hover:border-zinc-400 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-300"
+                    className={`${LINK} disabled:opacity-50`}
                   >
-                    {loading === chunk.chunk_id ? <Loader2 size={12} className="animate-spin" /> :
-                      chunk.doc_id?.startsWith('pdf:') ? <FileText size={12} /> : <ExternalLink size={12} />}
                     {chunk.doc_id?.startsWith('pdf:') ? t('source.openPdf') : t('source.openOriginal')}
+                    {loading === chunk.chunk_id ? <Loader2 size={14} className="animate-spin" /> :
+                      chunk.doc_id?.startsWith('pdf:') ? <FileText size={14} /> : <ExternalLink size={14} />}
                   </button>
                 ) : (
                   <p className="text-xs italic text-zinc-500 dark:text-zinc-400">
@@ -272,13 +324,13 @@ export default function SourceViewer({ citation, onClose, autoOpen = false, supp
                     target="_blank"
                     rel="noreferrer"
                     title={chunk.url}
-                    className="ml-1.5 inline-flex items-center gap-1 text-xs text-blue-600 hover:underline dark:text-blue-400"
+                    className={LINK}
                   >
-                    <ExternalLink size={12} /> <WithKommun text={t('source.onKommunWebsite')} />
+                    <span><WithKommun text={t('source.onKommunWebsite')} /></span> <ExternalLink size={14} />
                   </a>
                 )}
                 {notFound?.chunkId === chunk.chunk_id && (
-                  <div role="alert" className="space-y-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
+                  <div role="alert" className="space-y-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
                     <p>{t('source.passageNotFound')}</p>
                     <button
                       onClick={() => openFromStart(notFound.chunkId, notFound.pdfUrl)}
@@ -297,8 +349,8 @@ export default function SourceViewer({ citation, onClose, autoOpen = false, supp
           </div>
 
           {pdf && (
-            <div className="flex min-w-0 flex-1 flex-col">
-              <p className="px-4 py-2 text-xs text-zinc-500 dark:text-zinc-400">{pdf.note}</p>
+            <div className="ui-fade mb-4 mr-4 mt-2 flex min-w-0 flex-1 flex-col overflow-hidden rounded-[14px] border border-zinc-200 dark:border-zinc-700">
+              <p className="border-b border-zinc-200 px-3.5 py-2.5 text-[12.5px] text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">{pdf.note}</p>
               {/* key: a new page reloads the viewer (the #page fragment alone does not navigate) */}
               <iframe key={pdf.url} src={pdf.url} className="min-h-0 flex-1 border-0" title={citation.label} />
             </div>
