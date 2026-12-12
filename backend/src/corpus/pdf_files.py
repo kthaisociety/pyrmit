@@ -38,6 +38,10 @@ log = logging.getLogger(__name__)
 _client: httpx.Client | None = None
 _locks: dict[Path, threading.Lock] = {}
 _locks_guard = threading.Lock()
+# Why the last download of a URL failed: its HTTP status, or "not_pdf" / "too_large" / "error". A 404 or 410 means
+# the kommun no longer publishes the PDF (the viewer says so instead of opening a dead link)
+_failures: dict[str, int | str] = {}
+GONE_STATUSES = {404, 410}
 # doc_id -> corpus.ocr's JSON output (bytes), None when the PDF has none: set by a store that holds them
 remote_ocr: Callable[[str], bytes | None] | None = None
 _no_ocr: set[str] = set()  # doc_ids remote_ocr has no output for (most PDFs have a text layer)
@@ -130,24 +134,39 @@ def _http() -> httpx.Client:
     return _client
 
 
+def download_failure(url: str | None) -> int | str | None:
+    """Why the last download of `url` failed (HTTP status, "not_pdf", "too_large" or "error"), None if it did not."""
+    return _failures.get(url) if url else None
+
+
+def is_gone(url: str | None) -> bool:
+    """The kommun's site answered that the PDF no longer exists (404 / 410) when it was last asked."""
+    return download_failure(url) in GONE_STATUSES
+
+
 def _download(url: str, target: Path) -> None:
     part = target.with_suffix(".part")
     try:
         with _http().stream("GET", url) as response:
             if response.status_code != 200:
                 log.warning("PDF %s: HTTP %s", url, response.status_code)
+                _failures[url] = response.status_code
                 return
             body = bytearray()
             for block in response.iter_bytes():
                 body += block
                 if len(body) > MAX_BYTES:
                     log.warning("PDF %s: over %d bytes", url, MAX_BYTES)
+                    _failures[url] = "too_large"
                     return
         if not body.startswith(b"%PDF-"):  # an HTML error or login page answered 200
             log.warning("PDF %s: not a PDF (%s)", url, response.headers.get("content-type"))
+            _failures[url] = "not_pdf"
             return
         target.parent.mkdir(parents=True, exist_ok=True)
         part.write_bytes(body)
         part.replace(target)
+        _failures.pop(url, None)
     except (httpx.HTTPError, OSError) as error:
         log.warning("PDF %s: %s", url, error)
+        _failures[url] = "error"

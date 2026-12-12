@@ -88,6 +88,30 @@ describe('SourceViewer', () => {
     });
   });
 
+  describe('a PDF the kommun took down', () => {
+    /** The site answered 404 to the download: the cited passage is all that is left, the link would be dead. */
+    beforeEach(() => {
+      server.use(http.get('*/api/docs/locate', ({ request }) =>
+        HttpResponse.json(new URL(request.url).searchParams.get('download') === 'false'
+          ? { type: 'pdf', needs_download: true, source_host: 'www.orebro.se' }
+          : { type: 'gone', source_host: 'www.orebro.se' })));
+    });
+
+    it('says the kommun no longer publishes it', async () => {
+      await openThePassage();
+
+      expect(await screen.findByText(/www.orebro.se no longer publishes this PDF/)).toBeInTheDocument();
+    });
+
+    it('opens no dead link', async () => {
+      const opened = vi.spyOn(window, 'open').mockImplementation(() => null);
+      await openThePassage();
+      await screen.findByText(/no longer publishes/);
+
+      expect(opened).not.toHaveBeenCalled();
+    });
+  });
+
   describe('a document kept without its original', () => {
     /** The early prototype's "legacy:" documents have no file or URL: a button would only end in an error. */
     it('offers no open button', () => {

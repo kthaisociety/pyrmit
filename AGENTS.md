@@ -516,7 +516,11 @@ python -m corpus.check            # data checks after a rebuild (exit 1 on an er
   stays valid).
 - `corpus.plans` (rule-based, ~30 s): a plan = the detaljplan PDFs of a kommun whose file names reduce to the same
   key (role words, dates, versions, agenda numbering removed), named by the plan page that links only them, else by
-  "Detaljplan för ..." on the first page; plan pages without PDFs are plans too (listing pages excluded). Status from
+  "Detaljplan för ..." on the first page; a key found under 3+ pages of the kommun (`GENERIC_KEY_PAGES`: "foljebrev",
+  "samradsredogorelse") is a document type and takes its page, and a page whose PDFs are >= 25 % nameless
+  (`NAMELESS_SHARE`: Uppsala's "plankarta.pdf" on every plan page; listing pages 1-7 %) is one plan's page and names
+  it (before, Uppsala's 2020s plans merged into 100+-document plans: 15 of 85 had their page, now 84 with the two crawler
+  fixes below; 1,354 of its 1,377 plans in force); plan pages without PDFs are plans too (listing pages excluded). Status from
   the page URL and the documents (laga kraft date, ANTAGANDE/GRANSKNINGS/SAMRÅDSHANDLING). The `laga_kraft` and
   `adopted` dates are `YYYY-MM-DD` or null (#121): `plans.read_date` reads ISO, "5 mars 2010" (month names, full or
   abbreviated) and three numbers with `.` `/` or `-` (year first or last, month in the middle), and gives null for a
@@ -583,6 +587,17 @@ python -m corpus.check            # data checks after a rebuild (exit 1 on an er
   else is judged by `corpus.pdf_filter` after extraction; `corpus.extract` has no topic test any more (until 2026-10-23
   a longer list, incl. avfall / kallelse / budget / förskol, dropped 407 PDFs there on the metadata title, one a
   planuppdrag decision whose template title was "Kallelse", and the crawler skipped 2,176 links unrecorded).
+  Page text is `crawl.main_text`: trafilatura after removing cookie banners (class / id / label with cookie,
+  consent, kakor, translate): until 2026-12-10 it kept "Kakor på uppsala.se" as the text of 134 Uppsala
+  plan pages (and Hylte's), dropped as duplicates; `corpus.crawl --refetch-banners` fetches the stored banner pages
+  again (2026-12-10: 188 of 238 in 24 kommuner, all 134 of Uppsala; the 50 others kept their text). Translation widgets go too (`translate` in the class: Danderyd's "Choose language in the dropdown
+  below"); a widget is removed when it holds at most 2,000 characters or a quarter of the page (Danderyd's language
+  list: 4.7k). The done line's `skipped.duplicate` counts pages and PDFs together, mostly PDFs: Hylte's 1,223 and
+  Danderyd's 1,497 were identical PDFs, not lost pages (the `--force` crawl of 2026-12-11 kept 136 and 227 pages).
+  A page with a negative word that names a plan's purpose (`_PLAN_SUBJECTS`: skola, förskola, idrott, omsorg...) is on
+  topic when it also has a plan word (`_PLAN_PAGE`): until 2026-12-10 the plan pages of schools and sports grounds
+  were dropped (crawl and `corpus.extract`; 81 stored Uppsala pages, 10 of its 85 plans from the 2020s), news and
+  minutes about plans stay out.
   `corpus.crawl --revisit` re-reads only the pages that linked a kommun's PDFs, its stored pages and sitemaps, and
   adds the PDF links its manifest lacks, for manifests whose done line has `pdf_links` < `PDF_LINKS_VERSION`
   (bump it when the PDF link rules change): ~35k requests for the country instead of ~160k for `--force` (Norrtälje:
@@ -591,7 +606,15 @@ python -m corpus.check            # data checks after a rebuild (exit 1 on an er
   6000 requests 9 kommuner sat at the cap, at the older 30 PDFs 232 of 286). Göteborg (1480) answered nothing on the
   2026-10-23 crawl and keeps its old 30-PDF crawl. The manifest is written to
   `manifest.jsonl.part` and replaces `manifest.jsonl` at the end, unless the crawl got nothing (site down: the previous
-  crawl stays); the done line records caps, `queue_left` and `skipped`. `resolve_root` follows the home redirect (Ängelholm ->
+  crawl stays); the done line records caps, `queue_left` and `skipped`. A page or PDF of the previous manifest that the
+  new crawl does not find again is carried over while its file is on disk (`carried_entries`: `"carried": true`,
+  `last_seen`, `url_status` = what its URL answers then, one request a second; `--no-check-carried` skips that; done
+  line `carried_pages` / `carried_pdfs` / `carried_gone`): the crawl of 2026-12-10 lost >10 % of the PDFs of 21
+  kommuner, Örebro's 350 items (its plan pages and PDFs answered 404, the plans moved to its map) and Södertälje's
+  (its list stopped linking PDFs still online), and the coverage benchmark fell from 91 % to 77 % of the listed
+  plans. `corpus.crawl --codes ... --carry-over-from DIR` carries into finished crawls from earlier manifests
+  (`DIR/<code>.jsonl` or `DIR/<code>/manifest.jsonl`) without crawling. Extra start pages per kommun (a plan list
+  the site's links do not reach) go in `corpus/crawl_seeds.json` (versioned; a seed's host becomes internal). `resolve_root` follows the home redirect (Ängelholm ->
   engelholm.se; 404 home -> host root; http -> https), `parse_sitemap` survives bad bytes (Luleå), the client uses the
   Windows certificate store (`truststore`, Högsby) and HTTP/2 (Malmö's HTTP/1.1 headers break h11), `.stockholm` hosts are
   one site (plans on vaxer.stockholm, permits on bygglov.stockholm). Karlskrona answers 403 to the crawler.
@@ -705,7 +728,9 @@ python -m corpus.check            # data checks after a rebuild (exit 1 on an er
   suspended after 5 idle minutes). The free plan's 100 CU-h a month are shared with production. PDFs come from
   `corpus.pdf_files` (crawl folder, else downloaded from their URL into the cache: 8/8 plankartor and 4/4 cited
   passages worked without the crawl folder, 0.2-34 s the first time; the source viewer first asks `locate` with
-  `download=false` and shows "Downloading the PDF from <host>…" when `needs_download`). The Pipeline view shows the
+  `download=false` and shows "Downloading the PDF from <host>…" when `needs_download`). A PDF whose site answered
+  404 / 410 (`pdf_files.is_gone`, kept per URL for the process) comes back from `locate` as `type: "gone"`, and the
+  viewer says "<host> no longer publishes this PDF" instead of opening the dead link (carried-over documents). The Pipeline view shows the
   national corpus's page from `data/agentic/pipeline-national.json` (versioned, ~100 KB) when there is no
   `check.json`, with a banner saying so; refresh it on the corpus machine after a rebuild with
   `python -m routers.pipeline --snapshot` (~2.5 min). The agent's prompt says which kommuner the corpus holds
@@ -1065,7 +1090,11 @@ rerunning `agentic.rejudge` continues. A run that sits a long time before its fi
    crawl folder data/corpus/raw/web/0380/ + data/geo/0380/plan_pages.json (aktbeteckning -> page), 1 request/s. The
    entries go before the manifest's done line, which `corpus.crawl --revisit` needs last (until 2026-10-25 they were
    appended after it, so the revisit skipped Uppsala); a plan whose page a later `crawl --force` dropped from the
-   manifest is recorded again. Run it after a crawl of 0380, not during (both rewrite the manifest)
+   manifest is recorded again. Run it after a crawl of 0380, not during (both rewrite the manifest). A registry
+   kommun's snapshot works too (`--kommun 1880`, `--all` = every kommun whose snapshot has a plan layer): its `_plan`
+   page is opened as above and its direct document links (`_plan.documents`, .pdf only) are downloaded even when the
+   page is gone (Örebro's map links each plan's plankarta and planbeskrivning; its website's plan pages answered 404
+   in December 2026); the plan's key is its aktbeteckning, else its page or first document
    python -m place.plan_layers [--kommun <code>]  -> data/geo/<code>/ for every kommun in place/plan_sources.json
    (the registry: 180 kommuner with an open ArcGIS or WFS plan layer, built from docs/research/kommun-planlager.csv by
    `python -m place.registry`, hand-edited for base patterns of bare file-name links and licences, ADR-0006): the

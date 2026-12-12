@@ -120,3 +120,63 @@ def test_check_exits_with_failure_on_a_plan_date_that_is_not_iso(tmp_path, monke
     with pytest.raises(SystemExit) as exit_info:
         check.main()
     assert exit_info.value.code == 1
+
+
+# --- plan groups from file names and plan pages ---------------------------------------------------------------------
+
+UPPSALA = "https://www.uppsala.se/detaljplaner/"
+
+
+def plan_page(slug: str, title: str) -> dict:
+    return {"doc_id": f"page:0380:{slug}", "kind": "page", "doc_type": "detaljplan", "kommun_code": "0380",
+            "kommun": "Uppsala", "title": title, "url": UPPSALA + slug, "text": "Detaljplan för " + title}
+
+
+def plan_pdf(slug: str, stem: str) -> dict:
+    return {"doc_id": f"pdf:0380:{slug}-{stem}", "kind": "pdf", "doc_type": "detaljplan", "kommun_code": "0380",
+            "kommun": "Uppsala", "title": stem, "url": f"https://www.uppsala.se/contentassets/{slug}/{stem}.pdf",
+            "source_page": UPPSALA + slug, "text": ""}
+
+
+def groups_by_page(documents: list[dict]) -> dict[str | None, list[str]]:
+    """{own page url (None when the plan has none): its documents' ids} of the plans with documents."""
+    out: dict[str | None, list[str]] = {}
+    for _, _, docs, page, _ in plans.plan_groups(documents):
+        if docs:
+            out.setdefault(page and page["url"], []).extend(sorted(d["doc_id"] for d in docs))
+    return out
+
+
+def test_plan_pages_with_the_same_file_names_make_one_plan_each_named_by_its_page():
+    slugs = ("rickomberga", "kaplanen", "underofficeren")
+    documents = [plan_page(slug, slug.title()) for slug in slugs]
+    documents += [plan_pdf(slug, stem) for slug in slugs
+                  for stem in ("plankarta", "planbeskrivning", "foljebrev", "samradsredogorelse")]
+    groups = groups_by_page(documents)
+    assert set(groups) == {UPPSALA + slug for slug in slugs}
+    assert all(len(ids) == 4 for ids in groups.values())
+
+
+def test_a_name_found_only_on_one_plans_page_joins_that_plan():
+    documents = [plan_page("rickomberga", "Rickomberga 9:5"), plan_pdf("rickomberga", "plankarta"),
+                 plan_pdf("rickomberga", "planbeskrivning"), plan_pdf("rickomberga", "samradlista2")]
+    assert groups_by_page(documents) == {UPPSALA + "rickomberga": sorted(d["doc_id"] for d in documents[1:])}
+
+
+def test_a_listing_page_with_few_nameless_pdfs_keeps_its_plans_apart():
+    documents = [plan_page("gallande", "Haparanda centralort")]
+    documents += [plan_pdf("gallande", f"plankarta-dp-{n}-kvarteret-{n}") for n in range(10, 20)]
+    documents += [plan_pdf("gallande", "plankarta")]
+    groups = groups_by_page(documents)
+    assert UPPSALA + "gallande" not in groups
+    assert len(groups[None]) == 11
+
+
+def test_a_document_type_name_on_a_listing_page_is_a_plan_of_its_own():
+    documents = [plan_page(slug, slug.title()) for slug in ("a", "b", "c", "lista")]
+    documents += [plan_pdf(slug, "samradsredogorelse") for slug in ("a", "b", "c")]
+    documents += [plan_pdf("lista", f"detaljplan-for-omrade-{n}") for n in range(8)]
+    documents += [plan_pdf("lista", "samradsredogorelse")]
+    alone = [docs for _, _, docs, page, _ in plans.plan_groups(documents)
+             if "pdf:0380:lista-samradsredogorelse" in {d["doc_id"] for d in docs}]
+    assert [len(docs) for docs in alone] == [1]
