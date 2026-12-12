@@ -52,3 +52,45 @@ def split_language(output: str) -> tuple[str, Language]:
 def parse_language(output: str) -> Language:
     """The language a rewrite call's `LANG:` line names: split_language(output)[1]."""
     return split_language(output)[1]
+
+
+# Function words of each language, none shared ("i", "man", "under" are both): a short question has a few of them
+_SWEDISH_WORDS = frozenset([
+    "och", "att", "det", "som", "för", "är", "inte", "med", "på", "har", "kan", "jag", "vi", "min", "mitt",
+    "mina", "ett", "en", "till", "av", "om", "eller", "måste", "får", "behöver", "finns", "ska", "vad", "hur",
+    "här", "där", "vill", "bygga", "varför", "när", "vår", "vårt", "våra",
+])
+_ENGLISH_WORDS = frozenset([
+    "the", "and", "to", "of", "is", "for", "that", "with", "can", "not", "be", "are", "must", "may", "you",
+    "your", "this", "there", "need", "my", "we", "what", "how", "here", "where", "do", "does", "want", "build",
+    "would", "could", "should", "it", "on", "at", "an", "a", "our", "which", "when", "why",
+])
+
+
+def guess_language(text: str) -> Language | None:
+    """The language of the user's own words when they settle it: "sv" or "en" when one language's function words
+    outnumber the other's by two (a letter å / ä / ö counts once for Swedish, Swedish place names included), None
+    for a reply too short or mixed to tell ("ja", a lone place name), which LANGUAGE_RULE then settles."""
+    words = re.findall(r"[a-zåäöé]+", (text or "").lower())
+    swedish = sum(word in _SWEDISH_WORDS for word in words) + bool(re.search(r"[åäö]", (text or "").lower()))
+    english = sum(word in _ENGLISH_WORDS for word in words)
+    if swedish >= english + 2:
+        return "sv"
+    if english >= swedish + 2:
+        return "en"
+    return None
+
+
+LANGUAGE_NAMES = {"sv": "Swedish", "en": "English"}
+
+
+def language_reminder(language: Language | None, general: str) -> str:
+    """What the model is told about the answer language before it writes: with a known `language`, which one by
+    name (the 2026-12-10 check: 3 of 10 short English questions about a pinned place were answered in Swedish when
+    the model had to tell the user's language from the long place block before the question); else `general`."""
+    if language is None:
+        return general
+    name = LANGUAGE_NAMES[language]
+    return (f"The user wrote in {name}: write it in {name}, every heading, any verdict line and every sentence, "
+            f"whatever the language of the place data, the sources or the tool results. Swedish quotes stay verbatim "
+            f"as the answer-language rule says.")

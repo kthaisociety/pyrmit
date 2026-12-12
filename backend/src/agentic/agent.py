@@ -17,7 +17,12 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 from agentic.tools import TOOL_SCHEMAS, CorpusTools, image_message, run_tool
-from answer_language import LANGUAGE_RULE
+from answer_language import (
+    LANGUAGE_NAMES,
+    LANGUAGE_RULE,
+    guess_language,
+    language_reminder,
+)
 from glossary import glossary_prompt
 from llm import get_openai_client, resolve_model_name
 from localrag.gazetteer import kommun_label
@@ -358,6 +363,11 @@ def run_agent(question: str, tools: CorpusTools, history: list[dict] | None = No
     run = AgentRun()
     started = time.perf_counter()
     conversation: list = list(history or []) + [{"role": "user", "content": question}]
+    # The user's own words come last (place.context.question_with_place puts the place block before them)
+    language = guess_language(question.rsplit("\n\n", 1)[-1])
+    answer_reminder = language_reminder(language, ANSWER_LANGUAGE_REMINDER)
+    ask_reminder = (f"(If you ask the user instead of answering, write the questions and options in "
+                    f"{LANGUAGE_NAMES[language]}.)" if language else ASK_LANGUAGE_REMINDER)
     pool = ThreadPoolExecutor(max_workers=6)
     asked_for_answer = False
     disabled = set(disabled_tools or ())
@@ -423,7 +433,7 @@ def run_agent(question: str, tools: CorpusTools, history: list[dict] | None = No
             run.mode = mode if mode in MODES else None
             fmt = f"the {run.mode} format" if run.mode else "the required format"
             conversation.append({"type": "function_call_output", "call_id": call.call_id,
-                                 "output": f"Write the final answer now, in {fmt}. {ANSWER_LANGUAGE_REMINDER}"})
+                                 "output": f"Write the final answer now, in {fmt}. {answer_reminder}"})
             asked_for_answer = True
         work = [c for c in calls if c.name not in ("answer_ready", "ask_user")]
         for call in work:
@@ -434,7 +444,7 @@ def run_agent(question: str, tools: CorpusTools, history: list[dict] | None = No
         for call, arguments, result, ms in pool.map(lambda c, context: context.run(_run_call, tools, c),
                                                     work, contexts):
             run.seen_chunks.extend(chunk_id for chunk_id in result.chunk_ids if chunk_id not in run.seen_chunks)
-            reminder = f"\n\n{ASK_LANGUAGE_REMINDER}" if allow_ask and call is work[-1] else ""
+            reminder = f"\n\n{ask_reminder}" if allow_ask and call is work[-1] else ""
             conversation.append({"type": "function_call_output", "call_id": call.call_id,
                                  "output": result.text + reminder})
             if result.image_png:
@@ -456,7 +466,7 @@ def run_agent(question: str, tools: CorpusTools, history: list[dict] | None = No
         # The final answer, streamed: the only turn that uses the answer effort
         if not asked_for_answer:
             conversation.append({"role": "user", "content": "Tool budget reached: answer now with the evidence you have, "
-                                                            f"in the required format. {ANSWER_LANGUAGE_REMINDER}"})
+                                                            f"in the required format. {answer_reminder}"})
         turn_started = time.perf_counter()
         send_images_once()
         stream = client.responses.create(model=model, instructions=instructions, input=conversation,

@@ -1,8 +1,12 @@
 """Unit tests for answer_language: reading the rewrite call's LANG line, and the rule the answer prompts carry."""
 
+import pytest
+
 from answer_language import (
     LANGUAGE_RULE,
     REWRITE_LANGUAGE_INSTRUCTION,
+    guess_language,
+    language_reminder,
     parse_language,
     split_language,
 )
@@ -59,3 +63,30 @@ def test_the_rewrite_instruction_judges_the_users_words_not_the_translation():
 
 def test_the_language_rule_answers_other_languages_in_english():
     assert "any other language is answered in English, never in that language" in LANGUAGE_RULE
+
+
+# --- the language of the user's own words (guess_language) ------------------------------------------------------------
+
+@pytest.mark.parametrize("text", ["Can I build a guest cottage here?",
+                                  "Is it possible to build two semi-detached houses here?",
+                                  "Can I build a house in Kårsta, Vallentuna?",
+                                  "What does the detaljplan allow on Stora Slässbo 1:25?"])
+def test_an_english_question_is_english_even_with_swedish_names(text):
+    assert guess_language(text) == "en"
+
+
+@pytest.mark.parametrize("text", ["Kan jag bygga en gäststuga här?", "Går det att bygga två parhus här?",
+                                  "Vad säger detaljplanen om byggnadshöjd?"])
+def test_a_swedish_question_is_swedish(text):
+    assert guess_language(text) == "sv"
+
+
+@pytest.mark.parametrize("text", ["ja", "Kårsta", "bygglov", "", "OK"])
+def test_a_reply_too_short_to_tell_is_left_to_the_model(text):
+    assert guess_language(text) is None
+
+
+def test_a_known_language_is_named_in_the_reminder_else_the_general_one_is_kept():
+    assert "The user wrote in English: write it in English" in language_reminder("en", "general")
+    assert "The user wrote in Swedish" in language_reminder("sv", "general")
+    assert language_reminder(None, "general") == "general"

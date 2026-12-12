@@ -275,7 +275,7 @@ Frontend (`frontend/.env`):
 ### Backend (Python / FastAPI)
 
 - `backend/src/main.py` -- FastAPI app entry, CORS, router registration
-- `backend/src/answer_language.py` -- the answer-language rule every answer prompt carries, and `split_language` for the rewrite's `LANG:` line (PCR-0006, ADR-0011)
+- `backend/src/answer_language.py` -- the answer-language rule every answer prompt carries, and `split_language` for the rewrite's `LANG:` line (PCR-0006, ADR-0011); `guess_language` reads the user's own words (function words, å/ä/ö) and the agent names that language in its final-answer and ask-user reminders (`language_reminder`), the model deciding only when the words don't settle it ("ja"): on 2026-12-10, 3 of 10 short English questions about a pinned place were answered in Swedish with the general reminder, 0 of 10 with the named one (10 Swedish questions right both times)
 - `backend/src/glossary.py` -- Swedish domain terms an English text keeps in Swedish, with their English explanation; `explained` adds them in parentheses to the place card's English texts
 - `backend/src/routers/glossary.py` -- `GET /api/glossary`
 - `backend/src/llm.py` -- chat client and model name resolution (OpenAI, AI Gateway, OpenRouter), Responses API helpers, timeout and retry (PCR-0003)
