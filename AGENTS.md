@@ -851,7 +851,7 @@ The answer format asks for the law reference in the sentence and `[c:id]` right 
 `read` also takes the id as printed (`c:<id>`, `[c:<id>]`, `doc pdf:...` / `doc:pdf:...`), a doc_id passed as chunk_id, without its `pdf:` / `page:`
 prefix or reduced to its hash (`doc_ids_ending`) (before 2026-10-22, 1,845 benchmark reads failed on the `c:` prefix, 88 % never retried); `law_section` takes
 abbreviations (MPF, MBF, LRL...), names without diacritics and '9:4' / '4a §' / '18 c § punkt 1', and points to the
-SFS 2025:974 renumbering when a PBL 9 kap. number is missing; `grep` needs a kommun or scope='law' (a regex over every
+SFS 2025:974 renumbering when a PBL 9 kap. number is missing, and ends with the sections of the same law the section refers to ("Refers to") and those that refer to it ("Referred to by": numbers, ranges like "4–6 §§", lists, "N kap. M §" from other chapters, and "detta kapitel" for every section of its chapter; a reference followed by another law's name is left out), from a per-law index built once (`CorpusTools._law_index`, AID-126), so the agent follows a rule's exceptions (the prompt's method asks it to before concluding); `grep` needs a kommun or scope='law' (a regex over every
 kommun took 12-28 s) and filters on the index; an image (`view_map_area` / `view_pdf_page`) goes with the next model
 call only, then is replaced by a note (`send_images_once` in `agent.py`; the agent is told to write down what it reads); `find_kommun` lists
 the kommun named outright first ("Kårsta, Vallentuna": Örebro also has a Kårsta). Document filters (2026-10-24; dev
