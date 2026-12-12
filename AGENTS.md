@@ -862,9 +862,9 @@ out), 2.1 fewer tool calls, first token +3 s, 5 % of greps empty vs 1 %; kept; n
 a string, commas, "översiktsplan") and `title_contains`, applied before ranking (`DiskStore.pool_rowids` in SQL with a
 kommun; without one a cached row mask, `local_mask`, ~2 s the first time; FTS joined on chunks; `LocalRetriever` masks);
 a document filter leaves the statutes out of grep; `grep(output='documents')` groups the matches per document (most
-first); `list_documents` pages by `offset` (max 100). `view_map_area` on a page without text layer looks the label up
+first); `list_documents` pages by `offset` (max 100). `view_map_area` on a page without text layer, or with less than `SCAN_TEXT` (200) characters of it (a stamp or title on an old scan hid its OCR, AID-128), looks the label up
 in the OCR words (`_ocr_words`, `_label_key`: "5.125" / "5,125" read for "5:125", several words in a row) and lists the
-codes the OCR read in the area; not OCRed yet -> no_data. Disk-store queries on kommun
+codes the OCR read in the area; not OCRed yet -> no_data. On a one-page map that does not print the label (not_found) and on a scan not OCRed yet (no_data) it returns the whole page as the image with its error (`_whole_page`, shared with `view_pdf_page`), which saves the view_pdf_page turn that followed; `PIN_GUIDE` puts the pinned plan's `read_plan` in the first turn with the other calls and skips it when an earlier answer's work note shows it read. Disk-store queries on kommun
 chunks filter `kind IN LOCAL_KINDS` (page, pdf) so SQLite uses the (kind, kommun_code) index (`kind != 'law'` scanned
 the table, ~0.7 s per query). Descriptions and behaviour (#153): each
 description in `TOOL_SCHEMAS` says what the tool needs, what it gives back and what can be cited from it, where it
