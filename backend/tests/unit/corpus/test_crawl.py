@@ -1,7 +1,14 @@
 """Crawler helpers: robots.txt wildcards, URL keys, off-topic PDFs, tolerant sitemaps."""
 
+import asyncio
 import gzip
+import json
+from argparse import Namespace
 
+import httpx
+import pytest
+
+from corpus import crawl
 from corpus.crawl import (
     _SITE_INDEX,
     KEEP_SCORE,
@@ -136,3 +143,92 @@ def test_main_text_leaves_a_translation_widget_out_and_keeps_a_list_whose_class_
     text = main_text(f"<html><body>{widget}{page}</body></html>", "https://www.danderyd.se/plan/")
     assert "Choose language" not in text and "Language 7" not in text
     assert "Kvarteret Eken" in text and "0380K-P2024/5" in text
+
+
+# --- items the new crawl does not find again ---------------------------------------------------------------------
+
+OLD_PDF = {"type": "pdf", "id": "aa", "url": "https://www.orebro.se/download/18.1/Plankarta Tullen 8.pdf", "score": 30}
+OLD_PAGE = {"type": "page", "id": "bb", "url": "https://www.orebro.se/lista/detaljplaner/tullen-8.html", "score": 30}
+FOUND_PDF = {"type": "pdf", "id": "cc", "url": "https://www.orebro.se/download/18.2/Taxa.pdf", "score": 21}
+
+
+@pytest.fixture
+def web(tmp_path, monkeypatch):
+    """Örebro's crawl folder holding the files of OLD_PDF, OLD_PAGE and FOUND_PDF, no extra start pages."""
+    out = tmp_path / "web" / "1880"
+    for entry in (OLD_PDF, OLD_PAGE, FOUND_PDF):
+        path = crawl._item_path(out, entry)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"%PDF-1.7" if entry["type"] == "pdf" else b"{}")
+    monkeypatch.setattr(crawl, "WEB_DIR", tmp_path / "web")
+    monkeypatch.setattr(crawl, "SEEDS_PATH", tmp_path / "seeds.json")
+    return out
+
+
+def test_an_item_not_found_again_is_carried_with_the_date_it_was_last_seen(web):
+    carried = crawl.carried_entries([OLD_PDF, FOUND_PDF], [FOUND_PDF], web)
+    assert [(entry["id"], entry["carried"], len(entry["last_seen"])) for entry in carried] == [("aa", True, 10)]
+
+
+def test_an_item_found_again_under_another_url_form_is_not_carried(web):
+    """http/https and www. variants are one resource (url_key)."""
+    again = {**OLD_PDF, "id": "dd", "url": OLD_PDF["url"].replace("https://www.", "http://")}
+    assert crawl.carried_entries([OLD_PDF], [again], web) == []
+
+
+def test_an_item_whose_file_is_gone_is_not_carried(web):
+    crawl._item_path(web, OLD_PAGE).unlink()
+    assert crawl.carried_entries([OLD_PAGE], [], web) == []
+
+
+def test_a_carried_item_keeps_the_date_it_was_last_seen(web):
+    earlier = {**OLD_PDF, "carried": True, "last_seen": "2026-10-23"}
+    assert crawl.carried_entries([earlier], [], web)[0]["last_seen"] == "2026-10-23"
+
+
+def test_skipped_links_and_the_done_line_are_not_carried(web):
+    previous = [{"type": "skipped_pdf", "url": "https://www.orebro.se/x.pdf"}, {"done": True, "pages": 1}]
+    assert crawl.carried_entries(previous, [], web) == []
+
+
+def _crawler(status: int) -> crawl.KommunCrawler:
+    """Örebro's crawler whose site answers `status` to everything (robots.txt included: no rules)."""
+    client = httpx.AsyncClient(transport=httpx.MockTransport(lambda request: httpx.Response(status)))
+    kommun = {"code": "1880", "short_name": "Örebro", "website": "https://www.orebro.se"}
+    return crawl.KommunCrawler(kommun, client, crawl.HostLimiter(0), Namespace(check_carried=True))
+
+
+def _manifest(path, entries: list[dict]) -> None:
+    path.write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
+
+
+def _lines(path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+@pytest.mark.parametrize(("status", "gone"), [(404, 1), (200, 0)])
+def test_carrying_into_a_finished_crawl_keeps_its_done_line_last(web, tmp_path, status, gone):
+    _manifest(web / "manifest.jsonl", [FOUND_PDF, {"done": True, "pages": 0, "pdfs": 1}])
+    _manifest(tmp_path / "1880.jsonl", [OLD_PDF, OLD_PAGE, FOUND_PDF, {"done": True}])
+    asyncio.run(_crawler(status).add_carried(tmp_path / "1880.jsonl"))
+    lines = _lines(web / "manifest.jsonl")
+    assert [line.get("id") for line in lines] == ["cc", "aa", "bb", None]
+    assert lines[1]["url_status"] == status
+    assert {key: lines[-1][key] for key in ("carried_pages", "carried_pdfs", "carried_gone")} == \
+        {"carried_pages": 1, "carried_pdfs": 1, "carried_gone": 2 * gone}
+
+
+def test_carrying_twice_adds_nothing_the_second_time(web, tmp_path):
+    _manifest(web / "manifest.jsonl", [FOUND_PDF, {"done": True}])
+    _manifest(tmp_path / "1880.jsonl", [OLD_PDF, {"done": True}])
+    asyncio.run(_crawler(200).add_carried(tmp_path / "1880.jsonl"))
+    asyncio.run(_crawler(200).add_carried(tmp_path / "1880.jsonl"))
+    assert [line.get("id") for line in _lines(web / "manifest.jsonl")] == ["cc", "aa", None]
+
+
+def test_a_seed_on_another_host_makes_that_host_internal(web):
+    crawl.SEEDS_PATH.write_text(json.dumps({"_doc": "notes", "1880": ["https://planer.orebro-kommun.se/lista"]}),
+                                encoding="utf-8")
+    crawler = _crawler(200)
+    assert crawler.seeds == ["https://planer.orebro-kommun.se/lista"]
+    assert crawler.is_internal("https://planer.orebro-kommun.se/plan/12")

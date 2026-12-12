@@ -1,0 +1,4 @@
+{
+  "_doc": "Extra start pages per kommun code, crawled like the home page (depth 0): a plan list or archive the site's own links do not reach within the crawl depth, or that moved. A seed on another host makes that host part of the kommun's site. Keys starting with _ are notes.",
+  "_example": {"0000": ["https://www.example-kommun.se/bygga-bo/detaljplaner/"]}
+}

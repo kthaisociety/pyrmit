@@ -1,7 +1,9 @@
 """
-The documents of every plan in a kommun's snapshot, into the corpus crawl: each plan's document link (Uppsala's
-UrlDokument, the plan's page on uppsala.se) is opened, the page kept and its PDFs (plankarta, planbeskrivning, ...)
-downloaded into data/corpus/raw/web/<code>/ in the crawler's format, so corpus.extract, corpus.ocr_mistral,
+The documents of every plan in a kommun's snapshot, into the corpus crawl: each plan's page (Uppsala's UrlDokument,
+the plan's page on uppsala.se; a registry kommun's `_plan.page`, place.plan_layers) is opened, the page kept and its
+PDFs (plankarta, planbeskrivning, ...) downloaded, and so are the document links the plan layer gives directly (a
+registry kommun's `_plan.documents`: Örebro's map links each plan's plankarta and planbeskrivning, while its website
+stopped listing them in 2026), into data/corpus/raw/web/<code>/ in the crawler's format, so corpus.extract, corpus.ocr_mistral,
 corpus.chunk, localrag.index, localrag.store and corpus.plans pick them up. The crawl of 2026-10-08 stopped at 60 PDFs
 for Uppsala, so the corpus held none of most plans' provisions.
 
@@ -15,6 +17,7 @@ last line, and a manifest not ending with it is skipped. The manifest and plan_p
 recorded; its PDFs are already on disk.
 
     cd backend && python -m place.plan_documents --kommun 0380 [--limit 50]
+    cd backend && python -m place.plan_documents --all          # every kommun with a plan layer snapshot
 """
 
 import argparse
@@ -27,6 +30,7 @@ import httpx
 
 from corpus.common import WEB_DIR, stable_id
 from corpus.crawl import main_text
+from place.plan_layers import PLAN_KEY
 from place.sources import USER_AGENT
 from place.store import GEO_DIR
 
@@ -36,17 +40,41 @@ DELAY_S = 1.0
 SCORE = 30  # above the crawl's plan pages: these are the plans in force
 
 
-def plan_links(code: str, geo_dir: Path = GEO_DIR) -> dict[str, str]:
-    """{aktbeteckning: document link} of every plan, tillägg and områdesbestämmelse in the kommun's snapshot."""
-    links = {}
+def plan_links(code: str, geo_dir: Path = GEO_DIR) -> dict[str, dict]:
+    """{plan key: {"page": its page or None, "documents": its direct document links}} of every plan, tillägg and
+    områdesbestämmelse in the kommun's snapshot: a pilot layer's Aktbeteckning / UrlDokument, a registry layer's
+    normalised `_plan` block (keyed by its aktbeteckning, else its page or first document). Plans without any link
+    are left out."""
+    links: dict[str, dict] = {}
     for layer in PLAN_LAYERS:
         path = geo_dir / code / f"{layer}.geojson"
-        if path.exists():
-            for feature in json.loads(path.read_text(encoding="utf-8"))["features"]:
-                props = feature["properties"]
-                if props.get("Aktbeteckning") and props.get("UrlDokument"):
-                    links.setdefault(props["Aktbeteckning"], props["UrlDokument"])
+        if not path.exists():
+            continue
+        for feature in json.loads(path.read_text(encoding="utf-8"))["features"]:
+            props = feature["properties"]
+            plan = props.get(PLAN_KEY)
+            if plan:
+                page = plan.get("page")
+                documents = [url for url in plan.get("documents") or [] if _is_pdf(url)]
+                key = plan.get("ref") or page or (documents[0] if documents else None)
+            else:
+                page, documents, key = props.get("UrlDokument"), [], props.get("Aktbeteckning")
+            if key and (page or documents):
+                entry = links.setdefault(key, {"page": page, "documents": []})
+                entry["page"] = entry["page"] or page
+                entry["documents"] += [url for url in documents if url not in entry["documents"]]
     return links
+
+
+def _is_pdf(url: str) -> bool:
+    return ".pdf" in url.lower().split("?")[0]
+
+
+def snapshot_codes(geo_dir: Path = GEO_DIR) -> list[str]:
+    """The kommuner whose snapshot has a plan layer."""
+    return sorted(folder.name for folder in geo_dir.iterdir()
+                  if folder.is_dir() and any((folder / f"{layer}.geojson").exists() for layer in PLAN_LAYERS)) \
+        if geo_dir.exists() else []
 
 
 def pdf_links(html: str, base_url: str) -> list[tuple[str, str]]:
@@ -57,7 +85,7 @@ def pdf_links(html: str, base_url: str) -> list[tuple[str, str]]:
     found = {}
     for anchor in document.iter("a"):
         href = anchor.get("href") or ""
-        if ".pdf" in href.lower().split("?")[0]:
+        if _is_pdf(href):
             found.setdefault(urljoin(base_url, href), " ".join(anchor.text_content().split()))
     return list(found.items())
 
@@ -89,7 +117,7 @@ def fetch_plan_documents(code: str, *, limit: int | None = None, client: httpx.C
     manifest = out / "manifest.jsonl"
     lines, done = read_manifest(manifest)
     known = {json.loads(line).get("id") for line in lines}
-    todo = [(ref, url) for ref, url in plan_links(code, geo_dir).items()
+    todo = [(ref, plan) for ref, plan in plan_links(code, geo_dir).items()
             if ref not in mapping or stable_id(mapping[ref]) not in known][:limit]
     counts = {"plans": 0, "pages": 0, "pdfs": 0, "skipped_pdfs": 0, "errors": 0}
     throttle = _Throttle(delay)
@@ -113,48 +141,60 @@ def fetch_plan_documents(code: str, *, limit: int | None = None, client: httpx.C
             mapping_path.parent.mkdir(parents=True, exist_ok=True)
             mapping_path.write_text(json.dumps(mapping, ensure_ascii=False, indent=0), encoding="utf-8")
 
-    try:
-        for ref, link in todo:
+    def download(pdf_url: str, anchor: str, source: str) -> None:
+        pdf_id = stable_id(pdf_url)
+        path = out / "pdf" / f"{pdf_id}.pdf"
+        if not path.exists():
             try:
                 throttle.wait()
-                response = http.get(link)
-                response.raise_for_status()
+                pdf = http.get(pdf_url)
+                pdf.raise_for_status()
             except httpx.HTTPError:
                 counts["errors"] += 1
-                continue
-            page_url = str(response.url)
-            page_id = stable_id(page_url)
-            title = ""
-            try:
-                from lxml import html as lxml_html
-                title = " ".join((lxml_html.fromstring(response.text).findtext(".//title") or "").split())
-            except ValueError:
-                pass
-            text = main_text(response.text, page_url)
-            if page_id not in known:
-                (out / "pages" / f"{page_id}.json").write_text(json.dumps(
-                    {"url": page_url, "title": title, "text": text, "score": SCORE}, ensure_ascii=False), encoding="utf-8")
-                counts["pages"] += 1
-            record({"type": "page", "id": page_id, "url": page_url, "title": title, "score": SCORE})
-            for pdf_url, anchor in pdf_links(response.text, page_url):
-                pdf_id = stable_id(pdf_url)
-                path = out / "pdf" / f"{pdf_id}.pdf"
-                if not path.exists():
+                return
+            if not pdf.content.startswith(b"%PDF") or len(pdf.content) > MAX_PDF_MB * 1024 * 1024:
+                counts["skipped_pdfs"] += 1
+                return
+            path.write_bytes(pdf.content)
+            counts["pdfs"] += 1
+        record({"type": "pdf", "id": pdf_id, "url": pdf_url, "anchor": anchor, "source": source,
+                "bytes": path.stat().st_size, "score": SCORE})
+
+    try:
+        for ref, plan in todo:
+            page_url = None
+            if plan["page"]:
+                try:
+                    throttle.wait()
+                    response = http.get(plan["page"])
+                    response.raise_for_status()
+                except httpx.HTTPError:
+                    counts["errors"] += 1
+                    response = None
+                if response is not None:
+                    page_url = str(response.url)
+                    page_id = stable_id(page_url)
+                    title = ""
                     try:
-                        throttle.wait()
-                        pdf = http.get(pdf_url)
-                        pdf.raise_for_status()
-                    except httpx.HTTPError:
-                        counts["errors"] += 1
-                        continue
-                    if not pdf.content.startswith(b"%PDF") or len(pdf.content) > MAX_PDF_MB * 1024 * 1024:
-                        counts["skipped_pdfs"] += 1
-                        continue
-                    path.write_bytes(pdf.content)
-                    counts["pdfs"] += 1
-                record({"type": "pdf", "id": pdf_id, "url": pdf_url, "anchor": anchor, "source": page_url,
-                        "bytes": path.stat().st_size, "score": SCORE})
-            mapping[ref] = page_url
+                        from lxml import html as lxml_html
+                        title = " ".join((lxml_html.fromstring(response.text).findtext(".//title") or "").split())
+                    except ValueError:
+                        pass
+                    text = main_text(response.text, page_url)
+                    if page_id not in known:
+                        (out / "pages" / f"{page_id}.json").write_text(json.dumps(
+                            {"url": page_url, "title": title, "text": text, "score": SCORE}, ensure_ascii=False),
+                            encoding="utf-8")
+                        counts["pages"] += 1
+                    record({"type": "page", "id": page_id, "url": page_url, "title": title, "score": SCORE})
+                    for pdf_url, anchor in pdf_links(response.text, page_url):
+                        download(pdf_url, anchor, page_url)
+            # The layer's own document links: the plan's documents even when its page is gone or never existed
+            for pdf_url in plan["documents"]:
+                download(pdf_url, "", page_url or f"plan layer {ref}")
+            if page_url is None and not plan["documents"]:
+                continue
+            mapping[ref] = page_url or plan["documents"][0]
             counts["plans"] += 1
             if counts["plans"] % 25 == 0:
                 save()
@@ -168,10 +208,12 @@ def fetch_plan_documents(code: str, *, limit: int | None = None, client: httpx.C
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Fetch the documents of every plan in a kommun's snapshot")
-    parser.add_argument("--kommun", default="0380")
+    parser.add_argument("--kommun", nargs="+", default=["0380"])
+    parser.add_argument("--all", action="store_true", help="every kommun whose snapshot has a plan layer")
     parser.add_argument("--limit", type=int)
     args = parser.parse_args()
-    print(fetch_plan_documents(args.kommun, limit=args.limit))
+    for code in snapshot_codes() if args.all else args.kommun:
+        print(code, fetch_plan_documents(code, limit=args.limit), flush=True)
 
 
 if __name__ == "__main__":

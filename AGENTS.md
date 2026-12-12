@@ -606,7 +606,15 @@ python -m corpus.check            # data checks after a rebuild (exit 1 on an er
   6000 requests 9 kommuner sat at the cap, at the older 30 PDFs 232 of 286). Göteborg (1480) answered nothing on the
   2026-10-23 crawl and keeps its old 30-PDF crawl. The manifest is written to
   `manifest.jsonl.part` and replaces `manifest.jsonl` at the end, unless the crawl got nothing (site down: the previous
-  crawl stays); the done line records caps, `queue_left` and `skipped`. `resolve_root` follows the home redirect (Ängelholm ->
+  crawl stays); the done line records caps, `queue_left` and `skipped`. A page or PDF of the previous manifest that the
+  new crawl does not find again is carried over while its file is on disk (`carried_entries`: `"carried": true`,
+  `last_seen`, `url_status` = what its URL answers then, one request a second; `--no-check-carried` skips that; done
+  line `carried_pages` / `carried_pdfs` / `carried_gone`): the crawl of 2026-12-10 lost >10 % of the PDFs of 21
+  kommuner, Örebro's 350 items (its plan pages and PDFs answered 404, the plans moved to its map) and Södertälje's
+  (its list stopped linking PDFs still online), and the coverage benchmark fell from 91 % to 77 % of the listed
+  plans. `corpus.crawl --codes ... --carry-over-from DIR` carries into finished crawls from earlier manifests
+  (`DIR/<code>.jsonl` or `DIR/<code>/manifest.jsonl`) without crawling. Extra start pages per kommun (a plan list
+  the site's links do not reach) go in `corpus/crawl_seeds.json` (versioned; a seed's host becomes internal). `resolve_root` follows the home redirect (Ängelholm ->
   engelholm.se; 404 home -> host root; http -> https), `parse_sitemap` survives bad bytes (Luleå), the client uses the
   Windows certificate store (`truststore`, Högsby) and HTTP/2 (Malmö's HTTP/1.1 headers break h11), `.stockholm` hosts are
   one site (plans on vaxer.stockholm, permits on bygglov.stockholm). Karlskrona answers 403 to the crawler.
@@ -720,7 +728,9 @@ python -m corpus.check            # data checks after a rebuild (exit 1 on an er
   suspended after 5 idle minutes). The free plan's 100 CU-h a month are shared with production. PDFs come from
   `corpus.pdf_files` (crawl folder, else downloaded from their URL into the cache: 8/8 plankartor and 4/4 cited
   passages worked without the crawl folder, 0.2-34 s the first time; the source viewer first asks `locate` with
-  `download=false` and shows "Downloading the PDF from <host>…" when `needs_download`). The Pipeline view shows the
+  `download=false` and shows "Downloading the PDF from <host>…" when `needs_download`). A PDF whose site answered
+  404 / 410 (`pdf_files.is_gone`, kept per URL for the process) comes back from `locate` as `type: "gone"`, and the
+  viewer says "<host> no longer publishes this PDF" instead of opening the dead link (carried-over documents). The Pipeline view shows the
   national corpus's page from `data/agentic/pipeline-national.json` (versioned, ~100 KB) when there is no
   `check.json`, with a banner saying so; refresh it on the corpus machine after a rebuild with
   `python -m routers.pipeline --snapshot` (~2.5 min). The agent's prompt says which kommuner the corpus holds
@@ -1080,7 +1090,11 @@ rerunning `agentic.rejudge` continues. A run that sits a long time before its fi
    crawl folder data/corpus/raw/web/0380/ + data/geo/0380/plan_pages.json (aktbeteckning -> page), 1 request/s. The
    entries go before the manifest's done line, which `corpus.crawl --revisit` needs last (until 2026-10-25 they were
    appended after it, so the revisit skipped Uppsala); a plan whose page a later `crawl --force` dropped from the
-   manifest is recorded again. Run it after a crawl of 0380, not during (both rewrite the manifest)
+   manifest is recorded again. Run it after a crawl of 0380, not during (both rewrite the manifest). A registry
+   kommun's snapshot works too (`--kommun 1880`, `--all` = every kommun whose snapshot has a plan layer): its `_plan`
+   page is opened as above and its direct document links (`_plan.documents`, .pdf only) are downloaded even when the
+   page is gone (Örebro's map links each plan's plankarta and planbeskrivning; its website's plan pages answered 404
+   in December 2026); the plan's key is its aktbeteckning, else its page or first document
    python -m place.plan_layers [--kommun <code>]  -> data/geo/<code>/ for every kommun in place/plan_sources.json
    (the registry: 180 kommuner with an open ArcGIS or WFS plan layer, built from docs/research/kommun-planlager.csv by
    `python -m place.registry`, hand-edited for base patterns of bare file-name links and licences, ADR-0006): the

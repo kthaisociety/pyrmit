@@ -26,7 +26,7 @@ export interface Citation {
 }
 
 interface Location {
-  type: 'pdf' | 'url' | 'none';
+  type: 'pdf' | 'url' | 'gone' | 'none'; // gone: the kommun no longer publishes the PDF (its site answered 404)
   page?: number;
   found?: boolean;
   highlighted?: boolean;
@@ -215,6 +215,8 @@ export default function SourceViewer({ citation, onClose, autoOpen = false, supp
         fill(t(location.highlighted ? 'source.pageHighlighted' : 'source.pageNoHighlight'), { page: String(page) }), mine);
     } else if (location.type === 'url' && location.url) {
       window.open(location.url, '_blank', 'noopener,noreferrer');
+    } else if (location.type === 'gone') {
+      setError(fill(t('source.removedFromSite'), { host: location.source_host ?? t('source.kommunWebsite') }));
     } else {
       setError(t('source.noOriginalDocument'));
     }

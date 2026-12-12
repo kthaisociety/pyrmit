@@ -13,9 +13,18 @@ Output per kommun in data/corpus/raw/web/<code>/:
     pdf/<id>.pdf      raw PDFs
     manifest.jsonl    one line per stored item (a PDF's with its fetched_at), plus a final {"done": true, ...} line
 
+A page or PDF of the previous crawl that this one does not find again (the kommun moved or unlinked it: Örebro's plan
+pages and PDFs answered 404 in December 2026, Södertälje's list stopped linking PDFs still online) is carried over
+while its file is on disk: its entry is kept with "carried": true, "last_seen" (the date it was last found) and
+"url_status" (what its URL answered when carried, 404 = gone from the site). Losing a useful document is worse than
+keeping a stale one; the source viewer says when a cited PDF is gone. Extra start pages per kommun (a plan list
+the site index does not reach) are in corpus/crawl_seeds.json.
+
     cd backend
     python -m corpus.crawl --codes 0115 0188          # pilot on Vallentuna + Norrtälje
     python -m corpus.crawl --concurrency 16           # all 290 (hours; resumable)
+    python -m corpus.crawl --codes 1880 --carry-over-from data/corpus/backup/manifests   # carry over into a crawl
+                                                      # already done, from earlier manifests (<code>.jsonl)
 """
 
 import argparse
@@ -168,6 +177,41 @@ def url_key(url: str) -> str:
     return host + path + ("?" + query if query else "")
 
 
+SEEDS_PATH = Path(__file__).with_name("crawl_seeds.json")  # versioned: {kommun code: [extra start pages]}
+GONE_STATUSES = {404, 410}  # a carried item's URL answered one of these: the kommun took it down
+
+
+def crawl_seeds(path: Path | None = None) -> dict[str, list[str]]:
+    """{kommun code: extra start pages} of `path` (default SEEDS_PATH); keys starting with "_" are notes."""
+    path = path or SEEDS_PATH
+    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return {code: urls for code, urls in data.items() if not code.startswith("_")}
+
+
+def _item_path(out: Path, entry: dict) -> Path:
+    return out / "pdf" / f"{entry['id']}.pdf" if entry["type"] == "pdf" else out / "pages" / f"{entry['id']}.json"
+
+
+def carried_entries(previous: list[dict], current: list[dict], out: Path) -> list[dict]:
+    """The pages and PDFs of `previous` (an earlier manifest's entries) that `current` does not hold, by id or by
+    url_key, and whose file is still in `out`: each with "carried": true and "last_seen" (kept from an earlier carry,
+    else the date its file was written)."""
+    found_ids = {entry.get("id") for entry in current}
+    found_urls = {url_key(entry["url"]) for entry in current if entry.get("url")}
+    carried, seen = [], set()
+    for entry in previous:
+        if entry.get("type") not in ("page", "pdf") or not entry.get("url") or entry.get("id") in found_ids:
+            continue
+        key = url_key(entry["url"])
+        path = _item_path(out, entry)
+        if key in found_urls or key in seen or not path.exists():
+            continue
+        seen.add(key)
+        last_seen = entry.get("last_seen") or time.strftime("%Y-%m-%d", time.gmtime(path.stat().st_mtime))
+        carried.append({**entry, "carried": True, "last_seen": last_seen})
+    return carried
+
+
 class _WildcardRule(RuleLine):
     """robots.txt rule with the * and $ of Google's syntax (urllib.robotparser compares plain prefixes,
     so "Disallow: /*.html.printable" never matched)."""
@@ -306,6 +350,9 @@ class KommunCrawler:
         self.section_pages: dict[str, int] = {}
         self.skipped = {"duplicate": 0, "off_topic": 0, "too_big": 0}
         self.skipped_urls: set[str] = set()
+        self.seeds = crawl_seeds().get(kommun["code"], [])
+        # A seed on another host (a planning site of the kommun's) makes that host internal too
+        self.domains |= {base_domain(urlparse(url).hostname or "") for url in self.seeds}
 
     def log(self, message: str) -> None:
         print(f"[{self.kommun['code']} {self.kommun['short_name']}] {message}", flush=True)
@@ -564,6 +611,8 @@ class KommunCrawler:
         started = time.monotonic()
         await self.resolve_root()
         self.push(self.root.geturl(), "page", 100, source="home", depth=0)
+        for url in self.seeds:
+            self.push(url, "page", 100, source="seed", depth=0)
         await self.seed_from_sitemaps()
 
         fetched = 0
@@ -596,8 +645,9 @@ class KommunCrawler:
             self.manifest.unlink(missing_ok=True)
             self.log(f"nothing fetched ({fetched} requests): kept the previous crawl ({old_items} items)")
             return
+        carried = await self.carry_over(manifest) if manifest.exists() else {}
         self.record({"done": True, "pages": self.pages, "pdfs": self.pdfs, "pdf_mb": round(self.pdf_bytes / 1e6, 1),
-                     "requests": fetched, "seconds": round(time.monotonic() - started),
+                     **carried, "requests": fetched, "seconds": round(time.monotonic() - started),
                      "queue_left": len(self.queue), "skipped": self.skipped,
                      "max_pdfs": self.args.max_pdfs, "max_pages": self.args.max_pages,
                      "max_pdf_mb": self.args.max_pdf_mb, "max_requests": self.args.max_requests,
@@ -606,6 +656,55 @@ class KommunCrawler:
         self.log(f"done: {self.pages} pages, {self.pdfs} PDFs ({self.pdf_bytes / 1e6:.0f} MB), "
                  f"{fetched} requests, {len(self.queue)} left in the queue, skipped {self.skipped}, "
                  f"{time.monotonic() - started:.0f}s")
+
+    async def url_status(self, url: str) -> int | None:
+        """The HTTP status `url` answers now (headers only), None when robots.txt forbids it or the request fails."""
+        if not await self.allowed(url):
+            return None
+        await self.limiter.wait(urlparse(url).hostname or "")
+        try:
+            async with self.client.stream("GET", url) as response:
+                return response.status_code
+        except httpx.HTTPError:
+            return None
+
+    async def carry_over(self, previous_path: Path) -> dict:
+        """Record (in self.manifest, before its done line) the items of the manifest at `previous_path` this crawl did
+        not find again (carried_entries), each with the status its URL answers now unless --no-check-carried.
+        Returns the counts for the done line."""
+        def entries(path: Path) -> list[dict]:
+            lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+            return [json.loads(line) for line in lines if line.strip() and '"done": true' not in line]
+
+        carried = carried_entries(entries(previous_path), entries(self.manifest), self.out)
+        for entry in carried:
+            if getattr(self.args, "check_carried", True):
+                entry["url_status"] = await self.url_status(entry["url"])
+                entry["checked_at"] = now_utc()
+            self.record(entry)
+        counts = {"carried_pages": sum(entry["type"] == "page" for entry in carried),
+                  "carried_pdfs": sum(entry["type"] == "pdf" for entry in carried),
+                  "carried_gone": sum(entry.get("url_status") in GONE_STATUSES for entry in carried)}
+        if carried:
+            self.log(f"carried over {counts['carried_pages']} pages and {counts['carried_pdfs']} PDFs not found "
+                     f"again ({counts['carried_gone']} gone from the site)")
+        return counts
+
+    async def add_carried(self, previous_path: Path) -> None:
+        """Carry over into the finished crawl the items of an earlier manifest (`--carry-over-from`)."""
+        manifest = self.out / "manifest.jsonl"
+        lines = [line for line in manifest.read_text(encoding="utf-8").splitlines() if line.strip()] \
+            if manifest.exists() else []
+        if not lines or '"done": true' not in lines[-1] or not previous_path.exists():
+            self.log("no finished crawl or no earlier manifest: nothing carried")
+            return
+        done = json.loads(lines[-1])
+        self.manifest.write_text("".join(line + "\n" for line in lines[:-1]), encoding="utf-8")
+        counts = await self.carry_over(previous_path)
+        for key, value in counts.items():
+            done[key] = done.get(key, 0) + value
+        self.record(done)
+        self.manifest.replace(manifest)
 
     async def revisit(self) -> None:
         """Re-read only the pages that linked the kommun's PDFs, its stored pages and its sitemaps, and add the PDF
@@ -692,6 +791,13 @@ class KommunCrawler:
                                    plan_page)
 
 
+def previous_manifest(folder: Path, code: str) -> Path:
+    """An earlier manifest of kommun `code` in `folder`: <code>.jsonl (a backup of the manifests), else
+    <code>/manifest.jsonl (a copy of the web folder)."""
+    flat = folder / f"{code}.jsonl"
+    return flat if flat.exists() else folder / code / "manifest.jsonl"
+
+
 async def crawl(municipalities: list[dict], args) -> None:
     limiter = HostLimiter(args.delay)
     semaphore = asyncio.Semaphore(args.concurrency)
@@ -710,7 +816,10 @@ async def crawl(municipalities: list[dict], args) -> None:
             async with semaphore:
                 try:
                     crawler = KommunCrawler(kommun, client, limiter, args)
-                    await (crawler.revisit() if args.revisit else crawler.run())
+                    if args.carry_over_from:
+                        await crawler.add_carried(previous_manifest(args.carry_over_from, kommun["code"]))
+                    else:
+                        await (crawler.revisit() if args.revisit else crawler.run())
                 except Exception as exc:  # noqa: BLE001 - one bad item must not stop the run
                     print(f"[{kommun['code']}] failed: {exc!r}", flush=True)
 
@@ -767,6 +876,11 @@ def main() -> None:
     parser.add_argument("--revisit", action="store_true",
                         help="only re-read the pages that linked PDFs and add the PDF links a manifest older than "
                              "PDF_LINKS_VERSION lacks (no full crawl)")
+    parser.add_argument("--carry-over-from", type=Path, metavar="DIR",
+                        help="no crawl: carry over into each finished crawl the items of the earlier manifests in DIR "
+                             "(<code>.jsonl or <code>/manifest.jsonl) it lacks")
+    parser.add_argument("--no-check-carried", dest="check_carried", action="store_false",
+                        help="carry over without asking each carried URL for its status (one request a second)")
     parser.add_argument("--refetch-banners", action="store_true",
                         help="only fetch again the stored pages whose text is a cookie banner")
     parser.add_argument("--verbose", action="store_true")
