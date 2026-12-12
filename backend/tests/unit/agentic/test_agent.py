@@ -331,3 +331,11 @@ def test_the_method_says_to_read_what_a_rule_refers_to_and_what_overrides_it():
     """Before concluding on a statute rule, the agent reads the sections law_section lists around it."""
     method = flat(agent.TOOLS_GUIDE)
     assert "Referred to by" in method and "exception" in method
+
+
+# --- AID-127: sources that conflict or are outdated ------------------------------------------------------------------
+
+def test_the_answer_format_says_how_to_weigh_versions_of_a_source():
+    """Between versions the newest in force wins, the answer names the one used and says when sources conflict."""
+    rules = flat(agent.ANSWER_FORMAT)
+    assert "newest" in rules and "in force" in rules and "conflict" in rules

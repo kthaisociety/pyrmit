@@ -955,3 +955,37 @@ def test_a_section_that_refers_to_its_whole_chapter_refers_to_each_section_of_it
 def test_a_reference_to_the_whole_chapter_is_not_listed_as_every_section(law_tools):
     """The section that refers to its whole chapter does not list each section of it as its own references."""
     assert "Refers to" not in law_tools.law_section("PBL", "9 kap. 36 §").text
+
+
+# --- AID-127: a document's version (plan stage, fetch date) in the tool results ----------------------------------------
+
+DRAFT = _document("dd", "detaljplan", "Planbeskrivning Kårsta", ["Högsta nockhöjd 6 meter, samrådshandling"])
+DRAFT[0].update(plan_stage="consultation", fetched_at="2026-10-23T08:12:00Z")
+UNLABELLED = _document("ee", "taxa", "Taxa bygglov", ["Avgift nockhöjd 900 kronor"])
+
+
+@pytest.fixture
+def version_tools(build):
+    return build(DRAFT + UNLABELLED)
+
+
+def test_a_result_line_shows_the_plan_stage_of_its_document(version_tools):
+    """A passage of a plan document says where the plan is in its process."""
+    assert "stage consultation" in version_tools.grep("nockhöjd 6", kommun="Vallentuna").text
+
+
+def test_a_result_line_shows_the_day_its_document_was_fetched(version_tools):
+    """A passage says when its document was downloaded, to the day."""
+    assert "fetched 2026-10-23" in version_tools.grep("nockhöjd 6", kommun="Vallentuna").text
+
+
+def test_a_document_without_these_labels_shows_neither(version_tools):
+    """A chunk without stage or fetch date gets no empty label."""
+    text = version_tools.grep("900 kronor", kommun="Vallentuna").text
+    assert "stage" not in text and "fetched" not in text and "None" not in text
+
+
+def test_read_names_the_version_of_the_document_it_reads(version_tools):
+    """read's header carries the document's stage and fetch date."""
+    header = version_tools.read(doc_id="pdf:0115:dd").text.splitlines()[0]
+    assert "stage consultation" in header and "fetched 2026-10-23" in header
