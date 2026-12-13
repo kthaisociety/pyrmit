@@ -1104,13 +1104,13 @@ def test_look_up_place_lists_places_in_several_kommuner_to_ask_about(place_tools
     """Matches in more than one kommun: no profile, the places listed and the agent told to ask which one."""
     place_tools.matches = [_match("Storgatan 1, Uppsala", "Uppsala kommun"), _match("Storgatan 1, Knivsta", "Knivsta kommun")]
     result = place_tools.look_up_place("Storgatan 1")
-    assert "Storgatan 1, Knivsta" in result.text and "ask_user" in result.text and result.place is None
+    assert "Storgatan 1, Knivsta" in result.text and "which one" in result.text.lower() and result.place is None
 
 
 def test_look_up_place_without_a_match_says_how_to_go_on(place_tools):
     place_tools.matches = []
     result = place_tools.look_up_place("Ingenstansvägen 9")
-    assert result.error == "not_found" and "offer_pin" in result.text
+    assert result.error == "not_found" and "pin" in result.text
 
 
 def test_look_up_place_when_the_search_is_down_says_so(place_tools):
@@ -1118,4 +1118,27 @@ def test_look_up_place_when_the_search_is_down_says_so(place_tools):
         raise RuntimeError("Nominatim is down")
     place_tools.find_places = down
     result = place_tools.look_up_place("Kungsgatan 47")
-    assert result.error == "no_data" and "offer_pin" in result.text
+    assert result.error == "no_data" and "pin" in result.text
+
+
+@pytest.mark.parametrize("kind", ["city", "municipality", "village", "suburb", "road", "residential"])
+def test_look_up_place_gives_no_site_data_for_an_area(place_tools, kind):
+    """A town, kommun, district or street is an area: one point's plans would not be its rules (review of AID-129)."""
+    place_tools.matches = [{**_match("Uppsala", "Uppsala kommun"), "kind": kind}]
+    result = place_tools.look_up_place("Uppsala")
+    assert result.place is None and "area" in result.text and "Kungsängen 7:8" not in result.text
+
+
+def test_look_up_place_names_the_kommun_of_each_option(place_tools):
+    """Places of one name in several kommuner are told apart by their kommun, each kept once."""
+    place_tools.matches = [{**_match("Svartbäcken", "Boden kommun"), "kind": "village"},
+                           {**_match("Svartbäcken", "Haninge kommun"), "kind": "village"},
+                           {**_match("Svartbäcken", "Haninge kommun"), "kind": "village"}]
+    text = place_tools.look_up_place("Svartbäcken").text
+    assert "Svartbäcken (Boden kommun)" in text and text.count("Haninge kommun") == 1
+
+
+def test_look_up_place_leaves_asking_to_the_rules(place_tools):
+    """A failed lookup states what happened; whether to ask is the prompt's rule, since a run may have no ask_user."""
+    place_tools.matches = []
+    assert "ask_user" not in place_tools.look_up_place("Ingenstansvägen 9").text

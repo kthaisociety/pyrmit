@@ -438,6 +438,14 @@ class _DiskCorpus:
                                                                (title,))]
 
 
+# What Nominatim calls an area rather than one site (its addresstype; a street comes as its road class, e.g.
+# "residential"): one point's plans are not the area's rules
+AREA_KINDS = {"country", "state", "region", "county", "municipality", "city", "town", "village", "hamlet", "suburb",
+              "city_district", "district", "borough", "quarter", "neighbourhood", "locality", "postcode",
+              "road", "residential", "living_street", "pedestrian", "service", "unclassified", "tertiary", "secondary",
+              "primary", "trunk", "motorway"}
+
+
 def _search_places(query: str) -> list[dict]:
     from place.geocode import search_places
 
@@ -1079,26 +1087,32 @@ class CorpusTools:
             return _failed("bad_args", "look_up_place needs the address, property or place as the user wrote it.")
         find = getattr(self, "find_places", None) or _search_places
         profile_of = getattr(self, "place_profile", None) or _build_profile
-        ask = "ask the user to pin it on the map (ask_user with offer_pin)"
         try:
             matches = find(query)
-        except Exception:  # Nominatim down or rate limited: the agent asks for a pin instead
+        except Exception:  # Nominatim down or rate limited
             logger.warning("look_up_place could not search %r", query, exc_info=True)
-            return _failed("no_data", f"The place search could not be reached: {ask}.")
+            return _failed("no_data", "The place search could not be reached: the place can only be known from a pin "
+                                      "on the map or from the user.")
         if not matches:
-            return _failed("not_found", f"No place found for '{query}': add the kommun (e.g. 'Kungsgatan 47, "
-                                        f"Uppsala') and look it up again, or {ask}.")
-        kommuner = list(dict.fromkeys(match.get("kommun") or match["label"] for match in matches))
-        if len(kommuner) > 1:
-            listed = "; ".join(dict.fromkeys(match["label"] for match in matches))
-            return ToolResult(f"Several places match '{query}': {listed}. Ask the user which one with ask_user (these "
-                              "as options), unless the conversation names the kommun: then look it up again with it.")
+            return _failed("not_found", f"No place found for '{query}': add the kommun (e.g. 'Kungsgatan 47, Uppsala') "
+                                        "and look it up again; else the place can only be known from a pin on the map "
+                                        "or from the user.")
+        options = list(dict.fromkeys(f"{match['label']} ({match['kommun']})" if match.get("kommun") else match["label"]
+                                     for match in matches))
+        if len({match.get("kommun") for match in matches if match.get("kommun")}) > 1:
+            return ToolResult(f"Several places match '{query}': {'; '.join(options)}. Which one the user means is not "
+                              "known, unless the conversation names the kommun: then look it up again with it.")
         match = matches[0]
+        if match.get("kind") in AREA_KINDS:
+            return ToolResult(f"'{query}' is found as {options[0]}, a {match['kind']}: an area, not one site. Its "
+                              "rules are not those of one point in it: answer for the area from the kommun's documents "
+                              "and the statutes, or look up an address or property in it.")
         try:
             profile = profile_of(match["lat"], match["lon"])
         except Exception:  # a register or live service down
             logger.warning("look_up_place could not build the profile of %r", match, exc_info=True)
-            return _failed("no_data", f"'{match['label']}' was found but its data could not be read: {ask}.")
+            return _failed("no_data", f"'{match['label']}' was found but its data could not be read: the place can "
+                                      "only be known from a pin on the map or from the user.")
         text = place_context(profile, named=f"{query} ({match['label']})")
         return ToolResult(text, place=text)
 
@@ -1142,8 +1156,9 @@ class CorpusTools:
                                             f"view_pdf_page). The PDF has {len(pdf)} pages and only this one was "
                                             "searched: pass another page.")
             # One page: the map does not print it (old plans print no property numbers), so show the map whole
-            return self._whole_page(stored, pdf, page_index, "not_found", f"{missing}: this map may not print it. "
-                                    "Find the place on the image by the streets, blocks and names around it.")
+            return self._whole_page(stored, pdf, page_index, "not_found", f"{missing}: this map may not print it "
+                                    "(or another spelling: try the bare number like '5:125'). Find the place on the "
+                                    "image by the streets, blocks and names around it.")
         margin = MAP_SIZES.get(size, MAP_SIZES["medium"])
 
         def area(hit):  # search and word coordinates are unrotated; rendering uses the rotated page
@@ -1293,7 +1308,7 @@ TOOL_SCHEMAS = [
                                                      "topic": {"type": "string", "enum": list(TOPICS)}},
                     "required": ["plan_id"]}},
     {"type": "function", "name": "look_up_place",
-     "description": "The registry data of a place the user names (an address, a property designation, a place name; add the kommun when the conversation gives it): its property, kommun, the detaljplaner that apply with their documents and the read_plan call that reads them, zones, protected areas and likely permits, as for a place pinned on the map. Use it when the question names a place, also when another place is pinned: answer for the named place. When the matches lie in more than one kommun it lists them for you to ask the user which one; when nothing matches it says so. Registry data, not a source with an id: state its facts as the place's data and cite the plan documents read_plan returns.",
+     "description": "The registry data of a place the user names (an address, a property designation, a place name; add the kommun when the conversation gives it): its property, kommun, the detaljplaner that apply with their documents and the read_plan call that reads them, zones, protected areas and likely permits, as for a place pinned on the map. Use it when the question names a place, also when another place is pinned: answer for the named place. When the matches lie in more than one kommun it lists them; a town, district or street is an area and gets no site data; when nothing matches it says so. Registry data, not a source with an id: state its facts as the place's data and cite the plan documents read_plan returns.",
      "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}},
     {"type": "function", "name": "view_map_area",
      "description": "Zoom on a plankarta around a label printed on the map (property designation such as '5:125', a street or block name) and get the codes printed there with their meaning. Use it whenever the question is about a specific property or place inside a detaljplan: the plan's rules differ by zone and only the map tells which zone the property is in. Works on scanned plankartor once they are OCRed (labels read by OCR: check them on the image). "
