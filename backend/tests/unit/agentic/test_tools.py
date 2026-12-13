@@ -957,6 +957,48 @@ def test_a_reference_to_the_whole_chapter_is_not_listed_as_every_section(law_too
     assert "Refers to" not in law_tools.law_section("PBL", "9 kap. 36 §").text
 
 
+# Statute wordings the reference parser met in the corpus (review of AID-126, 2026-12-13)
+@pytest.mark.parametrize("text, chapter, expected", [
+    # another law, after a stycke or punkt, a hyphenated name, "samma lag" or a list: none of its sections are ours
+    ("enligt 8 kap. 4 § första stycket 7 och 8 plan- och bygglagen", "10", []),
+    ("enligt 14 kap. 5-7 och 10-13 §§ plan- och bygglagen", "31", []),
+    ("enligt 6 kap. 20 § första stycket 2 miljöbalken", "4", []),
+    ("enligt 8 kap. 24 § samma lag", "10", []),
+    ("enligt 18 § och 18 b § första stycket 1 skogsvårdslagen", "31", []),
+    # a double-dash range
+    ("tillämpas 4 kap. 1--24 §§, 28 § första stycket och 31--40 §§.", "13",
+     [("4", (1, ""), (24, "")), ("4", (28, ""), (28, "")), ("4", (31, ""), (40, ""))]),
+    # the chapter carries over a list
+    ("enligt 2 kap. 8 § eller 9 §", "5", [("2", (8, ""), (8, "")), ("2", (9, ""), (9, ""))]),
+    ("enligt 16 kap. 9-13 §§, 14 §", "5", [("16", (9, ""), (13, "")), ("16", (14, ""), (14, ""))]),
+    # a point number after § or stycket is not a section
+    ("enligt 17 kap. 3 § 3 och 16 §", "5", [("17", (3, ""), (3, "")), ("17", (16, ""), (16, ""))]),
+    ("enligt 23 § första stycket 1 b eller 31 §", "5", [("5", (23, ""), (23, "")), ("5", (31, ""), (31, ""))]),
+    # still found: an own reference before another law's
+    ("Trots 4–6 §§ krävs bygglov enligt 3 § miljöbalken", "9", [("9", (4, ""), (6, ""))]),
+])
+def test_the_references_of_a_statute_text(text, chapter, expected):
+    from agentic.tools import _references
+
+    assert _references(text, chapter) == expected
+
+
+def test_specific_referrers_are_listed_before_whole_chapter_ones(build):
+    """A section naming this one is shown before the sections that only refer to their whole chapter, which a long
+    list would otherwise cut off."""
+    rows = [_law("9900000000000004", PBL_TITLE, "9 kap. 4 §", "Det krävs inte bygglov.")]
+    rows += [_law(f"99000000000001{n:02d}", PBL_TITLE, f"9 kap. {n} §", "Enligt andra bestämmelser i detta kapitel.")
+             for n in range(5, 20)]
+    rows += [_law("9900000000000099", PBL_TITLE, "12 kap. 1 §", "Undantag gäller enligt 9 kap. 4 §.")]
+    line = referred_by(build(rows).law_section("PBL", "9 kap. 4 §").text)
+    assert line.startswith("Referred to by: 12 kap. 1 §")
+
+
+def test_the_referrers_line_gives_no_order_to_read_them_all(law_tools):
+    """The method says which ones to read; the tool's line only names them."""
+    assert "before concluding" not in referred_by(law_tools.law_section("PBL", "9 kap. 4 §").text)
+
+
 # --- AID-127: a document's version (plan stage, fetch date) in the tool results ----------------------------------------
 
 DRAFT = _document("dd", "detaljplan", "Planbeskrivning Kårsta", ["Högsta nockhöjd 6 meter, samrådshandling"])

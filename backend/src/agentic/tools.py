@@ -84,12 +84,20 @@ def normalize_section(section: str) -> str:
     return text.split("§")[0].strip() + " §"  # drop "punkt 1", "första stycket"
 
 
-# A statute's references to its own sections (AID-126): "enligt 2 §", "Trots 4–6 §§", "9 kap. 4 §", "4, 5 och 7 §§";
-# a section of another law ("4 § miljöbalken", "i lagen (2010:900)") is left out
+# A statute's references to its own sections (AID-126): "enligt 2 §", "Trots 4–6 §§", "9 kap. 4 §", "4, 5 och 7 §§",
+# "1--24 §§". A run of references joined by a list word, stycke or punkt ("2 kap. 8 § eller 9 §", "17 kap. 3 § 3 och
+# 16 §") is one chain: a reference without its chapter takes the chain's, and the whole chain belongs to another law
+# when one follows it ("8 kap. 4 § första stycket 7 och 8 plan- och bygglagen", "24 § samma lag", "i lagen (2010:900)")
 _SECTION_KEY = re.compile(r"(?:(\d+(?: [a-z])?) kap\. )?(\d+)(?: ([a-z]))? §")
-_ITEM = r"\d+(?: [a-z])?(?:\s*[–-]\s*\d+(?: [a-z])?)?"
-_REFERENCE = re.compile(rf"(?:(\d+(?: [a-z])?) kap\. )?({_ITEM}(?:(?:,\s*|\s+och\s+|\s+eller\s+){_ITEM})*)\s*§§?"
-                        r"(?!\s+(?:i\s+)?(?:\w*(?:balken|lagen|förordningen)\b|\())")
+_ITEM = r"\d+(?: [a-z])?(?:\s*(?:--|[–—-])\s*\d+(?: [a-z])?)?"
+# not a point number: never right after "§ ", "stycket " or "punkt(erna) ", nor inside a number
+_REFERENCE = re.compile(rf"(?<![\d§])(?<!§ )(?<!stycket )(?<!punkt )(?<!punkterna )(?:(\d+(?: [a-z])?) kap\. )?"
+                        rf"({_ITEM}(?:(?:,\s*|\s+och\s+|\s+eller\s+){_ITEM})*)\s*§§?")
+_ORDINALS = "första|andra|tredje|fjärde|femte|sjätte|sjunde|åttonde|nionde|tionde|elfte|tolfte"
+# what may stand between two references of one chain, and before the law name that ends it
+_CHAIN_GAP = re.compile(rf"(?:[\s,–—-]|\d|\b(?:[a-z]|och|eller|samt|punkt(?:erna)?|stycket|{_ORDINALS})\b)*")
+_OTHER_LAW = re.compile(r"(?:i\s+)?(?:samma\s+lag\b|[\w-]+(?:\s+och\s+[\w-]+)?(?:balken|lagen|förordningen)\b"
+                        r"|(?:lagen|förordningen)\s*\(|\()")
 _NUMBER = re.compile(r"(\d+)(?: ([a-z]))?")
 _WHOLE_CHAPTER = re.compile(r"\bdetta kapitel\b", re.IGNORECASE)
 
@@ -114,11 +122,23 @@ def _references(text: str, chapter: str | None) -> list[tuple]:
     text = " ".join(text.split())
     # "enligt andra bestämmelser i detta kapitel": the whole chapter, (chapter, None, None)
     found = [(chapter, None, None)] if _WHOLE_CHAPTER.search(text) else []
+    chains: list[list] = []
     for match in _REFERENCE.finditer(text):
-        for item in re.split(r",\s*|\s+och\s+|\s+eller\s+", match.group(2)):
-            ends = [(int(n), letter or "") for n, letter in _NUMBER.findall(item)]
-            if ends:
-                found.append((match.group(1) or chapter, ends[0], ends[-1]))
+        if chains and _CHAIN_GAP.fullmatch(text, chains[-1][-1].end(), match.start()):
+            chains[-1].append(match)
+        else:
+            chains.append([match])
+    for chain in chains:
+        tail = text[chain[-1].end():]
+        if _OTHER_LAW.match(tail, _CHAIN_GAP.match(tail).end()):
+            continue
+        own = chapter
+        for match in chain:
+            own = match.group(1) or (own if match is not chain[0] else chapter)
+            for item in re.split(r",\s*|\s+och\s+|\s+eller\s+", match.group(2)):
+                ends = [(int(n), letter or "") for n, letter in _NUMBER.findall(item)]
+                if ends:
+                    found.append((own, ends[0], ends[-1]))
     return found
 
 
@@ -791,14 +811,17 @@ class CorpusTools:
         own = [ref for ref in sections[section][1] if ref[1] is not None]
         refers = [name for name, (place, _) in sections.items() if name != section
                   and any(within(ref, place) for ref in own)]
-        referred = [name for name, (place, refs) in sections.items() if name != section
-                    and any(within(ref, (chapter, key)) for ref in refs)]
+        # those naming this section first: a long list of whole-chapter references would cut them off
+        naming = [name for name, (_, refs) in sections.items() if name != section
+                  and any(ref[1] is not None and within(ref, (chapter, key)) for ref in refs)]
+        whole = [name for name, (_, refs) in sections.items() if name != section and name not in naming
+                 and any(within(ref, (chapter, key)) for ref in refs)]
         lines = []
         if refers:
             lines.append(f"Refers to: {_names(refers)}.")
-        if referred:
-            lines.append(f"Referred to by: {_names(referred)} (they may add exceptions or conditions, or bring a "
-                         "requirement back: read them with law_section before concluding).")
+        if naming or whole:
+            lines.append(f"Referred to by: {_names(naming + whole)} (they may add exceptions or conditions, or bring "
+                         "a requirement back).")
         return "\n\n" + "\n".join(lines) if lines else ""
 
     def _law_index(self, title: str) -> dict[str, tuple]:
