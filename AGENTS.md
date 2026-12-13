@@ -814,7 +814,7 @@ also comes back as `ToolResult.place`, collected in `AgentRun.places`, which the
 beside the pin's data), plus `answer_ready(mode)`: the agent classifies the question
 (`MODES`: verdict / explain / propose / develop, described in `MODES_GUIDE`) and the final answer uses that mode's format
 from `ANSWER_FORMAT` (a **Verdict:** line only for feasibility questions; propose = options named in the kommun's plans;
-develop = obstacles, ways to make it work, questions for the user); `AgentRun.mode` records it. Latency is almost all model turns, so: exploration turns run at
+develop = obstacles, ways to make it work, questions for the user); `AgentRun.mode` records it. TOOLS_GUIDE's method opens with a plan made before the first tool call (the mode, the facts the answer needs, where each one is) and drops a search line after two searches for the same fact that give nothing usable, saying in the answer that the fact is missing; a follow-up keeps the mode its work note gives (AID-130). Latency is almost all model turns, so: exploration turns run at
 `AGENT_EXPLORE_EFFORT` (default medium, chosen on the benchmark; low = fast mode), the tool calls of one turn run in parallel, the model calls `answer_ready` when
 it has enough, and only the final answer runs at `AGENT_EFFORT` (default medium), **streamed** (`answer_delta`
 events); `AGENT_MAX_STEPS` (default 10) forces the answer. `CorpusTools.warm_up()` loads the query embedding model
