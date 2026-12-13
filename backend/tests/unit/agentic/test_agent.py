@@ -387,3 +387,23 @@ def test_the_data_of_a_place_looked_up_is_kept_with_the_run(monkeypatch):
 def test_the_pin_guide_looks_up_a_named_place_before_asking():
     """Without a pin, a question naming an address or property gets look_up_place, not a request for a pin."""
     assert "look_up_place" in flat(agent.PIN_GUIDE)
+
+
+# --- AID-130: plan before searching, drop dead ends -------------------------------------------------------------------
+
+def test_the_method_starts_with_a_plan():
+    """Before the first tool call the agent settles the mode, the facts the answer needs and where each one is."""
+    guide = flat(agent.TOOLS_GUIDE)
+    assert "Plan before the first tool call" in guide
+    assert guide.index("Plan before the first tool call") < guide.index("Identify the kommun")
+
+
+def test_the_method_drops_a_search_line_after_two_empty_results():
+    """Two searches for the same fact that give nothing usable end that line: the answer says the fact is missing."""
+    guide = flat(agent.TOOLS_GUIDE)
+    assert "two searches" in guide and "nothing usable" in guide and "missing" in guide
+
+
+def test_a_follow_up_keeps_the_mode_of_the_answer_it_refers_to():
+    """The mode chosen in the plan holds; a follow-up keeps the mode its work note gives, unless it asks something new."""
+    assert "keeps the mode" in flat(agent.MODES_GUIDE) and "work note" in flat(agent.MODES_GUIDE)
