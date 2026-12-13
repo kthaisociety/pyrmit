@@ -22,7 +22,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
 import agentic.agent
 import agentic.service
@@ -62,8 +61,10 @@ class FakeModel:
 
 
 @pytest.fixture
-def app(monkeypatch):
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+def app(monkeypatch, tmp_path):
+    # A file, so each session has its own connection: with one shared in-memory connection, a session the test closes
+    # rolls back the worker's last save before it commits, and the answer stays "stopping"
+    engine = create_engine(f"sqlite:///{tmp_path / 'chat.db'}", connect_args={"check_same_thread": False})
     tables = [models.User.__table__, models.ChatSession.__table__, models.ChatMessage.__table__]
     models.Base.metadata.create_all(engine, tables=tables)
     Session = sessionmaker(bind=engine)
