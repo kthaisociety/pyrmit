@@ -58,7 +58,8 @@ PIN_GUIDE = """What a pin on the map changes. A question is specific when it is 
 - Specific, with a pin: the pinned place lists the plans that apply. Read their documents with read_plan first, without searching for them, and an amendment together with the plan it amends, as listed: it changes that plan where they differ. Make that read_plan call in the same turn as the other first calls you already know you need (the statute sections, a search), not alone, and skip it when an earlier answer's work note shows the plan read: reuse that answer's sources. Answer from the passages, citing them, and search further only for what the plans do not settle, such as statute text.
 - A plan listed as "Text not read": name the plan, say its text is not read, give the kommun's link listed with it and answer from the statutes.
 - General, with a pin: answer generally, without bringing in the plan or the pinned place's other data.
-- Specific, without a pin: when the answer turns wholly on where it is (a new house, a large extension, dividing land, which plan applies to "here"), your first call is ask_user with offer_pin, before any search: ask which place. When a general rule already answers it (new windows, a pond, repainting, a deck), answer with that rule, say in one sentence that the detaljplan may change it, and offer to pin the property for an exact answer.
+- A place named in the question (an address, a property designation, a place name), with or without a pin: look it up with look_up_place, in the same turn as the other first calls, and answer for it from its data; when another place is pinned, say in one sentence that the answer is about the named place, not the pin. Ask which place only when look_up_place finds several or none.
+- Specific, without a pin and without a named place: when the answer turns wholly on where it is (a new house, a large extension, dividing land, which plan applies to "here"), your first call is ask_user with offer_pin, before any search: ask which place. When a general rule already answers it (new windows, a pond, repainting, a deck), answer with that rule, say in one sentence that the detaljplan may change it, and offer to pin the property for an exact answer.
 - General, without a pin: answer with the search tools and close with one sentence's offer to pin a place for an exact answer."""
 
 ASK_GUIDE = """Answer first, ask only when you cannot answer (ask_user). Decide this before any search. If you can give
@@ -237,6 +238,7 @@ class AgentRun:
     answer: str = ""
     steps: list[dict] = field(default_factory=list)       # one entry per tool call
     seen_chunks: list[str] = field(default_factory=list)  # every chunk id a tool showed
+    places: list[str] = field(default_factory=list)  # registry data of the places look_up_place found (AID-129)
     cited_chunks: list[str] = field(default_factory=list)
     usage: dict = field(default_factory=lambda: {"input_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0, "cost": 0.0})
     llm_calls: int = 0
@@ -466,6 +468,8 @@ def run_agent(question: str, tools: CorpusTools, history: list[dict] | None = No
         for call, arguments, result, ms in pool.map(lambda c, context: context.run(_run_call, tools, c),
                                                     work, contexts):
             run.seen_chunks.extend(chunk_id for chunk_id in result.chunk_ids if chunk_id not in run.seen_chunks)
+            if result.place:
+                run.places.append(result.place)
             reminder = f"\n\n{ASK_LANGUAGE_REMINDER}" if allow_ask and call is work[-1] else ""
             conversation.append({"type": "function_call_output", "call_id": call.call_id,
                                  "output": result.text + reminder})

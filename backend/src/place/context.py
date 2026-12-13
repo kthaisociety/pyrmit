@@ -6,7 +6,9 @@ from collections.abc import Callable
 
 from place.sources import PILOTS
 
-NO_PIN_HINT = ("(No place is pinned on the map. A question whose answer turns wholly on one specific place needs a pin: "
+NO_PIN_HINT = ("(No place is pinned on the map. A question that names an address, property or place: look it up with "
+               "look_up_place and answer for it; ask (ask_user with offer_pin) only when the lookup finds several "
+               "places or none. A question whose answer turns wholly on one specific place it does not name needs a pin: "
                "ask with ask_user and offer_pin before any search, unless the conversation already names the kommun and "
                "the area: then use that place and do not ask the user to confirm it. When a general rule already "
                "answers a specific question, answer with it and offer to pin the place for an exact answer, as for a "
@@ -15,13 +17,16 @@ NO_PIN_HINT = ("(No place is pinned on the map. A question whose answer turns wh
 
 OPENING = ("[Place pinned by the user on the map. This is the place the question is about: do not ask where it is, "
            "and do not call find_kommun: the kommun and its code are given below. "
-           "If the question names a different place than this one, ask the user which one they mean before "
-           "answering. A general question, which does not turn on this place, is answered generally.]")
+           "If the question names a different place than this one, look that place up with look_up_place and answer "
+           "for it. A general question, which does not turn on this place, is answered generally.]")
 CLOSING = ("[End of the pinned place. The user's question follows. If it names an address, property or place that is "
-           "not this pinned one (compare with the property and its addresses above), ask which place the user means "
-           "with ask_user, the pinned place and the named one as options, before answering, unless the "
-           "conversation has already settled it: then follow the user's choice (for a place other than the pin, "
-           "answer without the pin's data) and do not ask again.]")
+           "not this pinned one (compare with the property and its addresses above), look it up with look_up_place "
+           "and answer for it without the pin's data, saying in one sentence that the pin is elsewhere; ask with "
+           "ask_user only when the lookup finds several places or none, unless the conversation has already settled "
+           "it: then follow the user's choice and do not ask again.]")
+NAMED_OPENING = ("[Place found for '{named}' with look_up_place: the place the question names, not a pin. Answer for "
+                 "it from the data below.]")
+NAMED_CLOSING = "[End of the place found for '{named}'.]"
 MAX_ADDRESSES = 8
 # The user clicked one of the agent's options (or pinned from its button): asked again, the pinned-place rule made
 # the agent repeat its question in 13 of 15 follow-ups (2026-10-25)
@@ -119,7 +124,8 @@ def _permit(permit: dict) -> str:
     return f"- {kind}: {permit['title']} ({permit['law']}; {permit['authority']}). {permit['reason']}"
 
 
-def place_context(profile: dict, law_text: Callable[[str, str], str | None] | None = None) -> str:
+def place_context(profile: dict, law_text: Callable[[str, str], str | None] | None = None,
+                  named: str | None = None) -> str:
     """The place profile as a block of English text that goes before the user's question: the pinned point, the
     property and kommun, inside or outside a detaljplan, each plan at the pin (type, aktbeteckning, name, laga kraft
     date, and its documents with the read_plan call that reads them, or that its text is not read and the kommun's
@@ -130,13 +136,16 @@ def place_context(profile: dict, law_text: Callable[[str, str], str | None] | No
     sections the permits cite follows (permit_sections): the benchmark of 2026-10-25 found pinned answers spending
     ~10 law_section calls on exactly these. It tells the agent that this
     is the place the question is about (so it does not ask where), and, first and again right before the question, to
-    ask which place is meant when the question names a different one: the benchmark of 2026-10-25 found the agent
-    answering for the pinned place in 2 of 5 such questions, unable to tell that the named address lay elsewhere. An
-    uncovered place says the map does not cover it."""
+    look up a different place the question names with look_up_place and answer for it (AID-129; the benchmark of
+    2026-10-25 found the agent answering for the pinned place in 2 of 5 such questions, unable to tell that the named
+    address lay elsewhere, and asking instead left the named place's plan unread). An
+    uncovered place says the map does not cover it. With `named` (the query look_up_place found the place for), the
+    block introduces a place the question names instead of a pin (NAMED_OPENING, NAMED_CLOSING, AID-129)."""
     point = f"{profile['point']['lat']:.5f}, {profile['point']['lon']:.5f}"
+    where = f"Place found for '{named}'" if named else "Place pinned by the user on the map"
     if not profile["covered"]:
         pilots = ", ".join(pilot["name"] for pilot in PILOTS.values())
-        return (f"[Place pinned by the user on the map at {point}. The map does not cover this place yet (pilot "
+        return (f"[{where} at {point}. The map does not cover this place yet (pilot "
                 f"kommuner: {pilots}), so no registry data is known for it: answer from the question and the corpus.]")
     status = profile["section_status"]
     kommun = f"{profile['kommun']['name']} kommun, kommun code {profile['kommun']['code']}"
@@ -146,8 +155,10 @@ def place_context(profile: dict, law_text: Callable[[str, str], str | None] | No
         "none": f"Property: none at the pin (a street, park or water in {kommun}).",
         "unavailable": f"Property: unknown (the property service did not answer), {kommun}.",
     }[profile["property_status"]]
+    opening, closing = ((NAMED_OPENING.format(named=named), NAMED_CLOSING.format(named=named)) if named
+                        else (OPENING, CLOSING))
     lines = [
-        OPENING, f"Pin: {point}.", property_line, f"Detaljplan: {DETALJPLAN[profile['detaljplan']]}.",
+        opening, f"{'Point' if named else 'Pin'}: {point}.", property_line, f"Detaljplan: {DETALJPLAN[profile['detaljplan']]}.",
         *_section("Plans in force (newest first)", [_plan(plan) for plan in profile["plans"]], "ok"),
         *_section("Land-use zones on the property (the kommun's interpreted boundaries)",
                   [_zone(zone) for zone in profile["zones"]], "ok"),
@@ -165,7 +176,7 @@ def place_context(profile: dict, law_text: Callable[[str, str], str | None] | No
                   status["ancient_remains"]),
         f"Strandskydd: {profile['strandskydd']['reason']} {profile['strandskydd']['note']}",
         *_section("Likely permits (fixed rules from the registers)", [_permit(p) for p in profile["permits"]], "ok"),
-        *profile["notes"], *_statutes(profile, law_text), CLOSING,
+        *profile["notes"], *_statutes(profile, law_text), closing,
     ]
     return "\n".join(lines)
 

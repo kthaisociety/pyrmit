@@ -580,9 +580,11 @@ def chat_stream(
                     check = None
                     if _makes_claims(run, asked):
                         yield _sse({"type": "thinking", "label": "Checking the claims"})
-                        check = _check_claims(run, place)
+                        # The pin's data and that of the places the agent looked up (AID-129) back site facts
+                        known_places = "\n\n".join(filter(None, [place, *(getattr(run, "places", None) or [])]))
+                        check = _check_claims(run, known_places or None)
                         if check["status"] == "failed":  # kept with what a retry needs (#139)
-                            check = _failed_check(run, place, assistant_id)
+                            check = _failed_check(run, known_places or None, assistant_id)
                         yield emit("claim_check", **check)
                     _save_trajectory(assistant_id, session_id, run=run, user_message=original_content,
                                      answer_to_question=answered, pin=pinned.model_dump() if pinned else None,

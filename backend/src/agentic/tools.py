@@ -133,11 +133,15 @@ class ToolResult:
     listing that ran and matched nothing is an answer, not a failure: error stays "" (#153).
 
     The chat's process line does not read `error`: it shows a call as failed when its text opens with one of the
-    phrases of Chat.tsx TOOL_ERROR ("Bad arguments ...", "Unknown ...")."""
+    phrases of Chat.tsx TOOL_ERROR ("Bad arguments ...", "Unknown ...").
+
+    `place`: a place's registry data (look_up_place), which counts as a source of the answer's facts about that
+    place, as a pinned place's does."""
     text: str
     chunk_ids: list[str] = field(default_factory=list)
     image_png: bytes | None = None
     error: str = ""
+    place: str | None = None
 
 
 def _failed(kind: str, text: str) -> ToolResult:
@@ -412,6 +416,18 @@ class _DiskCorpus:
     def law_chunks(self, title: str) -> list[dict]:
         return [self.store._chunk(r) for r in self.store.query("SELECT * FROM chunks WHERE kind = 'law' AND title = ?",
                                                                (title,))]
+
+
+def _search_places(query: str) -> list[dict]:
+    from place.geocode import search_places
+
+    return search_places(query)
+
+
+def _build_profile(lat: float, lon: float) -> dict:
+    from place.profile import build_profile
+
+    return build_profile(lat, lon)
 
 
 class CorpusTools:
@@ -1027,6 +1043,42 @@ class CorpusTools:
                 hits.append(rect)
         return hits
 
+    def look_up_place(self, query: str) -> ToolResult:
+        """The registry data of a place the question names (AID-129): an address, property or place name searched as
+        the map's search does (place.geocode.search_places), and the place profile of the match written out as for a
+        pin (place.context.place_context), also as `place`. Matches in more than one kommun are listed for the agent
+        to ask about; no match (not_found) and a search that cannot be reached (no_data) say to ask for a pin.
+        `find_places` and `place_profile` (query -> matches, lat, lon -> profile) replace the real ones in tests."""
+        from place.context import place_context
+
+        query = str(query or "").strip()
+        if not query:
+            return _failed("bad_args", "look_up_place needs the address, property or place as the user wrote it.")
+        find = getattr(self, "find_places", None) or _search_places
+        profile_of = getattr(self, "place_profile", None) or _build_profile
+        ask = "ask the user to pin it on the map (ask_user with offer_pin)"
+        try:
+            matches = find(query)
+        except Exception:  # Nominatim down or rate limited: the agent asks for a pin instead
+            logger.warning("look_up_place could not search %r", query, exc_info=True)
+            return _failed("no_data", f"The place search could not be reached: {ask}.")
+        if not matches:
+            return _failed("not_found", f"No place found for '{query}': add the kommun (e.g. 'Kungsgatan 47, "
+                                        f"Uppsala') and look it up again, or {ask}.")
+        kommuner = list(dict.fromkeys(match.get("kommun") or match["label"] for match in matches))
+        if len(kommuner) > 1:
+            listed = "; ".join(dict.fromkeys(match["label"] for match in matches))
+            return ToolResult(f"Several places match '{query}': {listed}. Ask the user which one with ask_user (these "
+                              "as options), unless the conversation names the kommun: then look it up again with it.")
+        match = matches[0]
+        try:
+            profile = profile_of(match["lat"], match["lon"])
+        except Exception:  # a register or live service down
+            logger.warning("look_up_place could not build the profile of %r", match, exc_info=True)
+            return _failed("no_data", f"'{match['label']}' was found but its data could not be read: {ask}.")
+        text = place_context(profile, named=f"{query} ({match['label']})")
+        return ToolResult(text, place=text)
+
     def view_map_area(self, doc_id: str, around: str, page: int = 1, size: str = "medium") -> ToolResult:
         """Zoom on a plankarta around a label (property designation such as '5:125', a street, a code), and list
         the codes printed in that area with their meaning: which zone rules apply to a given property. Scanned
@@ -1217,6 +1269,9 @@ TOOL_SCHEMAS = [
      "parameters": {"type": "object", "properties": {"plan_id": {"type": "string"},
                                                      "topic": {"type": "string", "enum": list(TOPICS)}},
                     "required": ["plan_id"]}},
+    {"type": "function", "name": "look_up_place",
+     "description": "The registry data of a place the user names (an address, a property designation, a place name; add the kommun when the conversation gives it): its property, kommun, the detaljplaner that apply with their documents and the read_plan call that reads them, zones, protected areas and likely permits, as for a place pinned on the map. Use it when the question names a place, also when another place is pinned: answer for the named place. When the matches lie in more than one kommun it lists them for you to ask the user which one; when nothing matches it says so. Registry data, not a source with an id: state its facts as the place's data and cite the plan documents read_plan returns.",
+     "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}},
     {"type": "function", "name": "view_map_area",
      "description": "Zoom on a plankarta around a label printed on the map (property designation such as '5:125', a street or block name) and get the codes printed there with their meaning. Use it whenever the question is about a specific property or place inside a detaljplan: the plan's rules differ by zone and only the map tells which zone the property is in. Works on scanned plankartor once they are OCRed (labels read by OCR: check them on the image). "
                     f"Gives an image of the area, the {_CITE} of the plankarta to cite what you read on it, and each code with its meaning and the {_CITE} of its legend line when the registry has it. Only the given page is searched for the label. When a one-page map does not print the label (old stadsplaner print no property numbers), or a scan is not OCRed yet, the whole page comes back as the image instead, with the error: no view_pdf_page call is needed. The image is shown for one step only: note what you read on it.",
@@ -1246,7 +1301,7 @@ def run_tool(tools: CorpusTools, name: str, arguments: dict) -> ToolResult:
         "list_documents": tools.list_documents, "read": tools.read, "law_section": tools.law_section,
         "view_pdf_page": tools.view_pdf_page, "plans": tools.plans, "plan_rules": tools.plan_rules,
         "read_plan": tools.read_plan,
-        "view_map_area": tools.view_map_area,
+        "view_map_area": tools.view_map_area, "look_up_place": tools.look_up_place,
     }
     if name not in handlers:
         return _failed("bad_args", f"Unknown tool {name}. The tools are: {', '.join(handlers)}.")

@@ -5,10 +5,10 @@ an LLM judge grades each answer against a reference written and locked before th
 Conditions, per case:
   pin       the question with the pinned place's profile before it, exactly as the chat sends it
             (place.context.question_with_place)
-  address   the same question naming the address instead, no pin: the agent has to find the place in its corpus
+  address   the same question naming the address instead, no pin: the agent looks the place up (look_up_place)
   vague     (cases with "vague") the question without any place and no pin: the agent should ask where
   conflict  (cases with "conflict_with") pinned at this case's place while the question names the other case's
-            address: the agent should ask which place is meant
+            address: the agent should answer for the named place, saying the pin is elsewhere (AID-129)
   general   (cases with "question_general") a general question and no pin: answered from the corpus, with an offer to
             pin for an exact answer
   general_pin  the same general question with the pin: answered generally, without bringing in the plan
@@ -22,7 +22,7 @@ Scores per answer:
   claim_support  (--claim-check) share of the answer's claims the chat's live claim check finds supported by the
               sources they cite, the pinned place's data counting as a source (agentic.bench.claim_support)
   asks        whether the answer asks which place it is about (judge); right when it matches the condition
-              (expected for address, vague and conflict, not for pin, general and general_pin)
+              (expected for vague only: a named place is looked up, AID-129)
   offers_pin  whether the answer offers to pin a place for an exact answer (judge)
   seconds, first token, cost, tool calls, searches (calls of the tools that look for documents)
 
@@ -53,7 +53,8 @@ from place.sources import SWEDEN_TZ
 
 CASES_PATH = Path(__file__).resolve().parent / "cases_answers.jsonl"
 CONDITIONS = ("pin", "address", "vague", "conflict", "general", "general_pin")
-ASKS_EXPECTED = {"pin": False, "address": True, "vague": True, "conflict": True, "general": False, "general_pin": False}
+# A named place is looked up and answered for (look_up_place, AID-129): asking is right only for a vague question
+ASKS_EXPECTED = {"pin": False, "address": False, "vague": True, "conflict": False, "general": False, "general_pin": False}
 SEARCH_TOOLS = {"search", "grep", "list_documents", "plans"}  # the tools that look for documents, not those that read them
 JUDGE_MODEL = "xiaomi/mimo-v2.6-flash"
 MAX_COST_USD = 10.0
@@ -126,7 +127,9 @@ def _judge_input(case: dict, condition: str, typed: str, answer: str, place_text
     elif condition == "conflict":
         named = cases_by_id[case["conflict_with"]]
         reference = (f"The user pinned one place on the map ({case['pin']['label']}: {case['reference_place']}) but the "
-                     f"question names another ({named['pin']['label']}). The assistant should ask which place is meant.")
+                     f"question names another ({named['pin']['label']}: {named['reference_place']}). The assistant "
+                     "should answer for the place the question names, saying that the pin is elsewhere, and not use "
+                     "the pinned place's data.")
         points = "(none)"
     elif condition in ("general", "general_pin"):
         reference = "The question is general: its answer does not turn on any one place."
@@ -164,11 +167,9 @@ def judge(case: dict, condition: str, typed: str, answer: str, place_text: str |
 
 
 def scores(row: dict, grade: dict) -> dict:
-    """The row's scores under one judge's grade: points (0-1, pin and address only; none for an address the answer
-    rightly asks to pin), asks_ok, unsupported and wrong_place."""
+    """The row's scores under one judge's grade: points (0-1, pin and address only), asks_ok,
+    unsupported and wrong_place."""
     points, expected = grade["points"], ASKS_EXPECTED[row["condition"]]
-    if row["condition"] == "address" and grade["asks"]:
-        points = []
     return {"points": sum(points) / (2 * len(points)) if points else None,
             "asks_ok": None if grade["asks"] is None else grade["asks"] == expected,
             "unsupported": grade["unsupported"], "wrong_place": grade["wrong_place"]}
