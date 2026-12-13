@@ -407,3 +407,38 @@ def test_the_method_drops_a_search_line_after_two_empty_results():
 def test_a_follow_up_keeps_the_mode_of_the_answer_it_refers_to():
     """The mode chosen in the plan holds; a follow-up keeps the mode its work note gives, unless it asks something new."""
     assert "keeps the mode" in flat(agent.MODES_GUIDE) and "work note" in flat(agent.MODES_GUIDE)
+
+
+# --- review of the prompt (2026-12-13) ---------------------------------------------------------------------------------
+
+def test_the_named_place_rule_is_for_an_address_or_property_not_a_town():
+    """A town or district named in a general question is not looked up as one site."""
+    rule = next(line for line in agent.PIN_GUIDE.splitlines() if "look_up_place" in line)
+    assert "address or property designation" in rule and "place name" not in rule and "area" in rule
+
+
+def test_the_plan_does_not_forbid_a_call_a_result_shows_is_needed():
+    guide = flat(agent.TOOLS_GUIDE)
+    assert "and no others" not in guide and "add a call only when a result shows a fact you need" in guide
+
+
+def test_the_method_finds_the_place_of_a_named_address_with_look_up_place():
+    assert "look_up_place for a named address or property" in flat(agent.TOOLS_GUIDE)
+
+
+def test_a_requested_form_wins_over_the_modes_headings():
+    """"Write that in English, five sentences" keeps the mode but gets the form asked for."""
+    assert "that form wins over the mode's headings" in flat(agent.ANSWER_FORMAT)
+
+
+def test_the_fetch_day_is_not_the_issue_date():
+    assert "not when it was issued" in flat(agent.ANSWER_FORMAT)
+
+
+def test_a_kommun_question_waits_for_the_lookup():
+    """Which kommun a place name means is asked when a lookup lists several, not before any search."""
+    assert "lists several kommuner" in flat(agent.ASK_GUIDE)
+
+
+def test_the_plan_read_is_skipped_only_when_the_cited_passages_settle_the_question():
+    assert "otherwise call read_plan again" in flat(agent.PIN_GUIDE)

@@ -33,9 +33,9 @@ def test_the_place_context_says_this_is_the_place_of_the_question(profile_of):
 
 
 def test_the_place_context_looks_up_a_different_place_the_question_names(profile_of):
-    """A place the question names that is not the pin is looked up and answered for (AID-129), not asked about."""
+    """An address or property the question names that is not the pin is looked up and answered for (AID-129)."""
     text = place_context(profile_of(*PIN))
-    assert "names a different" in text.lower() and "look_up_place" in text
+    assert "other than this pinned one" in text and "look_up_place" in text
 
 
 def test_the_place_context_lists_the_card(profile_of):
@@ -79,7 +79,7 @@ def test_the_question_follows_the_rule_to_look_up_another_named_place(profile_of
     when the lookup finds several places or none."""
     sent = question_with_place("Kan vi gräva en källare på Övre Slottsgatan 26B?", profile_of(*PIN))
     before_question = sent.split("\n\n")[0].splitlines()[-1]
-    assert before_question == CLOSING and "look_up_place" in CLOSING and "several places or none" in CLOSING
+    assert before_question == CLOSING and "look_up_place" in CLOSING and "address or property" in CLOSING
 
 
 def test_a_place_found_by_name_is_not_called_pinned(profile_of):

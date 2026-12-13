@@ -291,3 +291,20 @@ def test_a_profile_whose_plan_texts_could_not_be_read_is_asked_for_again():
     assert bench.profile_of(1, 2)["plans"][0]["text_status"] == "read"
     bench.profile_of(1, 2)
     assert len(calls) == 2
+
+
+def test_a_place_the_agent_looked_up_counts_as_place_data(tmp_path):
+    """In the address condition the agent looks the place up (AID-129): its data is a source for the claim check."""
+    seen = []
+
+    def looking_up_agent(question, tools, **kwargs):
+        return SimpleNamespace(**{**vars(fake_agent(question, tools)), "places": ["LOOKED UP DATA"]})
+
+    def support(run, tools, place_text):
+        seen.append(place_text)
+        return {"claim_check": "checked", "claims_checked": 0, "claims_supported": 0, "claims_unsupported": 0,
+                "claims_uncited": 0, "claim_support": None}
+    bench = AnswerBench(CASES, run_agent=looking_up_agent, tools=object(), profile_of=fake_profile,
+                        sources_of=lambda answer, seen: "", grade=fake_grade, claim_support=support)
+    run_bench(CASES, conditions=("address",), repeats=1, workers=1, bench=bench, out_dir=tmp_path)
+    assert seen and all(text == "LOOKED UP DATA" for text in seen)

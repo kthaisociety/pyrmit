@@ -242,6 +242,8 @@ class AnswerBench:
                    facts=len(case.get("facts") or []))
         row["facts_share"] = (len(row["facts_named"]) / row["facts"] if row["facts_named"] is not None and row["facts"]
                               else None)
+        # the pin's data and that of the places the agent looked up (AID-129), as the chat's claim check counts them
+        place_text = "\n\n".join(filter(None, [place_text, *(getattr(run, "places", None) or [])])) or None
         row["seen"], row["place_text"] = list(run.seen_chunks), place_text
         if self._claim_support:
             row.update(self._claim_support(run, tools, place_text))

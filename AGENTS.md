@@ -807,14 +807,15 @@ dense + BM25 "stem"), `grep`, `list_documents`, `read`, `law_section` ("PBL", "9
 reading order, whole or by heading, from the corpus only: ADR-0010; `PIN_GUIDE` says when), `view_map_area` (zoomed crop of a text-layer
 plankarta around a printed label such as a property number "5:125", plus the codes printed in that area with their
 meaning from the registry; search/word coordinates are unrotated, rendering uses `rect * page.rotation_matrix`),
-`view_pdf_page` (whole page image sent to the model), `look_up_place` (a place the question names, AID-129: the map's
-search `place.geocode.search_places` and `place.profile.build_profile` of the match, written out by
-`place.context.place_context(named=...)` as for a pin; matches in several kommuner are listed to ask about; the text
-also comes back as `ToolResult.place`, collected in `AgentRun.places`, which the chat's claim check counts as a source
-beside the pin's data), plus `answer_ready(mode)`: the agent classifies the question
+`view_pdf_page` (whole page image sent to the model), `look_up_place` (an address or property the question names,
+AID-129, ADR-0028: the map's search `place.geocode.search_places` and `place.profile.build_profile` of the match,
+written out by `place.context.place_context(named=...)` as for a pin; matches in several kommuner are listed with their
+kommun; a town, district or street (`AREA_KINDS`) gets no site data; the text also comes back as `ToolResult.place`,
+collected in `AgentRun.places`, saved as the `places` pipeline event and counted as a source by the claim check of that
+answer and of the chat's later answers, beside the pin's data), plus `answer_ready(mode)`: the agent classifies the question
 (`MODES`: verdict / explain / propose / develop, described in `MODES_GUIDE`) and the final answer uses that mode's format
 from `ANSWER_FORMAT` (a **Verdict:** line only for feasibility questions; propose = options named in the kommun's plans;
-develop = obstacles, ways to make it work, questions for the user); `AgentRun.mode` records it. TOOLS_GUIDE's method opens with a plan made before the first tool call (the mode, the facts the answer needs, where each one is) and drops a search line after two searches for the same fact that give nothing usable, saying in the answer that the fact is missing; a follow-up keeps the mode its work note gives (AID-130). Latency is almost all model turns, so: exploration turns run at
+develop = obstacles, ways to make it work, questions for the user); `AgentRun.mode` records it. TOOLS_GUIDE's method opens with a plan made before the first tool call (the mode, the facts the answer needs, where each one is; a result may add a call) and drops a search line after two searches for the same fact that give nothing usable, saying in the answer that the fact is missing; a follow-up keeps the mode its work note gives, and a form the user asks for (shorter, translated) wins over the mode's headings (`ANSWER_FORMAT` Form rule) (AID-130). Latency is almost all model turns, so: exploration turns run at
 `AGENT_EXPLORE_EFFORT` (default medium, chosen on the benchmark; low = fast mode), the tool calls of one turn run in parallel, the model calls `answer_ready` when
 it has enough, and only the final answer runs at `AGENT_EFFORT` (default medium), **streamed** (`answer_delta`
 events); `AGENT_MAX_STEPS` (default 10) forces the answer. `CorpusTools.warm_up()` loads the query embedding model
@@ -855,7 +856,7 @@ The answer format asks for the law reference in the sentence and `[c:id]` right 
 `read` also takes the id as printed (`c:<id>`, `[c:<id>]`, `doc pdf:...` / `doc:pdf:...`), a doc_id passed as chunk_id, without its `pdf:` / `page:`
 prefix or reduced to its hash (`doc_ids_ending`) (before 2026-10-22, 1,845 benchmark reads failed on the `c:` prefix, 88 % never retried); `law_section` takes
 abbreviations (MPF, MBF, LRL...), names without diacritics and '9:4' / '4a §' / '18 c § punkt 1', and points to the
-SFS 2025:974 renumbering when a PBL 9 kap. number is missing, and ends with the sections of the same law the section refers to ("Refers to") and those that refer to it ("Referred to by": numbers, ranges like "4–6 §§", lists, "N kap. M §" from other chapters, and "detta kapitel" for every section of its chapter; a reference followed by another law's name is left out), from a per-law index built once (`CorpusTools._law_index`, AID-126), so the agent follows a rule's exceptions (the prompt's method asks it to before concluding); `grep` needs a kommun or scope='law' (a regex over every
+SFS 2025:974 renumbering when a PBL 9 kap. number is missing, and ends with the sections of the same law the section refers to ("Refers to") and those that refer to it ("Referred to by": numbers, ranges like "4–6 §§", lists, "1--24 §§", "N kap. M §" from other chapters, and "detta kapitel" for every section of its chapter, those naming the section listed first; a run of references joined by a list word, stycke or punkt is one chain that keeps its chapter, and a chain followed by another law's name or "samma lag" is left out), from a per-law index built once (`CorpusTools._law_index`, AID-126), so the agent follows a rule's exceptions (the prompt's method asks it to before concluding); `grep` needs a kommun or scope='law' (a regex over every
 kommun took 12-28 s) and filters on the index; an image (`view_map_area` / `view_pdf_page`) goes with the next model
 call only, then is replaced by a note (`send_images_once` in `agent.py`; the agent is told to write down what it reads); `find_kommun` lists
 the kommun named outright first ("Kårsta, Vallentuna": Örebro also has a Kårsta). Document filters (2026-10-24; dev
@@ -899,7 +900,7 @@ reference in italics) that open
 `#page=N&zoom=scale,left,top&navpanes=0`, passage highlighted; web pages and statutes opened in a new tab with a
 `#:~:text=` fragment that Chrome scrolls to and highlights; scanned PDFs: page from the OCR text, no highlight).
 The page is found by searching the chunk's 6-word phrases in the PDF (chunks store no page numbers).
-The agent branch runs before the rewrite step and returns early. Its history is built on the server from the saved chat (`chat._agent_history`, AID-125): the last 6 messages before the question, each earlier answer followed by its work note (`service.work_note`, from its trace: mode (the `mode` pipeline event), pinned place, tool calls, `[n] = c:<id> label`), and the ids those notes name go to the agent as `known` (seen from the start), so a follow-up can cite an earlier answer's sources without calling its tools again; the client's `messages` only give the question. With a map pin (`request.place`, #37) the worker builds
+The agent branch runs before the rewrite step and returns early. Its history is built on the server from the saved chat (`chat._agent_history`, AID-125): the last 6 messages before the question (failed answers left out), each earlier answer followed by its work note (`service.work_note`, from its trace: mode (the `mode` pipeline event), pinned place, tool calls, `[n] = c:<id> label`), and the ids those notes name go to the agent as `known` (seen from the start), so a follow-up can cite an earlier answer's sources without calling its tools again; the client's `messages` only give the question. With a map pin (`request.place`, #37) the worker builds
 the place profile (`get_place_profile` dependency), puts `place.context.place_context` before the question ("do not ask
 where"; a different place the question names is looked up with `look_up_place` and answered for, asking only when it
 finds several or none, AID-129; `NO_PIN_HINT` says the same without a pin) and emits a `place` pipeline event `{pin, profile}` (profile without

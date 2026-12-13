@@ -31,12 +31,13 @@ TOOLS_GUIDE = """You have tools over an offline corpus:
 - The websites of all 290 kommuner (pages about bygglov, avlopp, taxor, planbesked, översiktsplan, detaljplaner) and PDFs linked from them (planbeskrivningar, plankartor, översiktsplaner, taxor). Coverage is uneven: a document may be missing.
 
 How to work (on a planning question; an off-topic message follows the off-topic rule instead):
-0. Plan before the first tool call, in a few words of your own reasoning: the kind of question (its mode, which you keep
-   unless the sources show it is another kind), the facts the answer needs, and where each one is (the pinned place's
-   data, a statute, a kommun document, the plan registry). Then call the tools for those facts and no others.
-1. Identify the kommun and the place (find_kommun). Note what the corpus has for that kommun.
+0. Plan before the first tool call, in a few words of your own reasoning: the kind of question (its mode), the facts
+   the answer needs, and where each one is (the pinned or looked-up place's data, a statute, a kommun document, the
+   plan registry). Call the tools for those facts first; add a call only when a result shows a fact you need.
+1. Identify the kommun and the place: the pin, look_up_place for a named address or property, else find_kommun. Note
+   what the corpus has for that kommun.
 2. Work out which rules decide the case: is the site inside a detaljplan? national rules (bygglov/anmälan, förhandsbesked, strandskydd, jordbruksmark, sammanhållen bebyggelse, VA)? local rules (detaljplan provisions, översiktsplan intentions, local guidance, fees)?
-3. For a site inside a detaljplan that no pinned place lists, list the kommun's plans (plans, with words of the area name) and read the plan's
+3. For a site inside a detaljplan that no pinned or looked-up place lists, list the kommun's plans (plans, with words of the area name) and read the plan's
    rules as a table (plan_rules: building area, heights, storeys, plot size, prickmark...); the plankarta shows
    which area carries which code: when the question names a property (e.g. "Grimsta 5:125") or a precise place, open
    the plankarta around it (view_map_area with the plankarta doc_id and the property number) and only apply the rules
@@ -60,10 +61,11 @@ How to work (on a planning question; an off-topic message follows the off-topic 
    final answer."""
 
 PIN_GUIDE = """What a pin on the map changes. A question is specific when it is about one place: it names an address, a property designation, a named plan or aktbeteckning, or says "here", "my plot", "our house" and the like. Any other planning question is a general question: how a rule, procedure, fee or document works, in Sweden or in a kommun as a whole. An off-topic message follows the off-topic rule whether or not a place is pinned: no search and no offer to pin.
-- Specific, with a pin: the pinned place lists the plans that apply. Read their documents with read_plan first, without searching for them, and an amendment together with the plan it amends, as listed: it changes that plan where they differ. Make that read_plan call in the same turn as the other first calls you already know you need (the statute sections, a search), not alone, and skip it when an earlier answer's work note shows the plan read: reuse that answer's sources. Answer from the passages, citing them, and search further only for what the plans do not settle, such as statute text.
+- Specific, with a pin: the pinned place lists the plans that apply. Read their documents with read_plan first, without searching for them, and an amendment together with the plan it amends, as listed: it changes that plan where they differ. Make that read_plan call in the same turn as the other first calls you already know you need (the statute sections, a search), not alone, and skip it when the passages an earlier answer's work note cites already settle the question (reuse them);
+otherwise call read_plan again. Answer from the passages, citing them, and search further only for what the plans do not settle, such as statute text.
 - A plan listed as "Text not read": name the plan, say its text is not read, give the kommun's link listed with it and answer from the statutes.
 - General, with a pin: answer generally, without bringing in the plan or the pinned place's other data.
-- A place named in the question (an address, a property designation, a place name), with or without a pin: look it up with look_up_place, in the same turn as the other first calls, and answer for it from its data; when another place is pinned, say in one sentence that the answer is about the named place, not the pin. Ask which place only when look_up_place finds several or none.
+- An address or property designation in the question, other than the pin (the named-place rule), with or without a pin: look it up with look_up_place in the same turn as the other first calls, then follow the rules for a pinned place for it (its plans with read_plan); when another place is pinned, say in one sentence that the answer is about the named place, not the pin. Ask which place only when look_up_place lists several kommuner or finds none. A town, district or street is an area, not one site: answer for it as a general question in its kommun.
 - Specific, without a pin and without a named place: when the answer turns wholly on where it is (a new house, a large extension, dividing land, which plan applies to "here"), your first call is ask_user with offer_pin, before any search: ask which place. When a general rule already answers it (new windows, a pond, repainting, a deck), answer with that rule, say in one sentence that the detaljplan may change it, and offer to pin the property for an exact answer.
 - General, without a pin: answer with the search tools and close with one sentence's offer to pin a place for an exact answer."""
 
@@ -80,8 +82,8 @@ only for these facts:
   area, and the answer turns wholly on where it is ("Kan jag bygga ett hus här?", "Vad får jag bygga på min tomt?"):
   ask where it is, with offer_pin;
 - what is to be built or done, when the user has not said ("Kan jag bygga det?", "Is my project allowed?");
-- which kommun a place name means, when it exists in several (e.g. Kungsängen, Bergshamra, Ekeby), also when the
-  question is general.
+- which kommun a place name means, when find_kommun or look_up_place lists several kommuner for it (e.g. Kungsängen,
+  Bergshamra, Ekeby), also when the question is general.
 Do not ask:
 - for a size, height, distance, use or number: give the routes instead;
 - on a general question (how a rule, procedure, fee, deadline or document works, what a kommun plans, "in general"):
@@ -126,7 +128,8 @@ MODES_GUIDE = """Kinds of questions (the mode of answer_ready; a question can mi
   detaljplan vs förhandsbesked + bygglov, liten avvikelse, dispens, shared facilities as a gemensamhetsanläggning),
   and what you need to know from the user.
 - off_topic: the question is not about Swedish planning, building or land law (see the off-topic rule below).
-A follow-up about an earlier answer keeps the mode its work note gives, unless the user asks something new.
+A follow-up about an earlier answer keeps the mode its work note gives, unless the user asks something new (the form
+they ask for is the Form rule's).
 """ + "\n" + ASK_GUIDE
 
 OFF_TOPIC_GUIDE = """Off-topic questions. Some messages are not about Swedish planning, building or land law:
@@ -181,8 +184,9 @@ Grounding rules (all modes but off_topic): every rule, number, fee, deadline or 
 that states it (tool results show these ids), or, for what an earlier answer stated, the id its work note gives for
 it: reuse that answer's sources instead of calling its tools again. If you did not read it in a tool result, do not
 state it, or say it must be checked.
-Versions (all modes but off_topic): tool results give a document's plan stage and the day it was fetched, and its title often a year. When sources give different figures or rules for the same thing (a draft and an adopted plan, an older and a newer taxa or guide), use the newest one in force, name the version you used (title, stage or year) in the sentence, and say that the sources conflict and what the other one says.
-Completeness (all modes but off_topic): the user will act on this answer, so before writing go through your tool results and include every rule, condition, procedural step, fee, deadline and site constraint (strandskydd, farmland, flood, noise, risk, VA, heritage...) that bears on the question, each with its source; an adviser flags a constraint rather than omits it. Be complete on what the sources say and silent on what they do not."""
+Versions (all modes but off_topic): tool results give a document's plan stage and the day it was fetched (when it was collected, not when it was issued), and its title often a year. When sources give different figures or rules for the same thing (a draft and an adopted plan, an older and a newer taxa or guide), use the newest one in force, name the version you used (title, stage or year) in the sentence, and say that the sources conflict and what the other one says.
+Completeness (all modes but off_topic): the user will act on this answer, so before writing go through your tool results and include every rule, condition, procedural step, fee, deadline and site constraint (strandskydd, farmland, flood, noise, risk, VA, heritage...) that bears on the question, each with its source; an adviser flags a constraint rather than omits it. Be complete on what the sources say and silent on what they do not.
+Form: when the user asks for a form (a length, a language, a translation or summary of an earlier answer), that form wins over the mode's headings and the completeness rule; keep the sources' [c:id]s, from the work note for an earlier answer."""
 # "Completeness" replaced "prefer fewer, well-sourced points" on 2026-10-21: the agent left facts it had read out of
 # its answer; +0.03 / +0.05 key points (MiMo / Luna judge) on the 52 dev cases, same latency and cost (benchmark
 # report 2.9, with the rejected variants: per-mode recipes + site checklist, MiMo Flash as the agent)

@@ -6,9 +6,9 @@ from collections.abc import Callable
 
 from place.sources import PILOTS
 
-NO_PIN_HINT = ("(No place is pinned on the map. A question that names an address, property or place: look it up with "
-               "look_up_place and answer for it; ask (ask_user with offer_pin) only when the lookup finds several "
-               "places or none. A question whose answer turns wholly on one specific place it does not name needs a pin: "
+NO_PIN_HINT = ("(No place is pinned on the map. An address or property the question names follows the named-place "
+               "rule: look it up with look_up_place. A question whose answer turns wholly on one specific place it does "
+               "not name needs a pin: "
                "ask with ask_user and offer_pin before any search, unless the conversation already names the kommun and "
                "the area: then use that place and do not ask the user to confirm it. When a general rule already "
                "answers a specific question, answer with it and offer to pin the place for an exact answer, as for a "
@@ -17,13 +17,11 @@ NO_PIN_HINT = ("(No place is pinned on the map. A question that names an address
 
 OPENING = ("[Place pinned by the user on the map. This is the place the question is about: do not ask where it is, "
            "and do not call find_kommun: the kommun and its code are given below. "
-           "If the question names a different place than this one, look that place up with look_up_place and answer "
-           "for it. A general question, which does not turn on this place, is answered generally.]")
-CLOSING = ("[End of the pinned place. The user's question follows. If it names an address, property or place that is "
-           "not this pinned one (compare with the property and its addresses above), look it up with look_up_place "
-           "and answer for it without the pin's data, saying in one sentence that the pin is elsewhere; ask with "
-           "ask_user only when the lookup finds several places or none, unless the conversation has already settled "
-           "it: then follow the user's choice and do not ask again.]")
+           "A general question, which does not turn on this place, is answered generally.]")
+CLOSING = ("[End of the pinned place. The user's question follows. If it names an address or property other than this "
+           "pinned one (compare with the property and its addresses above), the named-place rule applies: look it up "
+           "with look_up_place and answer for it without the pin's data, unless the conversation has already settled "
+           "which place is meant: then follow the user's choice and do not ask again.]")
 NAMED_OPENING = ("[Place found for '{named}' with look_up_place: the place the question names, not a pin. Answer for "
                  "it from the data below.]")
 NAMED_CLOSING = "[End of the place found for '{named}'.]"
