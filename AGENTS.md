@@ -807,7 +807,11 @@ dense + BM25 "stem"), `grep`, `list_documents`, `read`, `law_section` ("PBL", "9
 reading order, whole or by heading, from the corpus only: ADR-0010; `PIN_GUIDE` says when), `view_map_area` (zoomed crop of a text-layer
 plankarta around a printed label such as a property number "5:125", plus the codes printed in that area with their
 meaning from the registry; search/word coordinates are unrotated, rendering uses `rect * page.rotation_matrix`),
-`view_pdf_page` (whole page image sent to the model), plus `answer_ready(mode)`: the agent classifies the question
+`view_pdf_page` (whole page image sent to the model), `look_up_place` (a place the question names, AID-129: the map's
+search `place.geocode.search_places` and `place.profile.build_profile` of the match, written out by
+`place.context.place_context(named=...)` as for a pin; matches in several kommuner are listed to ask about; the text
+also comes back as `ToolResult.place`, collected in `AgentRun.places`, which the chat's claim check counts as a source
+beside the pin's data), plus `answer_ready(mode)`: the agent classifies the question
 (`MODES`: verdict / explain / propose / develop, described in `MODES_GUIDE`) and the final answer uses that mode's format
 from `ANSWER_FORMAT` (a **Verdict:** line only for feasibility questions; propose = options named in the kommun's plans;
 develop = obstacles, ways to make it work, questions for the user); `AgentRun.mode` records it. Latency is almost all model turns, so: exploration turns run at
@@ -897,7 +901,8 @@ reference in italics) that open
 The page is found by searching the chunk's 6-word phrases in the PDF (chunks store no page numbers).
 The agent branch runs before the rewrite step and returns early. Its history is built on the server from the saved chat (`chat._agent_history`, AID-125): the last 6 messages before the question, each earlier answer followed by its work note (`service.work_note`, from its trace: mode (the `mode` pipeline event), pinned place, tool calls, `[n] = c:<id> label`), and the ids those notes name go to the agent as `known` (seen from the start), so a follow-up can cite an earlier answer's sources without calling its tools again; the client's `messages` only give the question. With a map pin (`request.place`, #37) the worker builds
 the place profile (`get_place_profile` dependency), puts `place.context.place_context` before the question ("do not ask
-where", "ask which place" when another is named) and emits a `place` pipeline event `{pin, profile}` (profile without
+where"; a different place the question names is looked up with `look_up_place` and answered for, asking only when it
+finds several or none, AID-129; `NO_PIN_HINT` says the same without a pin) and emits a `place` pipeline event `{pin, profile}` (profile without
 geometries); without a pin the question gets `NO_PIN_HINT`. The chat session's place is the latest `place` event of its
 answers' traces (ADR-0004: no new columns on the shared tables); `Chat.tsx` restores the `PlaceChip` from it
 (`placeFromHistory`) and keeps the pin and its label in separate state, so a label update never refetches the profile.
@@ -1140,8 +1145,9 @@ plus the hand-written `place/report_findings.md`):
 - `python -m place.bench_answers run --repeats 3 --workers 4` (paid, ~$0.008 per answer incl. the MiMo judge): the chat
   agent on `place/cases_answers.jsonl` (15 Uppsala places, references locked before the run) under the conditions pin /
   address / vague / conflict, the question built by `place.context.question_with_place` as in the chat; `rejudge
-  <file> --judge-model openai/gpt-6-luna` adds the second judge -> `place-answers-*.json`. The address condition counts
-  "asks to pin it" without scoring it (the no-pin hint tells the agent to)
+  <file> --judge-model openai/gpt-6-luna` adds the second judge -> `place-answers-*.json`. Since AID-129 a named place is
+  looked up (`look_up_place`): asking is expected only in the vague condition, and the conflict judge expects an
+  answer for the named place
 
 Gotchas: Uppsala's streets are properties too (Dragarbrunn 1:2, Kronåsen 1:2), so a pin on a street gets that property and
 every plan it crosses; ~5 % of Uppsala's register address points inside plans lie on such a street property.
