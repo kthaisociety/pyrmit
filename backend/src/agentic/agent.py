@@ -195,7 +195,20 @@ Form: when the user asks for a form (a length, a language, a translation or summ
 # questions (live run, 2026-11-07). It names no language: the model still decides it (ADR-0011)
 ANSWER_LANGUAGE_REMINDER = ("Write it in the user's language as the answer-language rule says: Swedish if they wrote "
                             "Swedish, otherwise English, whatever the language of the sources. Headings, any verdict line and "
-                            "every sentence are in that one language.")
+                            "every sentence are in that one language: in a Swedish answer the format's headings are "
+                            "translated too (**Svar:**, not **Answer:**).")
+WORDS_SHOWN = 300  # characters of the user's own words quoted with a language reminder
+
+
+def language_reminder(reminder: str, words: str) -> str:
+    """`reminder` followed by the user's own words: an English question after a pinned place (Swedish names, statute
+    text) and a Swedish conversation was answered in Swedish (live run, 2026-12-13). The model still decides the
+    language from them (ADR-0011)."""
+    words = " ".join(str(words or "").split())
+    if not words:
+        return reminder
+    shown = words if len(words) <= WORDS_SHOWN else words[:WORDS_SHOWN].rsplit(" ", 1)[0] + " ..."
+    return f'{reminder} The user\'s latest message, in their own words: "{shown}"'
 
 # After Swedish tool results the model wrote its question card in Swedish for an English question (missing-info eval,
 # 2026-11-12): the same drift as in answers, so the same reminder follows each turn's tool results while it can ask
@@ -369,17 +382,21 @@ def _run_call(tools: CorpusTools, call) -> tuple:
 def run_agent(question: str, tools: CorpusTools, history: list[dict] | None = None, model: str | None = None,
               effort: str = "medium", explore_effort: str | None = "low", max_steps: int = 10,
               on_event: Callable[[dict], None] | None = None, disabled_tools: set[str] | None = None,
-              allow_ask: bool = True, record: bool = False, known: list[str] | None = None) -> AgentRun:
+              allow_ask: bool = True, record: bool = False, known: list[str] | None = None,
+              words: str | None = None) -> AgentRun:
     """`effort` for the final answer, `explore_effort` for the tool-calling turns (None: same as `effort`).
     `disabled_tools` removes tools for a run (benchmark ablations, e.g. no map reading); `allow_ask=False` leaves
     ask_user out (the message answers the agent's own question). `record=True` keeps the whole loop in
     `run.transcript` and asks the model for its reasoning summary. `known`: chunk ids earlier answers cited (their
-    work notes in `history`), seen from the start."""
+    work notes in `history`), seen from the start. `words`: the user's own words when `question` puts context before
+    them (a pinned place), quoted with the language reminders; default `question`."""
     client = get_openai_client()
     model = resolve_model_name(model or os.getenv("AGENT_MODEL", DEFAULT_MODEL))
     explore_effort = explore_effort or effort
     emit = on_event or (lambda event: None)
     run = AgentRun(seen_chunks=list(known or []))
+    answer_reminder = language_reminder(ANSWER_LANGUAGE_REMINDER, words or question)
+    ask_reminder = language_reminder(ASK_LANGUAGE_REMINDER, words or question)
     started = time.perf_counter()
     conversation: list = list(history or []) + [{"role": "user", "content": question}]
     pool = ThreadPoolExecutor(max_workers=6)
@@ -467,7 +484,7 @@ def run_agent(question: str, tools: CorpusTools, history: list[dict] | None = No
             run.mode = mode if mode in MODES else None
             fmt = f"the {run.mode} format" if run.mode else "the required format"
             conversation.append({"type": "function_call_output", "call_id": call.call_id,
-                                 "output": f"Write the final answer now, in {fmt}. {ANSWER_LANGUAGE_REMINDER}"})
+                                 "output": f"Write the final answer now, in {fmt}. {answer_reminder}"})
             asked_for_answer = True
         work = [c for c in calls if c.name not in ("answer_ready", "ask_user")]
         for call in work:
@@ -480,7 +497,7 @@ def run_agent(question: str, tools: CorpusTools, history: list[dict] | None = No
             run.seen_chunks.extend(chunk_id for chunk_id in result.chunk_ids if chunk_id not in run.seen_chunks)
             if result.place:
                 run.places.append(result.place)
-            reminder = f"\n\n{ASK_LANGUAGE_REMINDER}" if allow_ask and call is work[-1] else ""
+            reminder = f"\n\n{ask_reminder}" if allow_ask and call is work[-1] else ""
             conversation.append({"type": "function_call_output", "call_id": call.call_id,
                                  "output": result.text + reminder})
             if result.image_png:
@@ -506,7 +523,7 @@ def run_agent(question: str, tools: CorpusTools, history: list[dict] | None = No
         # The final answer, streamed: the only turn that uses the answer effort
         if not asked_for_answer:
             conversation.append({"role": "user", "content": "Tool budget reached: answer now with the evidence you have, "
-                                                            f"in the required format. {ANSWER_LANGUAGE_REMINDER}"})
+                                                            f"in the required format. {answer_reminder}"})
         turn_started = time.perf_counter()
         send_images_once()
         sent = _copy(conversation) if record else None

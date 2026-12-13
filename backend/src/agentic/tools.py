@@ -438,6 +438,8 @@ class _DiskCorpus:
                                                                (title,))]
 
 
+# A property designation's block and unit ("Kvarngärdet 10:2"): never an area, even when only the area matches
+PROPERTY_NUMBER = re.compile(r"\b\d+:\d+\b")
 # What Nominatim calls an area rather than one site (its addresstype; a street comes as its road class, e.g.
 # "residential"): one point's plans are not the area's rules
 AREA_KINDS = {"country", "state", "region", "county", "municipality", "city", "town", "village", "hamlet", "suburb",
@@ -1103,6 +1105,12 @@ class CorpusTools:
             return ToolResult(f"Several places match '{query}': {'; '.join(options)}. Which one the user means is not "
                               "known, unless the conversation names the kommun: then look it up again with it.")
         match = matches[0]
+        if match.get("kind") in AREA_KINDS and PROPERTY_NUMBER.search(query):
+            return _failed("not_found", f"The property '{query}' is in no property register this search reads: only "
+                                        f"{options[0]}, a {match['kind']}, matches, and its rules are not the "
+                                        "property's. Find the property's plan in the kommun's documents (plans, grep on "
+                                        "its designation) and say that its site data is not known; else the place can "
+                                        "only be known from a pin on the map or from the user.")
         if match.get("kind") in AREA_KINDS:
             return ToolResult(f"'{query}' is found as {options[0]}, a {match['kind']}: an area, not one site. Its "
                               "rules are not those of one point in it: answer for the area from the kommun's documents "

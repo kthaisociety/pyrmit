@@ -229,7 +229,7 @@ class AnswerBench:
         try:
             run = run_agent(question, tools, effort=os.getenv("AGENT_EFFORT", "medium").strip(),
                             explore_effort=os.getenv("AGENT_EXPLORE_EFFORT", "medium").strip() or None,
-                            max_steps=int(os.getenv("AGENT_MAX_STEPS", "10")))
+                            max_steps=int(os.getenv("AGENT_MAX_STEPS", "10")), words=typed)
         except Exception as exc:  # noqa: BLE001 - a failed run is a result, not a crash of the benchmark
             row.update(error=f"{type(exc).__name__}: {str(exc)[:300]}", seconds=round(time.perf_counter() - started, 1))
             return row

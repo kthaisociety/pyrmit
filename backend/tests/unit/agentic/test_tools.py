@@ -1129,6 +1129,22 @@ def test_look_up_place_gives_no_site_data_for_an_area(place_tools, kind):
     assert result.place is None and "area" in result.text and "Kungsängen 7:8" not in result.text
 
 
+def test_look_up_place_finds_a_property_designation(place_tools):
+    """A property found in a kommun's property register is one site: its data, as for an address."""
+    place_tools.matches = [{**_match("Uppsala Kvarngärdet 10:2", "Uppsala kommun"), "kind": "property"}]
+    result = place_tools.look_up_place("Kvarngärdet 10:2")
+    assert result.error == "" and result.place == result.text
+
+
+def test_look_up_place_never_takes_a_property_for_its_area(place_tools):
+    """A designation no register knows matched only its district (live run, 2026-12-13): the property is not found,
+    and its data is not the area's."""
+    place_tools.matches = [{**_match("Kvarngärdet, Uppsala", "Uppsala kommun"), "kind": "suburb"}]
+    result = place_tools.look_up_place("Uppsala Kvarngärdet 10:2")
+    assert result.error == "not_found" and result.place is None
+    assert "Kvarngärdet 10:2" in result.text and "plans" in result.text and "not known" in result.text
+
+
 def test_look_up_place_names_the_kommun_of_each_option(place_tools):
     """Places of one name in several kommuner are told apart by their kommun, each kept once."""
     place_tools.matches = [{**_match("Svartbäcken", "Boden kommun"), "kind": "village"},

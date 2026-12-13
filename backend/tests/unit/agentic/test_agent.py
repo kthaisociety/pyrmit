@@ -442,3 +442,35 @@ def test_a_kommun_question_waits_for_the_lookup():
 
 def test_the_plan_read_is_skipped_only_when_the_cited_passages_settle_the_question():
     assert "otherwise call read_plan again" in flat(agent.PIN_GUIDE)
+
+
+def test_a_swedish_answer_translates_the_format_headings():
+    assert "in a Swedish answer the format's headings are translated too" in agent.ANSWER_LANGUAGE_REMINDER
+
+
+def test_the_final_answer_turn_quotes_the_users_own_words(monkeypatch):
+    """Behind a pinned place (Swedish names and statute text) the reminder quotes the question as the user wrote it,
+    not the context in front of it: an English question there was answered in Swedish (live run, 2026-12-13)."""
+    client = ReadyClient()
+    monkeypatch.setattr(agent, "get_openai_client", lambda: client)
+    agent.run_agent("[Pinned place: Uppsala Norby 114:1, detaljplan ...]\n\nCan I convert the garage?", tools=None,
+                    model="test/model", words="Can I convert the garage?")
+    outputs = " ".join(str(item.get("output", "")) for item in client.final_input)
+    assert 'in their own words: "Can I convert the garage?"' in outputs
+    assert "Pinned place" not in outputs
+
+
+def test_without_words_the_question_itself_is_quoted(monkeypatch):
+    client = ReadyClient()
+    monkeypatch.setattr(agent, "get_openai_client", lambda: client)
+    agent.run_agent("Do I need a permit for a shed?", tools=None, model="test/model")
+    assert any('own words: "Do I need a permit for a shed?"' in str(item.get("output", ""))
+               for item in client.final_input)
+
+
+def test_long_words_are_cut_at_a_word():
+    words = "ord " * 200
+    reminder = agent.language_reminder("Rule.", words)
+    quoted = reminder.split('own words: "', 1)[1]
+    assert quoted.endswith(' ..."') and len(quoted) <= agent.WORDS_SHOWN + 6
+    assert agent.language_reminder("Rule.", "  ") == "Rule."

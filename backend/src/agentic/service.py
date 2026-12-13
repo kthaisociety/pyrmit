@@ -214,7 +214,8 @@ class AgentStopped(Exception):
 
 def stream_agent(question: str, history: list[dict], record: Callable[..., None], sse: Callable[[dict], str],
                  flush: Callable[[], list[str]] = list, allow_ask: bool = True,
-                 stop: threading.Event | None = None, known: list[str] = ()) -> Generator[str, None, dict]:
+                 stop: threading.Event | None = None, known: list[str] = (),
+                 words: str | None = None) -> Generator[str, None, dict]:
     """Yield SSE strings while the agent works, including the final answer as it streams (citations
     already numbered); return {"answer", "law_rows", "local_rows", "sources", "citations", "questions", "offer_pin",
     "run"}. "questions" is the agent's question card, [{"question": str, "options": [str]}] (options empty for an open
@@ -228,7 +229,8 @@ def stream_agent(question: str, history: list[dict], record: Callable[..., None]
     of the answer), so it starts no further model call: once `stop` is set, without waiting for the reader to see an
     event, or once the generator is closed.
 
-    `known`: the chunk ids earlier answers of the chat cited (their work notes): they count as seen."""
+    `known`: the chunk ids earlier answers of the chat cited (their work notes): they count as seen. `words`: the
+    user's own words, when `question` puts the place context before them (run_agent)."""
     from agentic.agent import OFF_TOPIC, run_agent
     from agentic.tools import resolve_cited
     from agentic.trajectory import trajectory_dir
@@ -252,6 +254,7 @@ def stream_agent(question: str, history: list[dict], record: Callable[..., None]
                 explore_effort=os.getenv("AGENT_EXPLORE_EFFORT", "medium").strip() or None,
                 max_steps=int(os.getenv("AGENT_MAX_STEPS", "10")),
                 on_event=on_event, allow_ask=allow_ask, record=trajectory_dir() is not None, known=list(known),
+                words=words,
             )
         except Exception as exc:  # noqa: BLE001 - one failing case, call or item must not stop the run
             outcome["error"] = exc

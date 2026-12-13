@@ -159,7 +159,7 @@ Note: `docker-compose.yml` still defines a local `db` pgvector container (seeded
 | GET    | `/api/place/coverage`              | Every kommun with a snapshot, pilot or plan-layer (code, name, bbox, fetch date); the map no longer reads it, it opens straight on central Uppsala (`PlacePanel.FIRST_VIEW`, set before its first frame) |
 | GET    | `/api/place/review/coverage`       | Every registry kommun and snapshot as a GeoJSON outline: covered, polygons, matched, fetch date, why not (review mode) |
 | GET    | `/api/place/review/plans?bbox=`    | The plan polygons in a box of at most 2° by 1°, at most 4,000, with their match level and `truncated`; 422 for a wider or malformed box (ADR-0008) |
-| GET    | `/api/place/search?q=`             | Address / place search for the map (the pilot kommun's address register, else Nominatim at 1 request/s); 503 when Nominatim is down |
+| GET    | `/api/place/search?q=`             | Property / address / place search for the map (the pilot kommun's property register for a designation such as "Kvarngärdet 10:2", its address register for a street and number, else Nominatim at 1 request/s); 503 when Nominatim is down |
 | GET    | `/api/glossary`                    | The shared glossary, {term: English explanation}, for the page's tooltips; no sign-in (still behind the access gate, ADR-0014) |
 
 ---
@@ -276,7 +276,7 @@ Frontend (`frontend/.env`):
 ### Backend (Python / FastAPI)
 
 - `backend/src/main.py` -- FastAPI app entry, CORS, router registration
-- `backend/src/answer_language.py` -- the answer-language rule every answer prompt carries, and `split_language` for the rewrite's `LANG:` line (PCR-0006, ADR-0011)
+- `backend/src/answer_language.py` -- the answer-language rule every answer prompt carries, and `split_language` for the rewrite's `LANG:` line (PCR-0006, ADR-0011). The agent's answer and ask reminders (`agent.language_reminder`) quote the user's own words (`run_agent(words=)`, the chat's question without the place context in front of it)
 - `backend/src/glossary.py` -- Swedish domain terms an English text keeps in Swedish, with their English explanation; `explained` adds them in parentheses to the place card's English texts
 - `backend/src/routers/glossary.py` -- `GET /api/glossary`
 - `backend/src/llm.py` -- chat client and model name resolution (OpenAI, AI Gateway, OpenRouter), Responses API helpers, timeout and retry (PCR-0003)
@@ -810,7 +810,7 @@ meaning from the registry; search/word coordinates are unrotated, rendering uses
 `view_pdf_page` (whole page image sent to the model), `look_up_place` (an address or property the question names,
 AID-129, ADR-0028: the map's search `place.geocode.search_places` and `place.profile.build_profile` of the match,
 written out by `place.context.place_context(named=...)` as for a pin; matches in several kommuner are listed with their
-kommun; a town, district or street (`AREA_KINDS`) gets no site data; the text also comes back as `ToolResult.place`,
+kommun; a property designation goes to the pilot kommun's property register first (Nominatim knows none: it gave the district), and one only matched as an area is not_found (`PROPERTY_NUMBER`); a town, district or street (`AREA_KINDS`) gets no site data; the text also comes back as `ToolResult.place`,
 collected in `AgentRun.places`, saved as the `places` pipeline event and counted as a source by the claim check of that
 answer and of the chat's later answers, beside the pin's data), plus `answer_ready(mode)`: the agent classifies the question
 (`MODES`: verdict / explain / propose / develop, described in `MODES_GUIDE`) and the final answer uses that mode's format
@@ -900,7 +900,7 @@ reference in italics) that open
 `#page=N&zoom=scale,left,top&navpanes=0`, passage highlighted; web pages and statutes opened in a new tab with a
 `#:~:text=` fragment that Chrome scrolls to and highlights; scanned PDFs: page from the OCR text, no highlight).
 The page is found by searching the chunk's 6-word phrases in the PDF (chunks store no page numbers).
-The agent branch runs before the rewrite step and returns early. Its history is built on the server from the saved chat (`chat._agent_history`, AID-125): the last 6 messages before the question (failed answers left out), each earlier answer followed by its work note (`service.work_note`, from its trace: mode (the `mode` pipeline event), pinned place, tool calls, `[n] = c:<id> label`), and the ids those notes name go to the agent as `known` (seen from the start), so a follow-up can cite an earlier answer's sources without calling its tools again; the client's `messages` only give the question. With a map pin (`request.place`, #37) the worker builds
+The agent branch runs before the rewrite step and returns early. Its history is built on the server from the saved chat (`chat._agent_history`, AID-125): the last 12 messages before the question (`HISTORY_MESSAGES`; failed answers left out; when the chat has more, `OLDER_MESSAGES` comes first so the agent says it cannot see older ones instead of denying them), each earlier answer followed by its work note (`service.work_note`, from its trace: mode (the `mode` pipeline event), pinned place, tool calls, `[n] = c:<id> label`), and the ids those notes name go to the agent as `known` (seen from the start), so a follow-up can cite an earlier answer's sources without calling its tools again; the client's `messages` only give the question. With a map pin (`request.place`, #37) the worker builds
 the place profile (`get_place_profile` dependency), puts `place.context.place_context` before the question ("do not ask
 where"; a different place the question names is looked up with `look_up_place` and answered for, asking only when it
 finds several or none, AID-129; `NO_PIN_HINT` says the same without a pin) and emits a `place` pipeline event `{pin, profile}` (profile without
@@ -1130,8 +1130,9 @@ rerunning `agentic.rejudge` continues. A run that sits a long time before its fi
    section_status ok / unavailable / not_covered so "none" never hides "not checked"; place.permits.likely_permits by
    fixed rules (bygglov by detaljplan status, dispens per protected area with the register's dispens authority,
    Natura 2000 tillstånd, KML tillstånd per Fornlämning, riksintressen as considerations). No model calls (ADR-0003)
-3. The map's search (GET /api/place/search -> place.geocode.search_places): a street and number goes first to the pilot
-   kommun's own address register (Uppsala's layer 11, 56k belägenhetsadresser; "Kungsgatan 47" also finds 47A-E, the
+3. The map's search (GET /api/place/search -> place.geocode.search_places): a property designation ("Kvarngärdet 10:2",
+   with or without the kommun) goes first to the pilot kommun's property register (layer 51, `register_properties`: a
+   point inside the property), a street and number to the pilot kommun's own address register (Uppsala's layer 11, 56k belägenhetsadresser; "Kungsgatan 47" also finds 47A-E, the
    typed post town picks among equal names), anything else or no register hit to Nominatim (1 request/s)
 ```
 

@@ -560,7 +560,7 @@ def chat_stream(
 
                     outcome = yield from stream_agent(question, history, record, _sse,
                                                       flush=lambda: list(emit_calls()), allow_ask=not answered,
-                                                      stop=stop, known=known)
+                                                      stop=stop, known=known, words=original_content)
                     yield from emit_calls()
                     yield emit("retrieval", agent="law", query=original_content, embedding_ok=True,
                                matches=outcome["law_rows"])
@@ -978,18 +978,29 @@ def chat_stream(
     )
 
 
+# The earlier messages the agent gets with a question. At 6, "which source did you use earlier" was answered "I gave
+# no such rule" and "summarise the whole chat" covered its last three questions (live run, 2026-12-13); 12 adds ~4k
+# tokens to each model turn
+HISTORY_MESSAGES = 12
+OLDER_MESSAGES = ("[Earlier messages of this chat are not shown here. When the user refers to something that is not in "
+                  "the messages below, say that you cannot see that part of the conversation, never that it was not "
+                  "said.]")
+
+
 def _agent_history(session_id: str, before_id: int, db: Session) -> tuple[list[dict], list[str], list[str]]:
-    """The agent's history for a question (AID-125): the chat's last 6 messages before it, as saved, each earlier
-    answer followed by its work note (agentic.service.work_note); the chunk ids those notes name; and the data of the
-    places those answers looked up (AID-129). An answer that failed is left out."""
+    """The agent's history for a question (AID-125): the chat's last HISTORY_MESSAGES messages before it, as saved,
+    each earlier answer followed by its work note (agentic.service.work_note), after OLDER_MESSAGES when the chat has
+    more; the chunk ids those notes name; and the data of the places those answers looked up (AID-129). An answer that
+    failed is left out."""
     from agentic.service import work_note
 
     messages = db.query(models.ChatMessage).filter(
         models.ChatMessage.session_id == session_id, models.ChatMessage.id < before_id,
         models.ChatMessage.role.in_(("user", "assistant")), models.ChatMessage.content != "",
         or_(models.ChatMessage.status.is_(None), models.ChatMessage.status != "error"),
-    ).order_by(models.ChatMessage.created_at.desc(), models.ChatMessage.id.desc()).limit(6).all()
-    history, known, places = [], [], []
+    ).order_by(models.ChatMessage.created_at.desc(), models.ChatMessage.id.desc()).limit(HISTORY_MESSAGES + 1).all()
+    older, messages = len(messages) > HISTORY_MESSAGES, messages[:HISTORY_MESSAGES]
+    history, known, places = ([{"role": "user", "content": OLDER_MESSAGES}] if older else []), [], []
     for message in reversed(messages):
         note, ids = work_note(message.trace) if message.role == "assistant" else ("", [])
         history.append({"role": message.role, "content": f"{message.content}\n\n{note}" if note else message.content})

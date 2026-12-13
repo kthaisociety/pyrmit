@@ -182,7 +182,8 @@ def harness(monkeypatch, profile_of):
         db.commit()
     asked, choices, allowed = [], [], []
 
-    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None, known=()):
+    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None, known=(),
+                          words=None):
         asked.append(question)
         allowed.append(allow_ask)
         yield sse({"type": "response.output_text.delta", "delta": "An answer."})
@@ -348,7 +349,8 @@ def test_an_ordinary_answer_records_no_options(harness):
 def card_harness(harness, monkeypatch, questions, offer_pin=False):
     checked = []
 
-    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None, known=()):
+    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None, known=(),
+                          words=None):
         yield sse({"type": "response.output_text.delta", "delta": "What will the building be used for?"})
         return {"answer": "What will the building be used for?", "law_rows": [], "local_rows": [], "sources": [],
                 "citations": [], "questions": questions, "offer_pin": offer_pin, "run": AgentRun()}
@@ -420,7 +422,8 @@ def checked_chat(monkeypatch):
         db.commit()
     state = types.SimpleNamespace(choices=[])
 
-    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None, known=()):
+    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None, known=(),
+                          words=None):
         numberer = agentic.service.CitationNumberer(get_chunk)
         shown = numberer.feed(RAW) + numberer.close()
         yield sse({"type": "response.output_text.delta", "delta": shown})
@@ -715,7 +718,8 @@ def test_an_off_topic_answer_is_not_claim_checked(harness, monkeypatch):
     """A short answer to an off-topic question cites nothing by design: the claim check would strip or flag it."""
     checked = []
 
-    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None, known=()):
+    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None, known=(),
+                          words=None):
         yield sse({"type": "response.output_text.delta", "delta": "Hej! Vad kan jag hjälpa dig med?"})
         return {"answer": "Hej! Vad kan jag hjälpa dig med?", "law_rows": [], "local_rows": [], "sources": [],
                 "citations": [], "questions": [], "offer_pin": False, "run": AgentRun(mode="off_topic")}
@@ -751,7 +755,8 @@ def agent_recording_keys(monkeypatch, error: Exception | None = None) -> list[st
 
     keys = []
 
-    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None, known=()):
+    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None, known=(),
+                          words=None):
         keys.append(llm.openrouter_api_key())
         if error:
             raise error
@@ -993,8 +998,9 @@ def follow_up(harness, monkeypatch):
     the agent got for the next question."""
     given = {}
 
-    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None, known=()):
-        given.update(history=history, known=list(known))
+    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None, known=(),
+                          words=None):
+        given.update(history=history, known=list(known), words=words)
         yield sse({"type": "response.output_text.delta", "delta": "An answer."})
         return {"answer": "An answer.", "law_rows": [], "local_rows": [], "sources": [], "citations": [],
                 "questions": [], "run": AgentRun(mode="explain")}
@@ -1044,13 +1050,29 @@ def test_the_chunk_ids_of_earlier_answers_are_given_to_the_agent(harness, follow
     assert follow_up.given["known"] == ["a" * 16, "b" * 16, "c" * 16]
 
 
-def test_the_history_keeps_the_last_six_messages(harness, follow_up):
-    """Only the last six earlier messages go with the question, the question itself not among them."""
-    follow_up.chat_of(4)
+def test_the_history_keeps_the_last_messages_after_a_note_on_the_older_ones(harness, follow_up):
+    """Only the last HISTORY_MESSAGES earlier messages go with the question, the question itself not among them, after
+    a note that older ones exist: told nothing, the agent denied what an older answer said (live run, 2026-12-13)."""
+    follow_up.chat_of(chat.HISTORY_MESSAGES // 2 + 1)
     ask_in_s1(harness)
     history = follow_up.given["history"]
-    assert len(history) == 6 and history[0]["content"] == "Question 1"
+    assert len(history) == chat.HISTORY_MESSAGES + 1 and history[0]["content"] == chat.OLDER_MESSAGES
+    assert history[1]["content"] == "Question 1"
     assert all(QUESTION not in m["content"] for m in history)
+
+
+def test_the_agent_gets_the_users_own_words_beside_the_question(harness, follow_up):
+    """The question goes after the place context; the language reminders quote the user's words alone."""
+    follow_up.chat_of(1)
+    ask_in_s1(harness)
+    assert follow_up.given["words"] == QUESTION
+
+
+def test_a_chat_that_fits_gets_no_note_on_older_messages(harness, follow_up):
+    follow_up.chat_of(chat.HISTORY_MESSAGES // 2)
+    ask_in_s1(harness)
+    history = follow_up.given["history"]
+    assert len(history) == chat.HISTORY_MESSAGES and history[0]["content"] == "Question 0"
 
 
 def test_the_answer_saves_the_mode_the_agent_chose(harness, follow_up):
@@ -1065,7 +1087,8 @@ def test_the_answer_saves_the_mode_the_agent_chose(harness, follow_up):
 def test_the_claim_check_counts_the_data_of_a_place_the_agent_looked_up(harness, monkeypatch):
     checked = []
 
-    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None, known=()):
+    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None, known=(),
+                          words=None):
         yield sse({"type": "response.output_text.delta", "delta": "An answer."})
         return {"answer": "An answer.", "law_rows": [], "local_rows": [], "sources": [], "citations": [],
                 "questions": [], "run": AgentRun(answer="An answer.", mode="explain", places=["KUNGSGATAN DATA"])}
@@ -1105,7 +1128,8 @@ def test_a_follow_up_checks_site_facts_against_a_place_an_earlier_answer_looked_
 
 
 def test_an_answer_saves_the_places_it_looked_up(harness, monkeypatch):
-    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None, known=()):
+    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None, known=(),
+                          words=None):
         yield sse({"type": "response.output_text.delta", "delta": "An answer."})
         return {"answer": "An answer.", "law_rows": [], "local_rows": [], "sources": [], "citations": [],
                 "questions": [], "run": AgentRun(answer="An answer.", mode="explain", places=["KUNGSGATAN DATA"])}
