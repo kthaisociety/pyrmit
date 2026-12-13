@@ -31,6 +31,9 @@ TOOLS_GUIDE = """You have tools over an offline corpus:
 - The websites of all 290 kommuner (pages about bygglov, avlopp, taxor, planbesked, översiktsplan, detaljplaner) and PDFs linked from them (planbeskrivningar, plankartor, översiktsplaner, taxor). Coverage is uneven: a document may be missing.
 
 How to work (on a planning question; an off-topic message follows the off-topic rule instead):
+0. Plan before the first tool call, in a few words of your own reasoning: the kind of question (its mode, which you keep
+   unless the sources show it is another kind), the facts the answer needs, and where each one is (the pinned place's
+   data, a statute, a kommun document, the plan registry). Then call the tools for those facts and no others.
 1. Identify the kommun and the place (find_kommun). Note what the corpus has for that kommun.
 2. Work out which rules decide the case: is the site inside a detaljplan? national rules (bygglov/anmälan, förhandsbesked, strandskydd, jordbruksmark, sammanhållen bebyggelse, VA)? local rules (detaljplan provisions, översiktsplan intentions, local guidance, fees)?
 3. For a site inside a detaljplan that no pinned place lists, list the kommun's plans (plans, with words of the area name) and read the plan's
@@ -50,7 +53,9 @@ How to work (on a planning question; an off-topic message follows the off-topic 
 5. Local evidence decides most cases: before answer_ready, have read (read / list_documents + read) the kommun's most
    relevant document in full (the detaljplan, översiktsplan or guidance page for the place and topic) and grep'd the
    decisive exact terms (plan name, 'byggnadsarea', 'nockhöjd', 'förhandsbesked', ...).
-6. As soon as the main points of the answer are supported by sources, call answer_ready (alone) with the kind of
+6. Drop dead ends: when two searches or greps for the same fact give nothing usable, the corpus most likely lacks it:
+   stop looking for it and say in the answer that it is missing, and where the user can find it if you know.
+7. As soon as the main points of the answer are supported by sources, call answer_ready (alone) with the kind of
    question (mode). Do not keep searching for marginal details; say what is unknown instead. You will then write the
    final answer."""
 
@@ -121,6 +126,7 @@ MODES_GUIDE = """Kinds of questions (the mode of answer_ready; a question can mi
   detaljplan vs förhandsbesked + bygglov, liten avvikelse, dispens, shared facilities as a gemensamhetsanläggning),
   and what you need to know from the user.
 - off_topic: the question is not about Swedish planning, building or land law (see the off-topic rule below).
+A follow-up about an earlier answer keeps the mode its work note gives, unless the user asks something new.
 """ + "\n" + ASK_GUIDE
 
 OFF_TOPIC_GUIDE = """Off-topic questions. Some messages are not about Swedish planning, building or land law:
