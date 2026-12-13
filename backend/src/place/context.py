@@ -27,6 +27,12 @@ CLOSING = ("[End of the pinned place. The user's question follows. If it names a
 NAMED_OPENING = ("[Place found for '{named}' with look_up_place: the place the question names, not a pin. Answer for "
                  "it from the data below.]")
 NAMED_CLOSING = "[End of the place found for '{named}'.]"
+
+
+def named_place(text: str) -> str | None:
+    """The query a block of place_context(named=...) was found for, None for any other text."""
+    match = re.match(r"\[Place found for '(.+?)'(?: with look_up_place:| at )", text or "")
+    return match.group(1) if match else None
 MAX_ADDRESSES = 8
 # The user clicked one of the agent's options (or pinned from its button): asked again, the pinned-place rule made
 # the agent repeat its question in 13 of 15 follow-ups (2026-10-25)

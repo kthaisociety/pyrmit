@@ -75,6 +75,8 @@ def work_note(trace: list[dict] | None) -> tuple[str, list[str]]:
     """What an earlier answer did, from its saved trace, for the follow-ups' history (AID-125): its mode, pinned place,
     tool calls and what each [n] stands for ("[1] = c:<id> label"), and the chunk ids it names. ("", []) without a
     trace. Without it a follow-up saw only the answer's text, could not cite it again and repeated its tool calls."""
+    from place.context import named_place
+
     data = {}
     tools, ids, sources = [], [], []
     for event in trace or []:
@@ -86,10 +88,15 @@ def work_note(trace: list[dict] | None) -> tuple[str, list[str]]:
                 chunk_ids = [row["chunk_id"] for row in cited.get("chunks") or [] if row.get("chunk_id")]
                 ids += [chunk_id for chunk_id in chunk_ids if chunk_id not in ids]
                 sources.append(f"[{cited.get('n')}] = {', '.join(f'c:{i}' for i in chunk_ids)} {cited.get('label')}")
-        elif stage in ("mode", "place"):
+        elif stage in ("mode", "place", "places"):
             data[stage] = item
+    pin = (data.get("place") or {}).get("pin") or {}
+    where = pin.get("label") or (f"{pin['lat']:.5f}, {pin['lon']:.5f}" if pin.get("lat") is not None else "")
+    looked_up = [named_place(text) or "a place" for text in (data.get("places") or {}).get("places") or []]
     lines = [f"Mode: {data['mode'].get('mode')}." if data.get("mode", {}).get("mode") else "",
-             f"Place: {data['place']['pin'].get('label')}." if (data.get("place") or {}).get("pin") else "",
+             f"Place: {where}." if where else "",
+             f"Looked up: {'; '.join(looked_up)} (look_up_place; its data backs the facts stated about it)."
+             if looked_up else "",
              f"Sources: {'; '.join(sources)}." if sources else "",
              f"Tools called: {'; '.join(tools)}." if tools else ""]
     lines = [line for line in lines if line]
@@ -295,8 +302,8 @@ def stream_agent(question: str, history: list[dict], record: Callable[..., None]
         yield from delta(numberer.feed(run.answer) + numberer.close())
     # Sources = cited chunks (falling back to everything the agent looked at), shown like the RAG retrieval; an
     # off-topic reply has none, also when the agent searched before declining
-    chunks = numberer.chunks or ([] if run.mode == OFF_TOPIC else
-                                 [c for c in (tools.get_chunk(i) for i in run.seen_chunks) if c])
+    chunks = numberer.chunks or ([] if run.mode == OFF_TOPIC else  # not the chunks known from earlier answers
+                                 [c for c in (tools.get_chunk(i) for i in run.seen_chunks if i not in known) if c])
     law_rows = [chunk_row(c) for c in chunks if c["kind"] == "law"]
     local_rows = [chunk_row(c) for c in chunks if c["kind"] != "law"]
     return {"answer": answer, "law_rows": law_rows, "local_rows": local_rows, "sources": numberer.labels,

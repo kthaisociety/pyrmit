@@ -1076,3 +1076,42 @@ def test_the_claim_check_counts_the_data_of_a_place_the_agent_looked_up(harness,
     ask(harness)
     saved_answer(harness)
     assert checked and "KUNGSGATAN DATA" in checked[0]
+
+
+def test_a_failed_answer_is_left_out_of_the_history(harness, follow_up):
+    """An answer that ended in an error says nothing about the question: the agent does not get it."""
+    with harness.Session() as db:
+        db.add(models.ChatSession(id="s1", title="x", user_id="u1"))
+        db.add(models.ChatMessage(session_id="s1", role="user", content="Q0"))
+        db.add(models.ChatMessage(session_id="s1", role="assistant", content="Error: boom", status="error"))
+        db.commit()
+    ask_in_s1(harness)
+    assert [m["content"] for m in follow_up.given["history"]] == ["Q0"]
+
+
+def test_a_follow_up_checks_site_facts_against_a_place_an_earlier_answer_looked_up(harness, follow_up, monkeypatch):
+    """The earlier answer's looked-up place backs the facts a follow-up repeats without looking it up again."""
+    checked = []
+    monkeypatch.setattr(chat, "_check_claims", lambda run, place: checked.append(place) or {"status": "checked",
+                                                                                             "claims": []})
+    with harness.Session() as db:
+        db.add(models.ChatSession(id="s1", title="x", user_id="u1"))
+        db.add(models.ChatMessage(session_id="s1", role="user", content="Vad gäller på Kungsgatan 47?"))
+        db.add(models.ChatMessage(session_id="s1", role="assistant", content="Fastigheten är Dragarbrunn 20:6.",
+                                  status="done", trace=[{"stage": "places", "data": {"places": ["KUNGSGATAN DATA"]}}]))
+        db.commit()
+    ask_in_s1(harness)
+    assert checked and "KUNGSGATAN DATA" in checked[0]
+
+
+def test_an_answer_saves_the_places_it_looked_up(harness, monkeypatch):
+    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None, known=()):
+        yield sse({"type": "response.output_text.delta", "delta": "An answer."})
+        return {"answer": "An answer.", "law_rows": [], "local_rows": [], "sources": [], "citations": [],
+                "questions": [], "run": AgentRun(answer="An answer.", mode="explain", places=["KUNGSGATAN DATA"])}
+
+    monkeypatch.setattr(agentic.service, "stream_agent", fake_stream_agent)
+    monkeypatch.setattr(chat, "_check_claims", lambda run, place: {"status": "checked", "claims": []})
+    ask(harness)
+    trace = saved_answer(harness).trace
+    assert {"stage": "places", "data": {"places": ["KUNGSGATAN DATA"]}} in trace

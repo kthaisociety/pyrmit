@@ -121,3 +121,54 @@ def test_the_chunk_ids_of_earlier_answers_count_as_seen(monkeypatch):
     for _ in stream:
         pass
     assert given["known"] == ["a" * 16]
+
+
+# --- review of AID-125 / AID-129 ----------------------------------------------------------------------------------------
+
+def test_a_work_note_names_an_unlabelled_pin_by_its_point():
+    note, _ = agentic.service.work_note([{"stage": "place", "data": {"pin": {"lat": 59.85, "lon": 17.64, "label": None}}}])
+    assert "None" not in note and "59.85" in note
+
+
+def test_a_work_note_names_the_places_the_answer_looked_up():
+    """A follow-up knows the earlier answer's site facts came from a place it looked up (AID-129)."""
+    text = "[Place found for 'Kungsgatan 47 (Kungsgatan 47A, Uppsala)' with look_up_place: ...]\nProperty: Dragarbrunn."
+    trace = [{"stage": "places", "data": {"places": [text]}}]
+    note, _ = agentic.service.work_note(trace)
+    assert "Looked up: Kungsgatan 47 (Kungsgatan 47A, Uppsala)" in note
+
+
+class CardClient:
+    """A fake model that asks the user straight away."""
+
+    def __init__(self):
+        self.responses = SimpleNamespace(create=self.create)
+
+    def create(self, input, stream=False, tools=None, **kwargs):
+        from tests.unit.agentic.test_agent_images import FakeCall
+
+        usage = SimpleNamespace(input_tokens=1, output_tokens=1, output_tokens_details=None, cost=0)
+        call = FakeCall(name="ask_user", arguments=json.dumps({"questions": [{"question": "Which place?", "options": []}],
+                                                               "offer_pin": True}), call_id="1")
+        return SimpleNamespace(output=[call], output_text="", usage=usage)
+
+
+def test_an_earlier_answers_sources_are_not_shown_as_this_answers_retrieval(monkeypatch):
+    """Chunks known from the work notes may be cited, but a reply that cites nothing did not retrieve them."""
+    from agentic.tools import CorpusTools, _MemoryCorpus
+
+    law = {"chunk_id": "e" * 16, "doc_id": "law:pbl", "chunk_index": 0, "section": "9 kap. 4 §", "text": "Text",
+           "header": "", "title": "PBL", "kind": "law", "doc_type": None, "kommun": None, "kommun_code": None,
+           "url": None}
+    tools = CorpusTools.__new__(CorpusTools)
+    tools.corpus = _MemoryCorpus([law])
+    monkeypatch.setattr(agentic.agent, "get_openai_client", lambda: CardClient())
+    monkeypatch.setattr(agentic.service, "get_tools", lambda: tools)
+    monkeypatch.setenv("AGENT_MODEL", "test/model")
+    stream = agentic.service.stream_agent("Kan jag bygga?", [], lambda **c: None, json.dumps, known=["e" * 16])
+    try:
+        while True:
+            next(stream)
+    except StopIteration as stop:
+        outcome = stop.value
+    assert outcome["questions"] and outcome["law_rows"] == []

@@ -11,6 +11,7 @@ from typing import Generator
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import func
 
@@ -501,7 +502,8 @@ def chat_stream(
 
     # Capture for use inside generator
     messages_snapshot = list(request.messages)
-    history, known = _agent_history(session_id, user_message_id, db) if agent_enabled() else ([], [])
+    history, known, earlier_places = (_agent_history(session_id, user_message_id, db) if agent_enabled()
+                                      else ([], [], []))
     original_content = last_message.content
     pinned = request.place
 
@@ -577,11 +579,15 @@ def chat_stream(
                     run = outcome.get("run")
                     if getattr(run, "mode", None):  # named by this answer's work note in later follow-ups
                         yield emit("mode", mode=run.mode)
+                    if getattr(run, "places", None):  # backs a follow-up's site facts about them (AID-129)
+                        yield emit("places", places=run.places)
                     check = None
                     if _makes_claims(run, asked):
                         yield _sse({"type": "thinking", "label": "Checking the claims"})
-                        # The pin's data and that of the places the agent looked up (AID-129) back site facts
-                        known_places = "\n\n".join(filter(None, [place, *(getattr(run, "places", None) or [])]))
+                        # The pin's data and that of the places looked up, in this answer or an earlier one of the
+                        # chat (AID-129), back site facts
+                        looked_up = dict.fromkeys([*(getattr(run, "places", None) or []), *earlier_places])
+                        known_places = "\n\n".join(filter(None, [place, *looked_up]))
                         check = _check_claims(run, known_places or None)
                         if check["status"] == "failed":  # kept with what a retry needs (#139)
                             check = _failed_check(run, known_places or None, assistant_id)
@@ -902,8 +908,8 @@ def chat_stream(
             for chunk in answer:
                 if stop.is_set():
                     break
-                events.put(chunk)
                 if not chunk.startswith("data: "):
+                    events.put(chunk)
                     continue
                 event = json.loads(chunk[len("data: "):])
                 kind = event.get("type")
@@ -918,10 +924,13 @@ def chat_stream(
                     content = content or f"Error: {event.get('message')}"
                 elif kind == "done":
                     status = "done"
+                # Saved before it is relayed: a question sent during a long step (the claim check, #137) reads the
+                # whole answer and its trace
                 starts_a_long_step = kind == "thinking"
                 if starts_a_long_step or time.monotonic() - last_save > 2:
                     save()
                     last_save = time.monotonic()
+                events.put(chunk)
                 if stop.is_set():
                     break
             if stop.is_set() and status == "streaming":
@@ -969,21 +978,26 @@ def chat_stream(
     )
 
 
-def _agent_history(session_id: str, before_id: int, db: Session) -> tuple[list[dict], list[str]]:
+def _agent_history(session_id: str, before_id: int, db: Session) -> tuple[list[dict], list[str], list[str]]:
     """The agent's history for a question (AID-125): the chat's last 6 messages before it, as saved, each earlier
-    answer followed by its work note (agentic.service.work_note), and the chunk ids those notes name."""
+    answer followed by its work note (agentic.service.work_note); the chunk ids those notes name; and the data of the
+    places those answers looked up (AID-129). An answer that failed is left out."""
     from agentic.service import work_note
 
     messages = db.query(models.ChatMessage).filter(
         models.ChatMessage.session_id == session_id, models.ChatMessage.id < before_id,
         models.ChatMessage.role.in_(("user", "assistant")), models.ChatMessage.content != "",
+        or_(models.ChatMessage.status.is_(None), models.ChatMessage.status != "error"),
     ).order_by(models.ChatMessage.created_at.desc(), models.ChatMessage.id.desc()).limit(6).all()
-    history, known = [], []
+    history, known, places = [], [], []
     for message in reversed(messages):
         note, ids = work_note(message.trace) if message.role == "assistant" else ("", [])
         history.append({"role": message.role, "content": f"{message.content}\n\n{note}" if note else message.content})
         known += [chunk_id for chunk_id in ids if chunk_id not in known]
-    return history, known
+        for event in (message.trace or []) if message.role == "assistant" else []:
+            if event.get("stage") == "places":
+                places += [text for text in (event.get("data") or {}).get("places") or [] if text not in places]
+    return history, known, places
 
 
 def _replace_last_answer(session_id: str, question: schemas.ChatMessage, db: Session) -> models.ChatMessage:
