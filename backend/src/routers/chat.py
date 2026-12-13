@@ -978,32 +978,40 @@ def chat_stream(
     )
 
 
-# The earlier messages the agent gets with a question. At 6, "which source did you use earlier" was answered "I gave
-# no such rule" and "summarise the whole chat" covered its last three questions (live run, 2026-12-13); 12 adds ~4k
-# tokens to each model turn
-HISTORY_MESSAGES = 12
+# The earlier messages the agent gets with a question, newest first while they fit: ~10k tokens (4 characters each),
+# work notes included. At 6 messages, "which source did you use earlier" was answered "I gave no such rule" and
+# "summarise the whole chat" covered its last three questions (live run, 2026-12-13). The history goes with each model
+# turn, so a full budget adds ~10k input tokens to each
+HISTORY_CHARS = 40_000
 OLDER_MESSAGES = ("[Earlier messages of this chat are not shown here. When the user refers to something that is not in "
                   "the messages below, say that you cannot see that part of the conversation, never that it was not "
                   "said.]")
 
 
 def _agent_history(session_id: str, before_id: int, db: Session) -> tuple[list[dict], list[str], list[str]]:
-    """The agent's history for a question (AID-125): the chat's last HISTORY_MESSAGES messages before it, as saved,
-    each earlier answer followed by its work note (agentic.service.work_note), after OLDER_MESSAGES when the chat has
-    more; the chunk ids those notes name; and the data of the places those answers looked up (AID-129). An answer that
-    failed is left out."""
+    """The agent's history for a question (AID-125): the chat's messages before it, as saved, the newest ones that fit
+    in HISTORY_CHARS (the latest always), each earlier answer followed by its work note (agentic.service.work_note),
+    after OLDER_MESSAGES when older ones are left out; the chunk ids those notes name; and the data of the places
+    those answers looked up (AID-129). An answer that failed is left out."""
     from agentic.service import work_note
 
-    messages = db.query(models.ChatMessage).filter(
+    newest = db.query(models.ChatMessage).filter(
         models.ChatMessage.session_id == session_id, models.ChatMessage.id < before_id,
         models.ChatMessage.role.in_(("user", "assistant")), models.ChatMessage.content != "",
         or_(models.ChatMessage.status.is_(None), models.ChatMessage.status != "error"),
-    ).order_by(models.ChatMessage.created_at.desc(), models.ChatMessage.id.desc()).limit(HISTORY_MESSAGES + 1).all()
-    older, messages = len(messages) > HISTORY_MESSAGES, messages[:HISTORY_MESSAGES]
-    history, known, places = ([{"role": "user", "content": OLDER_MESSAGES}] if older else []), [], []
-    for message in reversed(messages):
+    ).order_by(models.ChatMessage.created_at.desc(), models.ChatMessage.id.desc()).yield_per(10)
+    taken, used, older = [], 0, False
+    for message in newest:  # read a few rows at a time: a long chat's older traces are never loaded
         note, ids = work_note(message.trace) if message.role == "assistant" else ("", [])
-        history.append({"role": message.role, "content": f"{message.content}\n\n{note}" if note else message.content})
+        content = f"{message.content}\n\n{note}" if note else message.content
+        if taken and used + len(content) > HISTORY_CHARS:
+            older = True
+            break
+        taken.append((message, content, ids))
+        used += len(content)
+    history, known, places = ([{"role": "user", "content": OLDER_MESSAGES}] if older else []), [], []
+    for message, content, ids in reversed(taken):
+        history.append({"role": message.role, "content": content})
         known += [chunk_id for chunk_id in ids if chunk_id not in known]
         for event in (message.trace or []) if message.role == "assistant" else []:
             if event.get("stage") == "places":

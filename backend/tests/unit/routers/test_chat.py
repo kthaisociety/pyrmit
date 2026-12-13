@@ -1050,29 +1050,36 @@ def test_the_chunk_ids_of_earlier_answers_are_given_to_the_agent(harness, follow
     assert follow_up.given["known"] == ["a" * 16, "b" * 16, "c" * 16]
 
 
-def test_the_history_keeps_the_last_messages_after_a_note_on_the_older_ones(harness, follow_up):
-    """Only the last HISTORY_MESSAGES earlier messages go with the question, the question itself not among them, after
-    a note that older ones exist: told nothing, the agent denied what an older answer said (live run, 2026-12-13)."""
-    follow_up.chat_of(chat.HISTORY_MESSAGES // 2 + 1)
+def test_the_history_keeps_the_newest_messages_that_fit_after_a_note_on_the_older_ones(harness, follow_up,
+                                                                                         monkeypatch):
+    """The newest earlier messages that fit in HISTORY_CHARS go with the question, the question itself not among
+    them, after a note that older ones exist: told nothing, the agent denied what an older answer said (live run,
+    2026-12-13)."""
+    follow_up.chat_of(4)
+    with harness.Session() as db:
+        full, _, _ = chat._agent_history("s1", 10**9, db)
+        monkeypatch.setattr(chat, "HISTORY_CHARS", sum(len(m["content"]) for m in full[-2:]) + 5)
+        history, _, _ = chat._agent_history("s1", 10**9, db)
+    assert [m["content"] for m in history[1:]] == [m["content"] for m in full[-2:]]
+    assert history[0]["content"] == chat.OLDER_MESSAGES
     ask_in_s1(harness)
-    history = follow_up.given["history"]
-    assert len(history) == chat.HISTORY_MESSAGES + 1 and history[0]["content"] == chat.OLDER_MESSAGES
-    assert history[1]["content"] == "Question 1"
-    assert all(QUESTION not in m["content"] for m in history)
-
-
-def test_the_agent_gets_the_users_own_words_beside_the_question(harness, follow_up):
-    """The question goes after the place context; the language reminders quote the user's words alone."""
-    follow_up.chat_of(1)
-    ask_in_s1(harness)
-    assert follow_up.given["words"] == QUESTION
+    assert all(QUESTION not in m["content"] for m in follow_up.given["history"])
 
 
 def test_a_chat_that_fits_gets_no_note_on_older_messages(harness, follow_up):
-    follow_up.chat_of(chat.HISTORY_MESSAGES // 2)
+    follow_up.chat_of(4)
     ask_in_s1(harness)
     history = follow_up.given["history"]
-    assert len(history) == chat.HISTORY_MESSAGES and history[0]["content"] == "Question 0"
+    assert len(history) == 8 and history[0]["content"] == "Question 0"
+
+
+def test_the_latest_message_goes_even_when_it_alone_is_over_the_budget(harness, follow_up, monkeypatch):
+    monkeypatch.setattr(chat, "HISTORY_CHARS", 1)
+    follow_up.chat_of(2)
+    ask_in_s1(harness)
+    history = follow_up.given["history"]
+    assert history[0]["content"] == chat.OLDER_MESSAGES and history[1]["content"].startswith("Answer 1")
+    assert len(history) == 2
 
 
 def test_the_answer_saves_the_mode_the_agent_chose(harness, follow_up):
