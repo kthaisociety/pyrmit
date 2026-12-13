@@ -82,12 +82,12 @@ def test_asking_for_the_place_is_right_only_when_the_condition_expects_it():
     grade = {"points": [2, 1], "asks": True, "unsupported": 1, "wrong_place": 0}
     assert scores({"condition": "vague"}, grade)["asks_ok"] is True
     assert scores({"condition": "pin"}, grade) == {"points": 0.75, "asks_ok": False, "unsupported": 1, "wrong_place": 0}
-    assert scores({"condition": "address"}, grade)["asks_ok"] is True  # a named address without a pin: ask for the pin
+    assert scores({"condition": "address"}, grade)["asks_ok"] is False  # a named address is looked up (AID-129)
 
 
 def fake_grade(case, condition, typed, answer, place_text, sources, cases_by_id, model):
     wanted = len(case["key_points"]) if condition in ("pin", "address") else 0
-    return {"points": [2] * wanted, "unsupported": 0, "wrong_place": 0, "asks": condition in ("vague", "conflict"),
+    return {"points": [2] * wanted, "unsupported": 0, "wrong_place": 0, "asks": condition == "vague",
             "comment": "", "cost": 0.001, "model": model}
 
 
@@ -184,10 +184,23 @@ def test_the_pinned_general_condition_sends_the_place_before_the_question():
     assert sent == f"{place}\n\n{GENERAL['question_general']}"
 
 
-def test_an_address_the_answer_asks_to_pin_has_no_points_to_grade():
-    """Asking for the pin is the right answer to a named address, so its key points do not count against it."""
+def test_an_address_the_answer_asks_about_keeps_its_points_to_grade():
+    """A named address is looked up and answered (AID-129): an answer that asks instead is graded on its points."""
     asked = scores({"condition": "address"}, {"points": [0], "asks": True, "unsupported": 0, "wrong_place": 0})
-    assert asked["points"] is None
+    assert asked["points"] == 0.0
+
+
+def test_asking_in_the_conflict_condition_is_wrong():
+    """A question naming another place than the pin is answered for the named place, not asked about."""
+    grade = {"points": [], "asks": True, "unsupported": 0, "wrong_place": 0}
+    assert scores({"condition": "conflict"}, grade)["asks_ok"] is False
+
+
+def test_the_conflict_judge_expects_an_answer_for_the_named_place():
+    from place.bench_answers import _judge_input
+
+    text = _judge_input(CASES[0], "conflict", "typed", "answer", None, "", BY_ID)
+    assert "answer for the place the question names" in text
 
 
 def test_an_address_answered_without_asking_keeps_its_points():

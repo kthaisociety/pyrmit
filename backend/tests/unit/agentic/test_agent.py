@@ -351,3 +351,39 @@ def test_the_pin_guide_reads_the_plan_in_the_first_turn_with_the_other_calls():
 def test_the_pin_guide_skips_a_plan_an_earlier_answer_read():
     """A plan an earlier answer's work note shows as read is not read again."""
     assert "work note" in flat(agent.PIN_GUIDE)
+
+
+# --- AID-129: a place the question names ------------------------------------------------------------------------------
+
+class LookUpClient:
+    """A fake model: looks up a named place, then says it is ready."""
+
+    def __init__(self):
+        self.turns = [[FakeCall(name="look_up_place", arguments=json.dumps({"query": "Kungsgatan 47"}), call_id="1")],
+                      [FakeCall(name="answer_ready", arguments=json.dumps({"mode": "explain"}), call_id="2")]]
+        self.responses = SimpleNamespace(create=self.create)
+
+    def create(self, input, stream=False, tools=None, **kwargs):
+        usage = SimpleNamespace(input_tokens=1, output_tokens=1, output_tokens_details=None, cost=0)
+        if stream:
+            return iter([SimpleNamespace(type="response.output_text.delta", delta="Answer."),
+                         SimpleNamespace(type="response.completed", response=SimpleNamespace(usage=usage))])
+        return SimpleNamespace(output=self.turns.pop(0), output_text="", usage=usage)
+
+
+def test_the_data_of_a_place_looked_up_is_kept_with_the_run(monkeypatch):
+    """What look_up_place found goes with the run, for the claim check to count as a source."""
+    from agentic.tools import ToolResult
+
+    tools = CorpusTools.__new__(CorpusTools)
+    tools.corpus = _MemoryCorpus([])
+    monkeypatch.setattr(CorpusTools, "look_up_place", lambda self, query: ToolResult("PLACE DATA", place="PLACE DATA"),
+                        raising=False)
+    monkeypatch.setattr(agent, "get_openai_client", lambda: LookUpClient())
+    run = agent.run_agent("Vad gäller på Kungsgatan 47?", tools, model="test/model")
+    assert run.places == ["PLACE DATA"]
+
+
+def test_the_pin_guide_looks_up_a_named_place_before_asking():
+    """Without a pin, a question naming an address or property gets look_up_place, not a request for a pin."""
+    assert "look_up_place" in flat(agent.PIN_GUIDE)

@@ -1058,3 +1058,21 @@ def test_the_answer_saves_the_mode_the_agent_chose(harness, follow_up):
     ask(harness)
     trace = saved_answer(harness).trace
     assert {"stage": "mode", "data": {"mode": "explain"}} in trace
+
+
+# --- AID-129: the data of a place the agent looked up counts as a source ---------------------------------------------
+
+def test_the_claim_check_counts_the_data_of_a_place_the_agent_looked_up(harness, monkeypatch):
+    checked = []
+
+    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None, known=()):
+        yield sse({"type": "response.output_text.delta", "delta": "An answer."})
+        return {"answer": "An answer.", "law_rows": [], "local_rows": [], "sources": [], "citations": [],
+                "questions": [], "run": AgentRun(answer="An answer.", mode="explain", places=["KUNGSGATAN DATA"])}
+
+    monkeypatch.setattr(agentic.service, "stream_agent", fake_stream_agent)
+    monkeypatch.setattr(chat, "_check_claims",
+                        lambda run, place: checked.append(place) or {"status": "checked", "claims": []})
+    ask(harness)
+    saved_answer(harness)
+    assert checked and "KUNGSGATAN DATA" in checked[0]

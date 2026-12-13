@@ -1028,3 +1028,52 @@ def test_a_label_not_on_one_page_of_several_attaches_no_page(map_tools):
     """In a document of several pages the searched page may be the wrong one: nothing is attached, the text says so."""
     result = map_tools.view_map_area(PLAN, "5:125")
     assert result.error == "not_found" and result.image_png is None
+
+
+# --- AID-129: look_up_place, a place the question names --------------------------------------------------------------
+
+def _match(label, kommun, lat=59.85, lon=17.64):
+    return {"label": label, "lat": lat, "lon": lon, "kind": "address", "kommun": kommun, "in_pilot": True}
+
+
+@pytest.fixture
+def place_tools(tools, profile_of):
+    """The tools with a place search answering from `tools.matches` and the fake Kungsängen 7:8 as every profile."""
+    tools.matches = [_match("Kungsgatan 47A, Uppsala", "Uppsala kommun"),
+                     _match("Kungsgatan 47B, Uppsala", "Uppsala kommun")]
+    tools.find_places = lambda query: tools.matches
+    tools.place_profile = profile_of
+    return tools
+
+
+def test_look_up_place_gives_the_named_places_data(place_tools):
+    """One place found: its property, plans and permits, as a pin would give them, introduced by the query."""
+    result = place_tools.look_up_place("Kungsgatan 47")
+    assert result.error == "" and "Kungsängen 7:8" in result.text and "Kungsgatan 47" in result.text
+
+
+def test_look_up_place_returns_the_place_data_as_a_source(place_tools):
+    """The place data counts as a source for the claim check, as a pin's does."""
+    result = place_tools.look_up_place("Kungsgatan 47")
+    assert result.place == result.text
+
+
+def test_look_up_place_lists_places_in_several_kommuner_to_ask_about(place_tools):
+    """Matches in more than one kommun: no profile, the places listed and the agent told to ask which one."""
+    place_tools.matches = [_match("Storgatan 1, Uppsala", "Uppsala kommun"), _match("Storgatan 1, Knivsta", "Knivsta kommun")]
+    result = place_tools.look_up_place("Storgatan 1")
+    assert "Storgatan 1, Knivsta" in result.text and "ask_user" in result.text and result.place is None
+
+
+def test_look_up_place_without_a_match_says_how_to_go_on(place_tools):
+    place_tools.matches = []
+    result = place_tools.look_up_place("Ingenstansvägen 9")
+    assert result.error == "not_found" and "offer_pin" in result.text
+
+
+def test_look_up_place_when_the_search_is_down_says_so(place_tools):
+    def down(query):
+        raise RuntimeError("Nominatim is down")
+    place_tools.find_places = down
+    result = place_tools.look_up_place("Kungsgatan 47")
+    assert result.error == "no_data" and "offer_pin" in result.text
