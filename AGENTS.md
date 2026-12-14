@@ -350,7 +350,7 @@ Frontend (`frontend/.env`):
   "Worked for N s" and the number of tool calls, that opens the steps. An answer reopened from the history has no
   measured time and says "Steps"
 - `frontend/components/StartScreen.tsx` -- a new chat before its first question: the frog, the headline and four
-  suggested questions, each asked when clicked (hidden in a window under 620 px high); it keeps the room (`slotRef`) the chat lifts its message box into
+  suggested questions about Uppsala and Swedish law, each asked when clicked; one comes with a place (Fjärdingen, an 1880 town plan in the riksintresse Uppsala stad), which the chat pins, shows on the map and sends as the question's place (`Chat.askSuggestion`, #162) (hidden in a window under 620 px high); it keeps the room (`slotRef`) the chat lifts its message box into
 - `frontend/components/PipelineTrace.tsx` -- "Inspect pipeline" panel rendering `pipeline` events (live or from saved `trace`): a totals line (time, tokens, cost) then one collapsible step per stage (Understand, Retrieve, Agents, Verdict, Answer) with a one-line summary, and the stage's API calls nested inside (assigned by call kind/name in `stepOf`). An expanded `view_map_area` / `view_pdf_page` tool call shows the image the agent looked at: traces store no images (tool records carry `tool` + `image`), `ToolImage` re-renders them from the call's arguments via `/api/docs/tool-image` (older traces: tool taken from the call name)
 - `frontend/components/DatabaseBrowser.tsx` -- Database view of the agent's corpus only (store `local` in the API;
   the "pgvector tables" toggle and every Neon mention went in #114, the legacy routes stay): its name and detail from
