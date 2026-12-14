@@ -98,7 +98,7 @@ export default function ApiKeySettings() {
   const showForm = status?.enabled && (!status.has_key || editing);
 
   return (
-    <section className="ui-rise space-y-2.5">
+    <section className="space-y-2.5">
       <h2 className={HEADING}>{t('settings.apiKey.heading')}</h2>
       <div className="ui-card space-y-3 p-4">
         <p className={HINT}>{t('settings.apiKey.hint')}</p>

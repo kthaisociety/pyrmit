@@ -78,7 +78,7 @@ export default function UserRoleSettings({ currentUserId }: { currentUserId: str
   };
 
   return (
-    <section className="ui-rise space-y-2.5">
+    <section className="space-y-2.5">
       <h2 className="font-display text-[15px] font-semibold tracking-[-0.01em]">{t('settings.roles.heading')}</h2>
       <p className="text-[13px] text-[var(--ink2)]">{t('settings.roles.hint')}</p>
       <div className="ui-card overflow-hidden">

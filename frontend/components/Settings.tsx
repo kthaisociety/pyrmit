@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type CSSProperties } from 'react';
+import { useState } from 'react';
 import { ArrowLeft, LogOut, Trash2, Check, X } from 'lucide-react';
 import { authFetch } from '@/lib/auth';
 import { useLanguage } from '@/lib/i18n';
@@ -21,9 +21,6 @@ const FIELD = 'ui-field h-10 rounded-[11px] px-3 text-sm';
 const PRIMARY = 'ui-primary flex h-10 shrink-0 items-center gap-1.5 rounded-[11px] px-4 text-[13px] font-medium';
 const PILL = 'ui-pill inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-[11px] px-3 text-[13px] font-medium';
 const DANGER_PILL = 'text-danger hover:border-[var(--danger)] hover:bg-danger-tint';
-
-// A section's place in the rise-in of the page (ui-rise: --i staggers it)
-const rise = (index: number) => ({ '--i': index }) as CSSProperties;
 
 interface SettingsProps {
   user: User;
@@ -131,12 +128,12 @@ export default function Settings({ user, onBack, onLogout, logoutLoading, logout
                 className="ui-icon-button -ml-1.5 grid size-8 place-items-center rounded-[10px]">
           <ArrowLeft size={18} />
         </button>
-        <h1 className="ui-rise mb-8 mt-3 font-display text-[30px] font-bold leading-tight tracking-[-0.02em]" style={rise(0)}>
+        <h1 className="mb-8 mt-3 font-display text-[30px] font-bold leading-tight tracking-[-0.02em]">
           {t('settings.title')}
         </h1>
 
         <div className="space-y-8">
-          <section className="ui-rise space-y-2.5" style={rise(1)}>
+          <section className="space-y-2.5">
             <h2 className={HEADING}>{t('settings.language')}</h2>
             <div className="ui-card flex items-center justify-between gap-3 px-4 py-3.5">
               <span className="text-sm">{t('language.switch')}</span>
@@ -144,7 +141,7 @@ export default function Settings({ user, onBack, onLogout, logoutLoading, logout
             </div>
           </section>
 
-          <section className="ui-rise space-y-2.5" style={rise(2)}>
+          <section className="space-y-2.5">
             <h2 className={HEADING}>{t('settings.account')}</h2>
             <div className="ui-card flex items-center gap-3.5 px-4 py-4">
               <span className="grid size-12 shrink-0 place-items-center rounded-full bg-brand-tint font-display text-lg font-semibold text-brand-ink">
@@ -160,7 +157,7 @@ export default function Settings({ user, onBack, onLogout, logoutLoading, logout
             </div>
           </section>
 
-          <section className="ui-rise space-y-2.5" style={rise(3)}>
+          <section className="space-y-2.5">
             <h2 className={HEADING}>{t('settings.displayName')}</h2>
             <form onSubmit={handleUpdateName} className="ui-card space-y-2 p-4">
               <div className="flex gap-2">
@@ -189,7 +186,7 @@ export default function Settings({ user, onBack, onLogout, logoutLoading, logout
             </form>
           </section>
 
-          <section className="ui-rise space-y-2.5" style={rise(4)}>
+          <section className="space-y-2.5">
             <h2 className={HEADING}>{t('settings.changePasswordHeading')}</h2>
             <form onSubmit={handleChangePassword} className="ui-card space-y-3 p-4">
               <label className="block">
@@ -230,18 +227,11 @@ export default function Settings({ user, onBack, onLogout, logoutLoading, logout
             </form>
           </section>
 
-          {/* The two sections below rise in their turn: --i is inherited by their own ui-rise */}
-          <div style={rise(5)}>
-            <ApiKeySettings />
-          </div>
+          <ApiKeySettings />
 
-          {isOwner(user) && (
-            <div style={rise(6)}>
-              <UserRoleSettings currentUserId={user.id} />
-            </div>
-          )}
+          {isOwner(user) && <UserRoleSettings currentUserId={user.id} />}
 
-          <section className="ui-rise space-y-2.5" style={rise(7)}>
+          <section className="space-y-2.5">
             <h2 className={`${HEADING} text-danger`}>{t('settings.dangerZone')}</h2>
             <div className="ui-card divide-y divide-[var(--line)] overflow-hidden">
               <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
