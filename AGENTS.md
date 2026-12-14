@@ -172,7 +172,7 @@ Note: `docker-compose.yml` still defines a local `db` pgvector container (seeded
 | `accounts`         | id, user_id (FK), provider_id, password (hash)                           |
 | `sessions`         | id (= JWT `sid`), user_id (FK), expires_at; token unused (ADR-0001)      |
 | `user_api_keys`    | user_id (FK) + provider (`openrouter`), encrypted_key (Fernet, API_KEY_ENCRYPTION_KEY), last4 (#108) |
-| `chat_sessions`    | id, user_id (FK), title, updated_at                                      |
+| `chat_sessions`    | id, user_id (FK), title (the first question's start, then a summary after the first answer, AID-122), updated_at |
 | `corpus_versions`  | action (replace / rollback / download), status (running / done / failed), user_id, user_email, file_name, model, chunks, kommuner, built, progress (JSONB), detail, started_at, finished_at: the corpus history, and a replace's job state (#114) |
 | `chat_messages`    | id, session_id (FK), role, content, trace (JSONB, pipeline events), status (streaming / done / error, assistant only), created_at |
 | `document_chunks`  | id, document_id, document_name, chunk_index, content, embedding (3072)  |
@@ -252,6 +252,7 @@ Backend (`backend/.env`), names as read by the code:
 - `LOCAL_RAG_STORE` (disk | neon | memory, PCR-0005), `CORPUS_DATABASE_URL` (the hosted corpus, Neon branch `demo`), `CORPUS_DATA_DIR` (corpus folder relative to `backend/`, default `data`)
 - `CORPUS_UPLOAD_DIR` (the uploads volume of the Corpus panel, default `data/uploads/corpus`), `CORPUS_UPLOAD_PART_MB` (default 50), `CORPUS_DB_DISK_GB` (the corpus database's disk, default 40: a restore checks its free space against it, Postgres can't tell) -- `corpus_admin.py`, #114
 - `CHAT_MODE` (rag | agent) + `AGENT_MODEL`, `AGENT_EFFORT` (final answer, medium), `AGENT_EXPLORE_EFFORT` (tool turns, medium), `AGENT_MAX_STEPS` (10)
+- `TITLE_MODEL` (default `xiaomi/mimo-v2.6-flash`, through the chat provider) -- names a new chat after its first answer with a title of 3-5 words in the question's language (`chat.summary_title`, AID-122)
 - `DECISION_MODEL` (default `typesafe/jev-1.14`, through OpenRouter's System One endpoint with `OPENROUTER_API_KEY` / `OPENROUTER_KEY`), `CLAIM_CHECK_TIMEOUT_S` (20) -- the live claim check of agent answers (`agentic/claim_check.py`)
 - `PDF_CACHE_DIR` (default `data/cache/pdf`) -- crawled PDFs downloaded from their URL when the crawl folder lacks them
 - `HF_HUB_DISABLE_XET=1` -- Hugging Face downloads can hang on Windows without it
@@ -335,7 +336,7 @@ Frontend (`frontend/.env`):
 - `frontend/components/QuestionCard.tsx` -- The agent's question card (`QuestionCard`, `getQuestionCard`), see Agentic RAG
 - `frontend/components/Chat.tsx` -- Message list, SSE stream consumption, session history fetch; a new chat is announced
   to the sidebar on the `session_id` event and a question taken in an existing chat through `onAsked` (the page then
-  refreshes the history, where the chat now belongs under today); opening another chat aborts the local stream only, and history
+  refreshes the history, where the chat now belongs under today), and its summary title through `onTitled` (the `title` event, the history refreshed again); opening another chat aborts the local stream only, and history
   messages with status "streaming" are re-fetched every 2 s until done. An answer (`Answer`) is its work log, its
   text, and under it two pills, "Sources" and "Inspect pipeline", one open at a time. The message box (a text box that grows to about eight lines, Enter sends, Shift+Enter breaks the line) sits mid-page
   on the start screen and glides to the bottom at the first question (`--lift`); the start screen has no entrance animation. One source panel for the whole chat (`source`
@@ -472,8 +473,9 @@ The frontend uses `POST /api/chat/stream` (SSE); `POST /api/chat` runs the same 
 3. A model call rewrites the latest message as a standalone English query (location, units and project type from the last 5 messages) and decides the answer language on a first `LANG: sv|en` line (`answer_language.split_language`, ADR-0011).
 4. `parse_query` extracts location, units and project type by regex.
 5. Location or units missing: general RAG, the query embedded once, the top `RAG_TOP_K` law and document chunks, an answer in markdown in the question's language, given the question as the user wrote it, quoting Swedish verbatim (PCR-0006), and a Sources list. Both present: `Orchestrator.analyze` runs LawAgent and DocumentAgent in parallel and applies fixed rules for the verdict; its texts and `format_response` follow the decided language.
-6. SSE events: `session_id`, `thinking`, `tool_call` / `tool_result`, `pipeline`, `response.output_text.delta`, `response.completed`, `done` (or `error`). `relay()` sends a `: keep-alive` comment after 10 s idle (`SSE_HEARTBEAT_S`), since the Next.js dev proxy drops a stream idle for 30 s; the frontend aborts after 45 s without bytes (`STREAM_STALL_MS`) and reloads the session.
+6. SSE events: `session_id`, `thinking`, `tool_call` / `tool_result`, `pipeline`, `response.output_text.delta`, `response.completed`, `done` (or `error`), then for a new chat's first answer `title`. `relay()` sends a `: keep-alive` comment after 10 s idle (`SSE_HEARTBEAT_S`), since the Next.js dev proxy drops a stream idle for 30 s; the frontend aborts after 45 s without bytes (`STREAM_STALL_MS`) and reloads the session.
 7. The worker updates the assistant message from the events: partial content every 2 s, then the final content, its `trace` (every pipeline event) and status `done` (or `error`).
+8. A new chat is first named after the start of its first question (`chat.first_title`). After its first answer ends `done`, the worker asks a small model (`TITLE_MODEL`, at most `TITLE_TIMEOUT_S` = 10 s) for a title of 3-5 words in the question's language, saves it only if the chat still has its first title (a chat the user renamed keeps its name) and sends it as the `title` event before the stream ends; a call that fails or answers nothing keeps the first title (`chat._name_chat`, AID-122). Only the streamed chat is named, not `POST /api/chat`.
 
 `pipeline` events (`{type: "pipeline", stage, data}`) feed the inspector: `translation`, `intent`, `retrieval` (matched chunks with source, distance, content), `agent_output`, `verdict`, and `call` (one per model, embedding or search call: model, prompts, output, token usage incl. reasoning tokens and the OpenRouter cost, duration), captured by a `CallRecorder` passed to the agents. They are saved in `chat_messages.trace` (~20-60 KB per answer), so a reopened conversation keeps its inspector and sources.
 
