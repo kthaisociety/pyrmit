@@ -15,6 +15,11 @@ export interface ApiKeyStatus {
 
 const ENDPOINT = '/api/auth/api-key';
 
+// The settings page's look, as in Settings.tsx (HEADING, HINT, PILL repeated from there)
+const HEADING = 'font-display text-[15px] font-semibold tracking-[-0.01em]';
+const HINT = 'text-[13px] text-[var(--ink2)]';
+const PILL = 'ui-pill inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-[11px] px-3 text-[13px] font-medium';
+
 async function errorDetail(res: Response, fallback: string): Promise<string> {
   try {
     const data = await res.json();
@@ -93,94 +98,78 @@ export default function ApiKeySettings() {
   const showForm = status?.enabled && (!status.has_key || editing);
 
   return (
-    <section className="space-y-1.5">
-      <h2 className="px-1 text-[13px] font-semibold text-zinc-500 dark:text-zinc-400">
-        {t('settings.apiKey.heading')}
-      </h2>
-      <div className="rounded-xl bg-white shadow-sm ring-1 ring-black/5 dark:bg-zinc-800 dark:ring-white/10 p-3 space-y-3">
-      <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('settings.apiKey.hint')}</p>
+    <section className="ui-rise space-y-2.5">
+      <h2 className={HEADING}>{t('settings.apiKey.heading')}</h2>
+      <div className="ui-card space-y-3 p-4">
+        <p className={HINT}>{t('settings.apiKey.hint')}</p>
 
-      {loadError ? (
-        <p role="alert" className="text-red-500 text-sm">{loadError}</p>
-      ) : !status ? (
-        <p className="text-sm text-zinc-500">{t('settings.apiKey.loading')}</p>
-      ) : !status.enabled ? (
-        <p className="text-sm p-3 bg-zinc-50 dark:bg-zinc-700/40 rounded-lg">{t('settings.apiKey.off')}</p>
-      ) : (
-        <div className="space-y-3">
-          <div className="flex items-center justify-between gap-3 p-3 bg-zinc-50 dark:bg-zinc-700/40 rounded-lg">
-            <span className="flex items-center gap-2 text-sm">
-              <KeyRound size={14} className="text-zinc-500" />
-              {status.has_key && status.last4
-                ? fill(t('settings.apiKey.set'), { last4: status.last4 })
-                : t('settings.apiKey.shared')}
-              {saved && <Check size={14} className="text-green-600" aria-hidden />}
-            </span>
-            {status.has_key && !editing && (
-              <span className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setEditing(true)}
-                  disabled={busy}
-                  className="px-3 py-1.5 border border-zinc-300 dark:border-zinc-700 text-xs font-medium rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors disabled:opacity-50"
-                >
-                  {t('settings.apiKey.replace')}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleRemove}
-                  disabled={busy}
-                  className="px-3 py-1.5 border border-red-300 dark:border-red-800 text-red-600 dark:text-red-400 text-xs font-medium rounded-lg hover:bg-red-50 dark:hover:bg-red-950 transition-colors disabled:opacity-50"
-                >
-                  <span className="flex items-center gap-1.5">
-                    <Trash2 size={12} />
-                    {t('settings.apiKey.remove')}
-                  </span>
-                </button>
+        {loadError ? (
+          <p role="alert" className="text-sm text-danger">{loadError}</p>
+        ) : !status ? (
+          <p className="text-sm text-[var(--ink3)]">{t('settings.apiKey.loading')}</p>
+        ) : !status.enabled ? (
+          <p className="rounded-xl bg-[var(--mist)] p-3 text-sm">{t('settings.apiKey.off')}</p>
+        ) : (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[var(--mist)] px-3 py-2.5">
+              <span className="flex items-center gap-2 text-sm">
+                <KeyRound size={14} className="text-[var(--ink3)]" />
+                {status.has_key && status.last4
+                  ? fill(t('settings.apiKey.set'), { last4: status.last4 })
+                  : t('settings.apiKey.shared')}
+                {saved && <Check size={14} className="text-ok" aria-hidden />}
               </span>
-            )}
-          </div>
-
-          {showForm && (
-            <form onSubmit={handleSave} className="space-y-3">
-              <label className="block">
-                <span className="block text-sm text-zinc-600 dark:text-zinc-400 mb-1">{t('settings.apiKey.label')}</span>
-                <input
-                  type="password"
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  placeholder={t('settings.apiKey.placeholder')}
-                  className="w-full px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 focus:ring-2 focus:ring-blue-500 outline-none text-sm font-mono"
-                />
-              </label>
-              <div className="flex items-center gap-2">
-                <button
-                  type="submit"
-                  disabled={busy || !draft.trim()}
-                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {t('settings.apiKey.save')}
-                </button>
-                {editing && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditing(false);
-                      setDraft('');
-                    }}
-                    className="px-4 py-2 text-sm text-zinc-600 dark:text-zinc-400 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800"
-                  >
-                    {t('settings.apiKey.cancel')}
+              {status.has_key && !editing && (
+                <span className="flex items-center gap-1.5">
+                  <button type="button" onClick={() => setEditing(true)} disabled={busy} className={`${PILL} disabled:opacity-50`}>
+                    {t('settings.apiKey.replace')}
                   </button>
-                )}
-              </div>
-            </form>
-          )}
-          {error && <p role="alert" className="text-red-500 text-sm">{error}</p>}
-        </div>
-      )}
+                  <button type="button" onClick={handleRemove} disabled={busy}
+                          className={`${PILL} text-danger hover:border-[var(--danger)] hover:bg-danger-tint disabled:opacity-50`}>
+                    <Trash2 size={14} />
+                    {t('settings.apiKey.remove')}
+                  </button>
+                </span>
+              )}
+            </div>
+
+            {showForm && (
+              <form onSubmit={handleSave} className="space-y-3">
+                <label className="block">
+                  <span className="mb-1.5 block text-[13px] text-[var(--ink2)]">{t('settings.apiKey.label')}</span>
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    placeholder={t('settings.apiKey.placeholder')}
+                    className="ui-field h-10 w-full rounded-[11px] px-3 font-mono text-sm"
+                  />
+                </label>
+                <div className="flex items-center gap-2">
+                  <button type="submit" disabled={busy || !draft.trim()}
+                          className="ui-primary h-10 rounded-[11px] px-4 text-[13px] font-medium">
+                    {t('settings.apiKey.save')}
+                  </button>
+                  {editing && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditing(false);
+                        setDraft('');
+                      }}
+                      className={PILL}
+                    >
+                      {t('settings.apiKey.cancel')}
+                    </button>
+                  )}
+                </div>
+              </form>
+            )}
+            {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+          </div>
+        )}
       </div>
     </section>
   );
