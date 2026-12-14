@@ -42,6 +42,7 @@ export const en = {
   'sidebar.settings': 'Settings',
 
   'settings.title': 'Settings',
+  'settings.back': 'Back',
   'settings.account': 'Account',
   'settings.language': 'Language',
   'settings.displayName': 'Display Name',
@@ -336,6 +337,7 @@ export const sv: Record<MessageKey, string> = {
   'sidebar.settings': 'Inställningar',
 
   'settings.title': 'Inställningar',
+  'settings.back': 'Tillbaka',
   'settings.account': 'Konto',
   'settings.language': 'Språk',
   'settings.displayName': 'Visningsnamn',

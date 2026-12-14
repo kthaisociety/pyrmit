@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 import { ArrowLeft, LogOut, Trash2, Check, X } from 'lucide-react';
 import { authFetch } from '@/lib/auth';
 import { useLanguage } from '@/lib/i18n';
@@ -11,12 +11,19 @@ import { isOwner, type CurrentUser } from '@/lib/roles';
 
 type User = CurrentUser;
 
-// The grouped-card look shared by every section of the view (ApiKeySettings and UserRoleSettings repeat CARD and
-// HEADING): a white rounded card on the light grey page (header and page one colour), as in iOS settings and the place card.
-const CARD = 'rounded-xl bg-white shadow-sm ring-1 ring-black/5 dark:bg-zinc-800 dark:ring-white/10';
-const HEADING = 'px-1 text-[13px] font-semibold text-zinc-500 dark:text-zinc-400';
-const INPUT = 'px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 focus:ring-2 focus:ring-blue-500 outline-none text-sm';
-const PRIMARY = 'shrink-0 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2';
+// The app's look (app/globals.css), shared with the chat: each section a ui-card on the white page under a heading in
+// the display font, fields with the message box's focus ring, the brand button for a form's main action and pills
+// for the others. ApiKeySettings and UserRoleSettings repeat HEADING, HINT, FIELD, PRIMARY and PILL.
+const HEADING = 'font-display text-[15px] font-semibold tracking-[-0.01em]';
+const HINT = 'text-[13px] text-[var(--ink2)]';
+const LABEL = 'mb-1.5 block text-[13px] text-[var(--ink2)]';
+const FIELD = 'ui-field h-10 rounded-[11px] px-3 text-sm';
+const PRIMARY = 'ui-primary flex h-10 shrink-0 items-center gap-1.5 rounded-[11px] px-4 text-[13px] font-medium';
+const PILL = 'ui-pill inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-[11px] px-3 text-[13px] font-medium';
+const DANGER_PILL = 'text-danger hover:border-[var(--danger)] hover:bg-danger-tint';
+
+// A section's place in the rise-in of the page (ui-rise: --i staggers it)
+const rise = (index: number) => ({ '--i': index }) as CSSProperties;
 
 interface SettingsProps {
   user: User;
@@ -118,58 +125,50 @@ export default function Settings({ user, onBack, onLogout, logoutLoading, logout
   };
 
   return (
-    <div className="flex flex-col h-full w-full bg-zinc-50 dark:bg-zinc-900">
-      {/* Header */}
-      <div className="px-6 py-3 flex items-center gap-3">
-        <button
-          onClick={onBack}
-          className="p-1.5 rounded-lg hover:bg-zinc-200/70 dark:hover:bg-zinc-800 transition-colors"
-        >
-          <ArrowLeft size={20} />
+    <div className="h-full w-full overflow-y-auto bg-[var(--paper)]">
+      <div className="mx-auto max-w-xl px-5 pb-16 pt-4 sm:px-6">
+        <button onClick={onBack} aria-label={t('settings.back')} title={t('settings.back')}
+                className="ui-icon-button -ml-1.5 grid size-8 place-items-center rounded-[10px]">
+          <ArrowLeft size={18} />
         </button>
-        <h1 className="text-lg font-semibold">{t('settings.title')}</h1>
-      </div>
+        <h1 className="ui-rise mb-8 mt-3 font-display text-[30px] font-bold leading-tight tracking-[-0.02em]" style={rise(0)}>
+          {t('settings.title')}
+        </h1>
 
-      {/* Content: iOS-style grouped cards, a small grey heading above each */}
-      <div className="flex-1 overflow-y-auto">
-        <div className="max-w-lg mx-auto px-4 py-5 space-y-5">
-
-          {/* Language */}
-          <section className="space-y-1.5">
+        <div className="space-y-8">
+          <section className="ui-rise space-y-2.5" style={rise(1)}>
             <h2 className={HEADING}>{t('settings.language')}</h2>
-            <div className={`${CARD} flex items-center justify-between gap-3 px-4 py-3`}>
+            <div className="ui-card flex items-center justify-between gap-3 px-4 py-3.5">
               <span className="text-sm">{t('language.switch')}</span>
               <LanguageSwitch />
             </div>
           </section>
 
-          {/* Account Info */}
-          <section className="space-y-1.5">
+          <section className="ui-rise space-y-2.5" style={rise(2)}>
             <h2 className={HEADING}>{t('settings.account')}</h2>
-            <div className={`${CARD} flex items-center gap-3 px-4 py-3`}>
-              <div className="w-11 h-11 shrink-0 rounded-full bg-blue-100 dark:bg-blue-900 flex items-center justify-center text-blue-600 dark:text-blue-300 font-bold">
+            <div className="ui-card flex items-center gap-3.5 px-4 py-4">
+              <span className="grid size-12 shrink-0 place-items-center rounded-full bg-brand-tint font-display text-lg font-semibold text-brand-ink">
                 {user.name.charAt(0).toUpperCase()}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-medium">{user.name}</p>
+                <p className="truncate text-sm text-[var(--ink2)]">{user.email}</p>
               </div>
-              <div className="min-w-0">
-                <p className="font-medium truncate">{user.name}</p>
-                <p className="text-sm text-zinc-500 dark:text-zinc-400 truncate">{user.email}</p>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                  {t('settings.role')}: {t(ROLE_LABEL[user.role ?? 'user'])}
-                </p>
-              </div>
+              <span className="shrink-0 rounded-full bg-[var(--mist2)] px-2.5 py-1 text-xs font-medium text-[var(--ink2)]">
+                {t('settings.role')}: {t(ROLE_LABEL[user.role ?? 'user'])}
+              </span>
             </div>
           </section>
 
-          {/* Change Name */}
-          <section className="space-y-1.5">
+          <section className="ui-rise space-y-2.5" style={rise(3)}>
             <h2 className={HEADING}>{t('settings.displayName')}</h2>
-            <form onSubmit={handleUpdateName} className={`${CARD} p-3 space-y-2`}>
+            <form onSubmit={handleUpdateName} className="ui-card space-y-2 p-4">
               <div className="flex gap-2">
                 <input
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className={`${INPUT} flex-1 min-w-0`}
+                  className={`${FIELD} min-w-0 flex-1`}
                   minLength={2}
                   maxLength={100}
                 />
@@ -186,39 +185,34 @@ export default function Settings({ user, onBack, onLogout, logoutLoading, logout
                   ) : nameLoading ? t('settings.saving') : t('settings.updateName')}
                 </button>
               </div>
-              {nameError && (
-                <p className="text-red-500 text-sm">{nameError}</p>
-              )}
+              {nameError && <p role="alert" className="text-sm text-danger">{nameError}</p>}
             </form>
           </section>
 
-          {/* Change Password */}
-          <section className="space-y-1.5">
+          <section className="ui-rise space-y-2.5" style={rise(4)}>
             <h2 className={HEADING}>{t('settings.changePasswordHeading')}</h2>
-            <form onSubmit={handleChangePassword} className={`${CARD} p-3 space-y-2`}>
+            <form onSubmit={handleChangePassword} className="ui-card space-y-3 p-4">
               <label className="block">
-                <span className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1">{t('settings.currentPassword')}</span>
+                <span className={LABEL}>{t('settings.currentPassword')}</span>
                 <input
                   type="password"
                   value={currentPassword}
                   onChange={(e) => setCurrentPassword(e.target.value)}
-                  className={`${INPUT} w-full`}
+                  className={`${FIELD} w-full`}
                   minLength={8}
                 />
               </label>
               <label className="block">
-                <span className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1">{t('settings.newPassword')}</span>
+                <span className={LABEL}>{t('settings.newPassword')}</span>
                 <input
                   type="password"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  className={`${INPUT} w-full`}
+                  className={`${FIELD} w-full`}
                   minLength={8}
                 />
               </label>
-              {passwordError && (
-                <p className="text-red-500 text-sm">{passwordError}</p>
-              )}
+              {passwordError && <p role="alert" className="text-sm text-danger">{passwordError}</p>}
               <div className="flex justify-end pt-1">
                 <button
                   type="submit"
@@ -236,73 +230,65 @@ export default function Settings({ user, onBack, onLogout, logoutLoading, logout
             </form>
           </section>
 
-          {/* Own OpenRouter key (issue #108) */}
-          <ApiKeySettings />
+          {/* The two sections below rise in their turn: --i is inherited by their own ui-rise */}
+          <div style={rise(5)}>
+            <ApiKeySettings />
+          </div>
 
-          {isOwner(user) && <UserRoleSettings currentUserId={user.id} />}
+          {isOwner(user) && (
+            <div style={rise(6)}>
+              <UserRoleSettings currentUserId={user.id} />
+            </div>
+          )}
 
-          {/* Danger Zone */}
-          <section className="space-y-1.5">
-            <h2 className="px-1 text-[13px] font-semibold text-red-500">{t('settings.dangerZone')}</h2>
-            <div className="overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-red-200 dark:bg-zinc-800 dark:ring-red-900/70 divide-y divide-zinc-200/70 dark:divide-white/10">
-              {/* Clear All Chats */}
-              <div className="flex items-center justify-between gap-3 px-4 py-3">
-                <div>
+          <section className="ui-rise space-y-2.5" style={rise(7)}>
+            <h2 className={`${HEADING} text-danger`}>{t('settings.dangerZone')}</h2>
+            <div className="ui-card divide-y divide-[var(--line)] overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+                <div className="min-w-0">
                   <p className="text-sm font-medium">{t('settings.clearAllChats')}</p>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('settings.clearAllChatsHint')}</p>
+                  <p className={HINT}>{t('settings.clearAllChatsHint')}</p>
                 </div>
                 {confirmClear ? (
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5">
                     <button
                       onClick={handleClearAllChats}
                       disabled={clearLoading}
-                      className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white text-xs font-medium rounded-lg transition-colors disabled:opacity-50"
+                      className="h-[34px] rounded-[11px] bg-danger px-3 text-[13px] font-medium text-[var(--paper)] transition-opacity hover:opacity-90 disabled:opacity-50"
                     >
                       {clearLoading ? t('settings.clearing') : t('settings.confirm')}
                     </button>
                     <button
                       onClick={() => setConfirmClear(false)}
-                      className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500"
+                      aria-label={t('sidebar.cancel')}
+                      className="ui-icon-button grid size-8 place-items-center rounded-[9px]"
                     >
-                      <X size={14} />
+                      <X size={15} />
                     </button>
                   </div>
                 ) : (
-                  <button
-                    onClick={() => setConfirmClear(true)}
-                    className="shrink-0 px-3 py-1.5 border border-red-300 dark:border-red-800 text-red-600 dark:text-red-400 text-xs font-medium rounded-lg hover:bg-red-50 dark:hover:bg-red-950 transition-colors"
-                  >
-                    <span className="flex items-center gap-1.5">
-                      <Trash2 size={12} />
-                      {t('settings.clearAll')}
-                    </span>
+                  <button onClick={() => setConfirmClear(true)} className={`${PILL} ${DANGER_PILL}`}>
+                    <Trash2 size={14} />
+                    {t('settings.clearAll')}
                   </button>
                 )}
               </div>
 
-              {/* Sign Out */}
-              <div className="px-4 py-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
+              <div className="px-4 py-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
                     <p className="text-sm font-medium">{t('settings.signOutHeading')}</p>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('settings.signOutHint')}</p>
+                    <p className={HINT}>{t('settings.signOutHint')}</p>
                   </div>
-                  <button
-                    onClick={onLogout}
-                    disabled={logoutLoading}
-                    className="shrink-0 px-3 py-1.5 border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 text-xs font-medium rounded-lg hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors disabled:opacity-50"
-                  >
-                    <span className="flex items-center gap-1.5">
-                      <LogOut size={12} />
-                      {logoutLoading ? t('settings.signingOut') : t('settings.signOut')}
-                    </span>
+                  <button onClick={onLogout} disabled={logoutLoading} className={`${PILL} disabled:opacity-50`}>
+                    <LogOut size={14} />
+                    {logoutLoading ? t('settings.signingOut') : t('settings.signOut')}
                   </button>
                 </div>
-                {logoutError && <p role="alert" className="mt-2 text-xs text-red-600">{logoutError}</p>}
+                {logoutError && <p role="alert" className="mt-2 text-xs text-danger">{logoutError}</p>}
               </div>
             </div>
           </section>
-
         </div>
       </div>
     </div>
