@@ -8,6 +8,7 @@ import UserRoleSettings, { type UserRow } from '@/components/UserRoleSettings';
 import { LanguageProvider } from '@/lib/i18n';
 
 import { server } from '../../mocks/server';
+import { rawColourClasses } from '../../look';
 
 const ROWS: UserRow[] = [
   { id: 'o', name: 'Olle', email: 'olle@kth.se', role: 'owner', from_owner_emails: false },
@@ -79,5 +80,16 @@ describe('UserRoleSettings', () => {
     server.use(http.get('*/api/users', () => HttpResponse.json({ detail: 'nope' }, { status: 403 })));
     render(<UserRoleSettings currentUserId="o" />, { wrapper: LanguageProvider });
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the users');
+  });
+
+  describe('in the new look (#162)', () => {
+    it('lists the users in a card in the app colours', async () => {
+      /** The users sit in a card of the app and nothing paints with a raw Tailwind colour. */
+      renderSection();
+      const select = await screen.findByLabelText('Role of ulla@kth.se');
+
+      expect(select.closest('.ui-card')).not.toBeNull();
+      expect(rawColourClasses(document.body)).toEqual([]);
+    });
   });
 });
