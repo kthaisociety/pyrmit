@@ -6,7 +6,7 @@ import { createElement, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import LanguageSwitch from '@/components/LanguageSwitch';
-import PlacePanel, { REVIEW_PLANS_ZOOM } from '@/components/place/PlacePanel';
+import PlacePanel, { FIRST_VIEW, REVIEW_PLANS_ZOOM } from '@/components/place/PlacePanel';
 import type { PlaceMapProps } from '@/components/place/PlaceMap';
 import type { BBox, Pin, PlaceSearchResult } from '@/lib/place';
 import { LanguageProvider } from '@/lib/i18n';
@@ -24,6 +24,7 @@ vi.mock('@/components/place/PlaceMap', () => ({
       { 'data-testid': 'map', 'data-outlines': String(props.outlines.length),
         'data-pin': props.pin ? `${props.pin.lat},${props.pin.lon}` : '',
         'data-proposal': props.proposal ? `${props.proposal.lat},${props.proposal.lon}` : '',
+        'data-bounds': props.bounds ? props.bounds.join(',') : '',
         'data-review': props.review ? 'on' : 'off',
         'data-review-kommuner': props.review?.coverage ? String(props.review.coverage.features.length) : '',
         'data-review-plans': props.review?.plans ? String(props.review.plans.features.length) : '' },
@@ -52,6 +53,33 @@ async function openKungsangen() {
 }
 
 describe('map panel', () => {
+  it('opens on Uppsala', () => {
+    /** Without a pin the map's first view is Uppsala. */
+    render(createElement(Harness), { wrapper: LanguageProvider });
+
+    const [west, south, east, north] = FIRST_VIEW;
+    expect(west).toBeLessThan(17.64);
+    expect(east).toBeGreaterThan(17.64);
+    expect(south).toBeLessThan(59.86);
+    expect(north).toBeGreaterThan(59.86);
+    expect(screen.getByTestId('map')).toHaveAttribute('data-bounds', FIRST_VIEW.join(','));
+  });
+
+  it('shows an action at the top of the place sheet', async () => {
+    /** An action handed to the panel sits in the sheet above the card, and stands in for the sheet's empty hint. */
+    const props = { pin: null as Pin | null, onPinChange: () => undefined, onClose: () => undefined,
+                    action: createElement('p', null, 'Confirm here') };
+    const view = render(createElement(PlacePanel, props), { wrapper: LanguageProvider });
+    expect(screen.getByText('Confirm here')).toBeInTheDocument();
+    expect(screen.queryByText('Click the map to pin a place in Uppsala.')).not.toBeInTheDocument();
+
+    view.rerender(createElement(PlacePanel, { ...props, pin: { lat: 59.8505, lon: 17.641 } }));
+    const card = await screen.findByRole('heading', { name: 'Uppsala Kungsängen 7:8' });
+
+    expect(screen.getByText('Confirm here').compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING)
+      .toBeTruthy();
+  });
+
   it('places a pin where the map is clicked and shows the place card', async () => {
     /** A click on the map puts the pin there and the card of that place appears. */
     render(createElement(Harness), { wrapper: LanguageProvider });

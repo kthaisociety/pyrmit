@@ -25,7 +25,7 @@ from db.database import SessionLocal, get_db
 from dependencies import get_current_user
 from agentic.agent import OFF_TOPIC
 from agentic.claim_check import check_claims
-from agentic.service import agent_enabled
+from agentic.service import AgentStopped, agent_enabled
 from localrag.service import SWEDISH_QUERY_SUFFIX, local_backend_enabled, retrieve as local_retrieve, split_rewrite
 from llm import (
     build_responses_input,
@@ -51,6 +51,12 @@ import user_keys
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+# Statuses of an assistant message whose answer is still being generated (AID-79: "stopping" once a stop was asked)
+GENERATING = ("streaming", "stopping")
+# Answers being generated in this process, by message id: set asks the worker to stop (POST .../stop). A stop asked
+# in another worker process reaches it through the message's "stopping" status, read at each save.
+_stop_flags: dict[int, threading.Event] = {}
 
 
 def get_place_profile():
@@ -186,7 +192,7 @@ def get_sessions(db: Session = Depends(get_db), user: models.User = Depends(get_
 def get_session_history(session_id: str, db: Session = Depends(get_db), user: models.User = Depends(get_current_user)):
     _get_user_session(session_id, user.id, db)
     return db.query(models.ChatMessage).filter(models.ChatMessage.session_id == session_id).order_by(
-        models.ChatMessage.created_at).all()
+        models.ChatMessage.created_at, models.ChatMessage.id).all()
 
 
 @router.delete("/sessions")
@@ -447,6 +453,12 @@ def chat_stream(
 
     session_id = request.session_id
     is_new_session = not session_id
+    last_message = request.messages[-1]
+    if request.regenerate:
+        if is_new_session:
+            raise HTTPException(status_code=400, detail="Only an answer of a saved chat can be regenerated")
+        _get_user_session(session_id, user.id, db)
+        user_message = _replace_last_answer(session_id, last_message, db)
     if is_new_session:
         session_id = str(uuid.uuid4())
         first_msg_content = request.messages[-1].content
@@ -459,15 +471,16 @@ def chat_stream(
         session.updated_at = func.now()
         db.commit()
 
-    last_message = request.messages[-1]
-    user_message = models.ChatMessage(role=last_message.role, content=last_message.content, session_id=session_id)
-    db.add(user_message)
-    db.commit()
+    if not request.regenerate:
+        user_message = models.ChatMessage(role=last_message.role, content=last_message.content, session_id=session_id)
+        db.add(user_message)
+        db.commit()
     # The answer is in the history from the start: it is filled while generating, even if the user leaves
     assistant_message = models.ChatMessage(role="assistant", content="", session_id=session_id, status="streaming")
     db.add(assistant_message)
     db.commit()
     assistant_id = assistant_message.id
+    user_message_id = user_message.id
 
     # Capture for use inside generator
     messages_snapshot = list(request.messages)
@@ -501,6 +514,8 @@ def chat_stream(
 
             if is_new_session:
                 yield _sse({"type": "session_id", "session_id": session_id})
+            # The saved messages' ids: the chat stops and rates the answer by its id (AID-79)
+            yield _sse({"type": "message_ids", "user_message_id": user_message_id, "assistant_message_id": assistant_id})
 
             try:
                 if agent_enabled():
@@ -526,7 +541,8 @@ def chat_stream(
                         place = place_context(profile)
 
                     outcome = yield from stream_agent(question, history, record, _sse,
-                                                      flush=lambda: list(emit_calls()), allow_ask=not answered)
+                                                      flush=lambda: list(emit_calls()), allow_ask=not answered,
+                                                      stop=stop)
                     yield from emit_calls()
                     yield emit("retrieval", agent="law", query=original_content, embedding_ok=True,
                                matches=outcome["law_rows"])
@@ -812,6 +828,8 @@ def chat_stream(
                         accumulated += token
                         yield _sse({"type": "response.output_text.delta", "delta": token})
 
+            except AgentStopped:  # the user stopped the answer: no error, the worker saves it as "stopped"
+                return
             except Exception as e:
                 logger.error("Stream generation failed", exc_info=True)
                 yield _sse({"type": "error", "message": public_error(e)})
@@ -824,26 +842,40 @@ def chat_stream(
 
     events: queue.Queue[str | None] = queue.Queue()
 
+    stop = _stop_flags.setdefault(assistant_id, threading.Event())
+
     def run_in_background() -> None:
         """Generate the answer whatever happens to the HTTP connection (tab closed, other chat opened), and keep
-        the assistant message up to date in the DB: partial text every 2 s, final text + trace + status at the end."""
-        with openrouter_key(user_key):  # this thread starts with an empty context
-            _generate_and_save()
+        the assistant message up to date in the DB: partial text every 2 s, final text + trace + status at the end.
+
+        A stop (AID-79) is seen between two events of the answer: the generation is closed there, the partial text
+        and trace are kept with the status "stopped", and the stream ends with a "stopped" event instead of "done"."""
+        try:
+            with openrouter_key(user_key):  # this thread starts with an empty context
+                _generate_and_save()
+        finally:
+            _stop_flags.pop(assistant_id, None)
 
     def _generate_and_save() -> None:
         worker_db = SessionLocal()
         content, trace, status, last_save = "", [], "streaming", time.monotonic()
 
         def save(final_status: str | None = None) -> None:
-            message = worker_db.get(models.ChatMessage, assistant_id)
-            if message is not None:
-                message.content = content
-                message.trace = json.loads(json.dumps(trace, default=str))
-                message.status = final_status or "streaming"
-                worker_db.commit()
+            saved = worker_db.query(models.ChatMessage).filter(models.ChatMessage.id == assistant_id)
+            values = {"content": content, "trace": json.loads(json.dumps(trace, default=str))}
+            if final_status:
+                saved.update({**values, "status": final_status}, synchronize_session=False)
+            # Never over a "stopping" mark: a stop asked from another process is seen here
+            elif not saved.filter(models.ChatMessage.status != "stopping").update(
+                    {**values, "status": "streaming"}, synchronize_session=False) and saved.count():
+                stop.set()
+            worker_db.commit()
 
+        answer = generate(worker_db)
         try:
-            for chunk in generate(worker_db):
+            for chunk in answer:
+                if stop.is_set():
+                    break
                 events.put(chunk)
                 if not chunk.startswith("data: "):
                     continue
@@ -864,6 +896,12 @@ def chat_stream(
                 if starts_a_long_step or time.monotonic() - last_save > 2:
                     save()
                     last_save = time.monotonic()
+                if stop.is_set():
+                    break
+            if stop.is_set() and status == "streaming":
+                answer.close()  # ends the model call where it is
+                status = "stopped"
+                events.put(_sse({"type": "stopped", "session_id": session_id}))
         except Exception as exc:
             logger.error("Background answer generation failed", exc_info=True)
             status = "error"
@@ -903,6 +941,66 @@ def chat_stream(
             "Connection": "keep-alive",
         },
     )
+
+
+def _replace_last_answer(session_id: str, question: schemas.ChatMessage, db: Session) -> models.ChatMessage:
+    """Regenerate (AID-79): delete the session's last answer and return the saved question it answered, which the new
+    answer will answer again. 409 when the chat does not end with that question (and its finished answer)."""
+    messages = db.query(models.ChatMessage).filter(models.ChatMessage.session_id == session_id).order_by(
+        models.ChatMessage.created_at.desc(), models.ChatMessage.id.desc()).limit(2).all()
+    answer = messages[0] if messages and messages[0].role == "assistant" else None
+    asked = messages[1] if answer is not None and len(messages) > 1 else (messages[0] if messages else None)
+    if asked is None or asked.role != "user" or question.role != "user" or asked.content != question.content:
+        raise HTTPException(status_code=409, detail="The chat does not end with this question")
+    if answer is not None:
+        if answer.status in GENERATING:
+            raise HTTPException(status_code=409, detail="The answer is still being generated")
+        db.delete(answer)
+        db.commit()
+    return asked
+
+
+def _user_message(message_id: int, user_id: str, db: Session) -> models.ChatMessage:
+    """The message, when it is in one of the user's chats; 404 otherwise."""
+    message = db.get(models.ChatMessage, message_id)
+    if message is None or message.session_id is None:
+        raise HTTPException(status_code=404, detail="Message not found")
+    _get_user_session(message.session_id, user_id, db)
+    return message
+
+
+@router.post("/chat/messages/{message_id}/stop")
+def stop_answer(message_id: int, db: Session = Depends(get_db), user: models.User = Depends(get_current_user)) -> dict:
+    """Stop an answer being generated (AID-79). The worker stops at the answer's next event, keeps the partial text
+    and saves the status "stopped". Answers with the message's status: "stopping" once the stop is asked, else the
+    status of an answer that had already ended (nothing to stop). 404 when it is not an answer in the user's chats."""
+    message = _user_message(message_id, user.id, db)
+    if message.role != "assistant":
+        raise HTTPException(status_code=404, detail="Message not found")
+    # Only over "streaming", in one statement: an answer that ends meanwhile keeps its final status
+    db.query(models.ChatMessage).filter(models.ChatMessage.id == message_id,
+                                        models.ChatMessage.status == "streaming").update(
+        {"status": "stopping"}, synchronize_session=False)
+    db.commit()
+    db.refresh(message)
+    flag = _stop_flags.get(message_id)
+    if flag is not None and message.status == "stopping":
+        flag.set()
+    return {"id": message.id, "status": message.status}
+
+
+@router.put("/chat/messages/{message_id}/rating")
+def rate_answer(message_id: int, request: schemas.RatingRequest, db: Session = Depends(get_db),
+                user: models.User = Depends(get_current_user)) -> dict:
+    """Thumbs up (1) or down (-1) on a finished answer, or None to clear it (AID-79); saved with the message, so the
+    history brings it back. 404 when it is not a message in the user's chats, 409 for a question, an answer still
+    being generated or one that failed."""
+    message = _user_message(message_id, user.id, db)
+    if message.role != "assistant" or message.status in (*GENERATING, "error"):
+        raise HTTPException(status_code=409, detail="Only a finished answer can be rated")
+    message.rating = request.rating
+    db.commit()
+    return {"id": message.id, "rating": message.rating}
 
 
 @router.post("/chat/messages/{message_id}/claim-check")

@@ -4,11 +4,16 @@ import pytest
 
 # --- the decision model (Jev) ------------------------------------------------------------------------------------------
 
-def test_the_decision_model_is_asked_through_openrouters_system_one(monkeypatch):
-    """A question goes to OpenRouter's System One endpoint with the OpenRouter key, and its answers come back."""
+JEV_ANSWERS = {"supported": {"type": "noul", "noul": 0.9}}
+
+
+@pytest.fixture
+def decision_post(monkeypatch):
+    """OpenRouter's System One endpoint, faked: the dict returned fills with the URL, body and key of the call, which
+    answers JEV_ANSWERS. The key is sk-or-test."""
     import llm
 
-    sent = {}
+    sent: dict = {}
 
     class Response:
         status_code = 200
@@ -17,7 +22,7 @@ def test_the_decision_model_is_asked_through_openrouters_system_one(monkeypatch)
             return None
 
         def json(self):
-            return {"answers": {"supported": {"type": "noul", "noul": 0.9}}}
+            return {"answers": JEV_ANSWERS}
 
     def post(url, json, headers, timeout):
         sent.update(url=url, body=json, auth=headers["Authorization"])
@@ -25,12 +30,72 @@ def test_the_decision_model_is_asked_through_openrouters_system_one(monkeypatch)
 
     monkeypatch.setenv("OPENROUTER_KEY", "sk-or-test")
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    monkeypatch.delenv("DECISION_MODEL", raising=False)
     monkeypatch.setattr(llm.httpx, "post", post)
-    answers = llm.ask_decision_model({"claim": "x"}, {"supported": {"type": "noul", "instructions": "?"}})
-    assert answers == {"supported": {"type": "noul", "noul": 0.9}}
-    assert (sent["url"], sent["body"]["model"], sent["auth"]) == (
-        "https://openrouter.ai/api/v1/systemone", "typesafe/jev-1.14", "Bearer sk-or-test")
+    return sent
+
+
+def test_the_decision_model_is_asked_through_openrouters_system_one(decision_post):
+    """A question goes to OpenRouter's System One endpoint with the OpenRouter key."""
+    import llm
+
+    llm.ask_decision_model({"claim": "x"}, {"supported": {"type": "noul", "instructions": "?"}},
+                           model=llm.DEFAULT_DECISION_MODEL)
+    assert (decision_post["url"], decision_post["auth"]) == ("https://openrouter.ai/api/v1/systemone", "Bearer sk-or-test")
+
+
+def test_the_decision_models_answers_come_back(decision_post):
+    import llm
+
+    answers = llm.ask_decision_model({"claim": "x"}, {"supported": {"type": "noul", "instructions": "?"}},
+                                     model=llm.DEFAULT_DECISION_MODEL)
+    assert answers == JEV_ANSWERS
+
+
+def test_the_decision_model_call_sends_the_model_it_is_given(decision_post):
+    import llm
+
+    llm.ask_decision_model({}, {}, model="m/alfa")
+    assert decision_post["body"]["model"] == "m/alfa"
+
+
+def test_no_environment_variable_chooses_the_decision_model(decision_post, monkeypatch):
+    """A DECISION_MODEL in the environment has no say over the model a call is given."""
+    import llm
+
+    monkeypatch.setenv("DECISION_MODEL", "m/beta")
+    llm.ask_decision_model({}, {}, model="m/alfa")
+    assert decision_post["body"]["model"] == "m/alfa"
+
+
+def test_a_model_the_provider_does_not_serve_raises_with_the_providers_error(monkeypatch):
+    """The provider's error message about a model it does not serve is kept in the raised exception."""
+    import httpx
+
+    import llm
+
+    def post(url, json, headers, timeout):
+        return httpx.Response(404, json={"error": {"message": "No endpoints found for m/nowhere"}},
+                              request=httpx.Request("POST", url))
+
+    monkeypatch.setenv("OPENROUTER_KEY", "sk-or-test")
+    monkeypatch.setattr(llm.httpx, "post", post)
+    with pytest.raises(httpx.HTTPError, match="No endpoints found for m/nowhere"):
+        llm.ask_decision_model({}, {}, model="m/nowhere")
+
+
+def test_a_refused_call_without_an_error_message_keeps_the_start_of_its_body(monkeypatch):
+    """A refused call whose body is not OpenRouter's JSON error raises with the body's text."""
+    import httpx
+
+    import llm
+
+    def post(url, json, headers, timeout):
+        return httpx.Response(403, text="Forbidden by policy", request=httpx.Request("POST", url))
+
+    monkeypatch.setenv("OPENROUTER_KEY", "sk-or-test")
+    monkeypatch.setattr(llm.httpx, "post", post)
+    with pytest.raises(httpx.HTTPError, match="Forbidden by policy"):
+        llm.ask_decision_model({}, {}, model="m/nowhere")
 
 
 def test_the_decision_model_needs_an_openrouter_key(monkeypatch):
@@ -39,7 +104,7 @@ def test_the_decision_model_needs_an_openrouter_key(monkeypatch):
     monkeypatch.delenv("OPENROUTER_KEY", raising=False)
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     with pytest.raises(RuntimeError):
-        llm.ask_decision_model({}, {})
+        llm.ask_decision_model({}, {}, model=llm.DEFAULT_DECISION_MODEL)
 
 
 def test_the_decision_model_is_asked_once_more_after_a_rate_limit(monkeypatch):
@@ -60,7 +125,7 @@ def test_the_decision_model_is_asked_once_more_after_a_rate_limit(monkeypatch):
 
     monkeypatch.setenv("OPENROUTER_KEY", "sk-or-test")
     monkeypatch.setattr(llm.httpx, "post", lambda *args, **kwargs: Response())
-    assert llm.ask_decision_model({}, {"q": {}}) == {"q": {"type": "noul", "noul": 0.7}}
+    assert llm.ask_decision_model({}, {"q": {}}, model=llm.DEFAULT_DECISION_MODEL) == {"q": {"type": "noul", "noul": 0.7}}
 
 
 # --- the user's own OpenRouter key (issue #108) ------------------------------------------------------------------------
@@ -146,8 +211,8 @@ def test_the_decision_model_runs_on_the_users_own_key(openrouter, monkeypatch):
 
     monkeypatch.setattr(llm.httpx, "post", post)
     with llm.openrouter_key(USER_KEY):
-        llm.ask_decision_model({}, {})
-    llm.ask_decision_model({}, {})
+        llm.ask_decision_model({}, {}, model=llm.DEFAULT_DECISION_MODEL)
+    llm.ask_decision_model({}, {}, model=llm.DEFAULT_DECISION_MODEL)
     assert sent == [f"Bearer {USER_KEY}", f"Bearer {SHARED_KEY}"]
 
 
@@ -232,3 +297,59 @@ def test_a_refused_shared_key_is_not_blamed_on_the_user(openrouter):
         status_code = 401
 
     assert "Settings" not in llm.public_error(Refused("Error code: 401"))
+
+
+# --- Hopscotch (AID-109) -----------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def hopscotch(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "hopscotch")
+    monkeypatch.setenv("HOPSCOTCH_API_KEY", "sk-hopscotch-test")
+    monkeypatch.delenv("HOPSCOTCH_BASE_URL", raising=False)
+
+
+def test_the_chat_model_can_run_through_hopscotch(hopscotch):
+    import llm
+
+    assert llm.chat_client_settings() == ("sk-hopscotch-test", "https://api.hopscotchlabs.ai/v1")
+    assert str(llm.get_openai_client().base_url).rstrip("/") == llm.HOPSCOTCH_BASE_URL
+
+
+def test_hopscotch_keeps_its_key_when_the_user_has_an_openrouter_key(hopscotch):
+    import llm
+
+    with llm.openrouter_key(USER_KEY):
+        assert llm.chat_client_settings()[0] == "sk-hopscotch-test"
+
+
+def test_hopscotch_needs_its_key(hopscotch, monkeypatch):
+    import llm
+
+    monkeypatch.delenv("HOPSCOTCH_API_KEY")
+    with pytest.raises(RuntimeError, match="HOPSCOTCH_API_KEY"):
+        llm.chat_client_settings()
+
+
+def test_hopscotch_base_url_can_be_overridden(hopscotch, monkeypatch):
+    import llm
+
+    monkeypatch.setenv("HOPSCOTCH_BASE_URL", "https://proxy.example/v1")
+    assert llm.chat_client_settings()[1] == "https://proxy.example/v1"
+
+
+@pytest.mark.parametrize(("model", "expected"), [
+    ("openai/gpt-5.4-nano", "openai-main/gpt-5.4-nano"),  # the APP_ENV defaults go to OpenAI's own entry
+    ("gpt-5.4-mini", "openai-main/gpt-5.4-mini"),  # a bare id would be refused (model_id_not_pinned)
+    ("anthropic/claude-sonnet-5", "anthropic/claude-sonnet-5"),
+    ("fireworks/kimi-k3", "fireworks/kimi-k3"),
+])
+def test_hopscotch_model_ids_name_the_serving_provider(hopscotch, model, expected):
+    import llm
+
+    assert llm.resolve_model_name(model) == expected
+
+
+def test_the_hopscotch_key_is_redacted_from_errors(hopscotch):
+    import llm
+
+    assert llm.redact("401 for key sk-hopscotch-test") == "401 for key …test"

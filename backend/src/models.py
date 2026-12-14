@@ -121,8 +121,11 @@ class ChatMessage(Base):
     content = Column(Text)
     # Pipeline inspector events (prompts, API calls, retrieved chunks) for assistant messages
     trace = Column(JSONB, nullable=True)
-    # Assistant messages: "streaming" while the answer is generated in the background, then "done" or "error"
+    # Assistant messages: "streaming" while the answer is generated in the background, then "done" or "error";
+    # "stopping" once the user asked to stop it (POST /api/chat/messages/{id}/stop), then "stopped" with its partial text
     status = Column(String, nullable=True)
+    # Assistant messages: the user's thumbs up (1) or down (-1), None when not rated (AID-79)
+    rating = Column(Integer, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     session = relationship("ChatSession", back_populates="messages")

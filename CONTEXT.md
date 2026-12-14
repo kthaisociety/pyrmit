@@ -49,7 +49,7 @@ _Avoid_: page language (the UI's language choice, which never affects the answer
 The Swedish domain terms an English text keeps in Swedish (bygglov, strandskydd, detaljplan, ...), each explained in English on first use: in an answer by the model, in the **Place card**'s notes and permits in parentheses, and on the English page as a tooltip. A term not in it stays in Swedish without explanation.
 
 **Page language**:
-The language of the page's own texts, Swedish or English, chosen with the language switch and remembered per browser; a first visit follows the browser's preferred language (Swedish for sv, else English). It also sets the language of the **Place card**, but never that of an answer.
+The language of the page's own texts, Swedish or English, chosen with the language switch (in Settings, and on the access gate and sign-in page) and remembered per browser; a first visit follows the browser's preferred language (Swedish for sv, else English). It also sets the language of the **Place card**, but never that of an answer.
 _Avoid_: answer language (decided per question by the model)
 
 **Law agent**:
@@ -188,6 +188,14 @@ A claim or uncited sentence the **Referee** and the **Second referee** label dif
 **Known-answer case**:
 A claim whose right verdict is known by construction, built by rule from a claim both referees call supported: the claim untouched (should pass), with a number changed, or with its source swapped (should be flagged). Used to measure the **Claim check** without trusting a referee.
 _Avoid_: synthetic claim, test claim
+
+**Real error**:
+What the **Claim check** must flag, as its measure counts it: an agreed cited claim both referees call not supported ("partly" or "no"), an agreed uncited sentence both say needed a source, and every **Known-answer case** with a number changed or its source swapped. The share of them flagged is the check's caught share.
+_Avoid_: true positive (in prose), mistake
+
+**False flag**:
+What the **Claim check** flags that it should not: an agreed cited claim both referees call supported, an agreed uncited sentence both say needed no source, or an untouched **Known-answer case**.
+_Avoid_: false positive (in prose), false alarm
 
 **Partly supported claim**:
 A **Claim** whose sources state some of what it says and not the rest, often a conclusion or advice added on top of a rule the source does state. The **Claim check** flags it like an unsupported one; when asked for levels it also says full, partly or none, and when it judges a claim sentence by sentence it names the sentences its sources do not back.

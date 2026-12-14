@@ -7,7 +7,9 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ClipboardList,
   Copy,
+  Download,
   FileSearch,
   FileText,
   Image as ImageIcon,
@@ -17,13 +19,18 @@ import {
   Map as MapIcon,
   MapPin,
   Microscope,
+  RefreshCw,
   Regex,
   Scale,
   Search,
   Sparkles,
+  Square,
+  ThumbsDown,
+  ThumbsUp,
   Wrench,
 } from 'lucide-react';
 import { authFetch } from '@/lib/auth';
+import { answerMarkdown, conversationMarkdown, downloadMarkdown, parseAssistantContent } from '@/lib/chatMarkdown';
 import { fill, type LanguageState, useLanguage } from '@/lib/i18n';
 import ChunkCard from '@/components/ChunkCard';
 import PipelineTrace, { type PipelineEvent, type RetrievedChunk } from '@/components/PipelineTrace';
@@ -32,7 +39,7 @@ import SourceViewer, { type Citation } from '@/components/SourceViewer';
 import CitedMarkdown, { type ClaimFlag } from '@/components/CitedMarkdown';
 import PlaceChip from '@/components/place/PlaceChip';
 import PlacePanel from '@/components/place/PlacePanel';
-import { placeFromHistory, placeLabel, type Pin } from '@/lib/place';
+import { placeFromHistory, placeLabel, pointLabel, type Pin } from '@/lib/place';
 
 interface Message {
   id?: number;
@@ -43,7 +50,9 @@ interface Message {
   steps?: Step[];
   pipeline?: PipelineEvent[];
   trace?: PipelineEvent[] | null; // saved pipeline events, from the history endpoint
-  status?: string | null; // assistant messages from the history: "streaming" | "done" | "error"
+  // Assistant messages from the history: "streaming" | "done" | "error", "stopping" then "stopped" once stopped
+  status?: string | null;
+  rating?: 1 | -1 | null; // the user's thumbs up or down on an answer (AID-79)
   // An answer this page is receiving over its own stream (#137): "writing" until its text is finished, then
   // "checking" while its claims are checked; unset once the stream has ended. Never sent by the server.
   live?: 'writing' | 'checking';
@@ -74,6 +83,13 @@ interface StreamEvent {
   message?: string;
   stage?: string;
   data?: Record<string, unknown>;
+  user_message_id?: number; // message_ids: the saved question and answer
+  assistant_message_id?: number;
+}
+
+// An answer the server is still generating: its stream may be open here or not (the user left and came back)
+function isGenerating(status: string | null | undefined): boolean {
+  return status === 'streaming' || status === 'stopping';
 }
 
 const STREAM_STALL_MS = 45_000; // no bytes for this long (keep-alives every 10 s) = dead connection
@@ -118,26 +134,6 @@ function extractSseEvents(rawBuffer: string): { events: StreamEvent[]; remainder
   }
 
   return { events, remainder };
-}
-
-function parseAssistantContent(content: string): { body: string; sources: string[] } {
-  const marker = '\n\n---\n**Sources**\n';
-  const markerIndex = content.lastIndexOf(marker);
-
-  if (markerIndex === -1) {
-    return { body: content, sources: [] };
-  }
-
-  const body = content.slice(0, markerIndex).trimEnd();
-  const sources = content
-    .slice(markerIndex + marker.length)
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.startsWith('- '))
-    .map((line) => line.slice(2).trim().replace(/^\[\d+\]\s*/, '')) // agent answers: "- [n] label"
-    .filter(Boolean);
-
-  return { body, sources };
 }
 
 /** The question card of an assistant message (its `choices` event), or null when it asked nothing. */
@@ -721,11 +717,79 @@ function LiveProgress({ steps }: { steps: Step[] }) {
   );
 }
 
+type CopyKind = 'answer' | 'sources';
+
+const ACTION_BUTTON = 'rounded-lg p-1.5 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-600 disabled:opacity-40 dark:hover:bg-zinc-700 dark:hover:text-zinc-300';
+
+// The row under a finished answer (AID-79): copy (with or without its sources), rate, regenerate, export the chat
+function AnswerActions({ hasSources, copied, onCopy, rating, onRate, onRegenerate, retry, onShare }: {
+  hasSources: boolean;
+  copied: CopyKind | null;
+  onCopy: (kind: CopyKind) => void;
+  rating?: 1 | -1 | null;
+  onRate?: (rating: 1 | -1 | null) => void; // unset: the answer cannot be rated (not saved, or failed)
+  onRegenerate?: () => void; // the last answer only
+  retry: boolean; // the answer failed: "Retry" instead of "Regenerate"
+  onShare: () => void;
+}) {
+  const { t } = useLanguage();
+  const rate = (value: 1 | -1) => onRate?.(rating === value ? null : value);
+  return (
+    <div role="toolbar" aria-label={t('chat.answerActions')} className="mt-3 flex flex-wrap items-center gap-0.5">
+      <button type="button" onClick={() => onCopy('answer')} className={ACTION_BUTTON} title={t('chat.copy')}
+              aria-label={t('chat.copy')}>
+        {copied === 'answer' ? <Check size={14} className="text-green-500" /> : <Copy size={14} />}
+      </button>
+      {hasSources && (
+        <button type="button" onClick={() => onCopy('sources')} className={ACTION_BUTTON}
+                title={t('chat.copyWithSources')} aria-label={t('chat.copyWithSources')}>
+          {copied === 'sources' ? <Check size={14} className="text-green-500" /> : <ClipboardList size={14} />}
+        </button>
+      )}
+      {onRate && (
+        <>
+          <button type="button" onClick={() => rate(1)} aria-pressed={rating === 1} title={t('chat.rateUp')}
+                  aria-label={t('chat.rateUp')}
+                  className={`${ACTION_BUTTON} ${rating === 1 ? 'text-green-600 dark:text-green-400' : ''}`}>
+            <ThumbsUp size={14} fill={rating === 1 ? 'currentColor' : 'none'} />
+          </button>
+          <button type="button" onClick={() => rate(-1)} aria-pressed={rating === -1} title={t('chat.rateDown')}
+                  aria-label={t('chat.rateDown')}
+                  className={`${ACTION_BUTTON} ${rating === -1 ? 'text-red-600 dark:text-red-400' : ''}`}>
+            <ThumbsDown size={14} fill={rating === -1 ? 'currentColor' : 'none'} />
+          </button>
+        </>
+      )}
+      {onRegenerate && (
+        retry ? (
+          <button type="button" onClick={onRegenerate}
+                  className="ml-1 flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-700">
+            <RefreshCw size={12} />
+            {t('chat.retry')}
+          </button>
+        ) : (
+          <button type="button" onClick={onRegenerate} className={ACTION_BUTTON} title={t('chat.regenerate')}
+                  aria-label={t('chat.regenerate')}>
+            <RefreshCw size={14} />
+          </button>
+        )
+      )}
+      <button type="button" onClick={onShare} className={ACTION_BUTTON} title={t('chat.share')}
+              aria-label={t('chat.share')}>
+        <Download size={14} />
+      </button>
+    </div>
+  );
+}
+
 function AssistantBubble({
   message,
   isStreaming,
   onCopy,
   copied,
+  onRate,
+  onRegenerate,
+  onShare,
   onAnswer,
   onPin,
   awaitingPin,
@@ -733,8 +797,11 @@ function AssistantBubble({
 }: {
   message: Message;
   isStreaming: boolean;
-  onCopy: () => void;
-  copied: boolean;
+  onCopy: (text: string, kind: CopyKind) => void;
+  copied: CopyKind | null;
+  onRate?: (rating: 1 | -1 | null) => void;
+  onRegenerate?: () => void;
+  onShare: () => void;
   onAnswer?: (reply: string) => void; // set on the last answer only: older questions have been answered
   onPin?: () => void;
   awaitingPin?: boolean;
@@ -751,7 +818,7 @@ function AssistantBubble({
   const openFlag = (flag: ClaimFlag) =>
     setOpenSource({ citation: claimSources(flag, citations, t('claim.panelTitle')), claim: flag });
   // Answer still being generated on the server (the user left and came back): refreshed by polling
-  const inBackground = !isStreaming && message.status === 'streaming';
+  const inBackground = !isStreaming && isGenerating(message.status);
   // Agent answers saved mid-run: their trace already holds the tool calls made so far
   const steps = inBackground ? stepsFromTrace(message.pipeline ?? []) : message.steps ?? [];
   const showProgress = (isStreaming || inBackground) && !hasBody && steps.length > 0;
@@ -783,15 +850,6 @@ function AssistantBubble({
     <div className="relative max-w-[85%] rounded-2xl border border-zinc-200 bg-white px-5 py-3 shadow-sm dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100">
       <div className="mb-3 flex items-center justify-between gap-3">
         <p className="text-xs font-bold uppercase tracking-wider opacity-70">Pyrmit</p>
-        {message.content && (
-          <button
-            onClick={onCopy}
-            className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-600 dark:hover:bg-zinc-700 dark:hover:text-zinc-300"
-            title={t('chat.copy')}
-          >
-            {copied ? <Check size={14} className="text-green-500" /> : <Copy size={14} />}
-          </button>
-        )}
       </div>
 
       {showProgress && <LiveProgress steps={steps} />}
@@ -837,12 +895,28 @@ function AssistantBubble({
         </div>
       )}
 
+      {message.status === 'stopped' && (
+        <p className="mt-2 text-xs italic text-zinc-500 dark:text-zinc-400">{t('chat.stopped')}</p>
+      )}
+
       {!isStreaming && !inBackground && (
         <AnswerDetails
           sources={sources}
           pipeline={message.pipeline ?? []}
           citations={citations}
           onOpenCitation={setOpenCitation}
+        />
+      )}
+      {!isStreaming && !inBackground && (message.content || onRegenerate) && (
+        <AnswerActions
+          hasSources={sources.length > 0 || citations.length > 0}
+          copied={copied}
+          onCopy={(kind) => onCopy(answerMarkdown(message.content, citations, kind === 'sources', t('chat.sources')), kind)}
+          rating={message.rating}
+          onRate={onRate}
+          onRegenerate={onRegenerate}
+          retry={message.status === 'error'}
+          onShare={onShare}
         />
       )}
       {openSource && (
@@ -853,18 +927,58 @@ function AssistantBubble({
   );
 }
 
+// An element that handles Enter itself: a text field or a button
+function takesEnter(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(target.tagName);
+}
+
+/**
+ * The top of the map's place sheet while the agent's question card waits for a pin (#151): the place the pin will
+ * answer with (`place`, null before a pin is placed) and Confirm, enabled by `canConfirm`.
+ */
+function PinConfirmBar({ place, canConfirm, onConfirm }: {
+  place: string | null; canConfirm: boolean; onConfirm: () => void;
+}) {
+  const { t } = useLanguage();
+  return (
+    <div role="group" aria-label={t('chat.pinBar')} className="space-y-2">
+      <p className="truncate text-[12px] text-zinc-500 dark:text-zinc-400">
+        {place ? (
+          <>
+            {t('chat.pinBar')}:{' '}
+            <span className="font-semibold text-zinc-900 dark:text-zinc-50">{place}</span>
+          </>
+        ) : t('place.clickToPin')}
+      </p>
+      <button
+        type="button"
+        onClick={onConfirm}
+        disabled={!canConfirm}
+        className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-blue-500 text-[15px] font-semibold text-white transition duration-100 hover:bg-blue-600 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-zinc-200 disabled:text-zinc-400 dark:disabled:bg-zinc-700 dark:disabled:text-zinc-500"
+      >
+        <Check size={17} strokeWidth={2.5} aria-hidden />
+        {t('chat.confirmPin')}
+      </button>
+    </div>
+  );
+}
+
 export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
   const { t } = useLanguage();
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
-  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+  const [copied, setCopied] = useState<{ index: number; kind: CopyKind } | null>(null);
+  // The answer whose stop was asked: its Stop button waits for the answer to end (AID-79)
+  const [stoppingId, setStoppingId] = useState<number | null>(null);
   const [mapOpen, setMapOpen] = useState(false);
   // The chat's pinned place: the pin and, once looked up, its label (kept apart so a label never moves the pin)
   const [pin, setPin] = useState<Pin | null>(null);
   const [pinLabel, setPinLabel] = useState<string | null>(null);
-  // "Pin it on the map" was clicked: the pin set after it (not the one already there) answers the agent's question
-  const [awaitingPin, setAwaitingPin] = useState<{ from: Pin | null } | null>(null);
+  // "Pin it on the map" was clicked: the pin set after it (not the one already there) answers the agent's question,
+  // once the user confirms it (#151); `placed` once such a pin is on the map
+  const [awaitingPin, setAwaitingPin] = useState<{ placed: boolean } | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const pendingSessionIdRef = useRef<string | null>(null);
   // Session we just created ourselves: its messages are already in state (with
@@ -909,6 +1023,13 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
   const movePin = (next: Pin) => {
     setPin(next);
     setPinLabel(null);
+    setAwaitingPin((waiting) => waiting && { placed: true });
+  };
+
+  // Closing the map ends the wait for a pin: nothing is sent, the pin stays
+  const closeMap = () => {
+    setMapOpen(false);
+    setAwaitingPin(null);
   };
 
   const loadHistory = (id: string, showLoading: boolean) => {
@@ -933,6 +1054,7 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
 
   useEffect(() => {
     followLatest();
+    setAwaitingPin(null); // a pin waits to answer its own chat's card only
     if (streamsRef.current.size > 0 && sessionId !== streamSessionRef.current) {
       streamsRef.current.forEach((controller) => controller.abort());
       streamsRef.current.clear();
@@ -953,7 +1075,7 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
   }, [sessionId]);
 
   // An answer generated in the background (the user left during streaming): refresh until it is finished
-  const hasBackgroundAnswer = messages.some((msg) => msg.status === 'streaming');
+  const hasBackgroundAnswer = messages.some((msg) => isGenerating(msg.status));
   // An answer whose text is still being written here, and any answer this page still receives (written or checked)
   const writing = messages.some((msg) => msg.live === 'writing');
   const receiving = messages.some((msg) => msg.live !== undefined);
@@ -969,14 +1091,63 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
      
   }, [messages, receiving, sessionId, hasBackgroundAnswer]);
 
-  const handleCopy = async (content: string, index: number) => {
+  const handleCopy = async (text: string, index: number, kind: CopyKind) => {
     try {
-      await navigator.clipboard.writeText(content);
-      setCopiedIndex(index);
-      setTimeout(() => setCopiedIndex(null), 2000);
+      await navigator.clipboard.writeText(text);
+      setCopied({ index, kind });
+      setTimeout(() => setCopied(null), 2000);
     } catch (err) {
       console.error('Failed to copy', err);
     }
+  };
+
+  // The answer being generated, which the Stop button stops: the one streaming here, else one the server is still
+  // generating after the user came back
+  const generating = messages.find((msg) => msg.live === 'writing') ?? messages.find((msg) => isGenerating(msg.status));
+  useEffect(() => {
+    if (!generating) setStoppingId(null);
+  }, [generating]);
+
+  const stopAnswer = async (id: number) => {
+    setStoppingId(id);
+    try {
+      // The stream then ends with "stopped" (or the polled history brings the status): nothing more to do here
+      const response = await authFetch(`/api/chat/messages/${id}/stop`, { method: 'POST' });
+      if (!response.ok) setStoppingId(null);
+    } catch (error) {
+      console.error('Could not stop the answer', error);
+      setStoppingId(null);
+    }
+  };
+
+  // Thumbs up or down, or none: shown at once, put back if the server refused it
+  const rateAnswer = async (index: number, id: number, rating: 1 | -1 | null) => {
+    const before = messages[index]?.rating ?? null;
+    const setRating = (value: 1 | -1 | null) =>
+      setMessages((prev) => prev.map((msg) => (msg.id === id ? { ...msg, rating: value } : msg)));
+    setRating(rating);
+    try {
+      const response = await authFetch(`/api/chat/messages/${id}/rating`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rating }),
+      });
+      if (!response.ok) setRating(before);
+    } catch (error) {
+      console.error('Could not rate the answer', error);
+      setRating(before);
+    }
+  };
+
+  // The whole conversation as a Markdown file, with each answer's sources: no link to it is ever made public
+  const exportConversation = () => {
+    const text = conversationMarkdown(
+      messages.map((msg) => ({ role: msg.role, content: msg.content, citations: getCitations(msg.pipeline ?? []),
+                               stopped: msg.status === 'stopped' })),
+      { title: t('chat.export.title'), you: t('chat.export.you'), assistant: 'Pyrmit', sources: t('chat.sources'),
+        stopped: t('chat.stopped') },
+    );
+    downloadMarkdown(`pyrmit-chat-${new Date().toISOString().slice(0, 10)}.md`, text);
   };
 
   const sendMessage = async (e: FormEvent) => {
@@ -986,30 +1157,44 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
     await send(input, last?.role === 'assistant' && cardOf(last) !== null);
   };
 
-  // The pin set after "Pin it on the map" goes back to the agent as the answer, with the place (once it is named)
+  // The pin placed after "Pin it on the map" goes back to the agent as the answer once the user confirms it, named
+  // by its place, or by its point until (or unless) the place is looked up. A pin confirmed while an answer is on its
+  // way would be lost, so Confirm waits for it.
+  const pinnedPlace = pin ? pinLabel ?? pointLabel(pin) : null;
+  const canConfirmPin = awaitingPin?.placed === true && pinnedPlace !== null && !busy;
+  const confirmPin = () => {
+    if (!canConfirmPin || pinnedPlace === null) return;
+    void send(fill(t('chat.pinnedMessage'), { place: pinnedPlace }), true);
+  };
+  const confirmPinRef = useRef(confirmPin);
+  confirmPinRef.current = confirmPin;
+  // Enter confirms the pin, unless the focus is on something that takes Enter itself
   useEffect(() => {
-    // A pin set while an answer is on its way waits for it: dropping it would lose the answer silently
-    if (!awaitingPin || !pin || !pinLabel || busy) return;
-    const from = awaitingPin.from;
-    if (from && from.lat === pin.lat && from.lon === pin.lon) return;
-    setAwaitingPin(null);
-    void send(fill(t('chat.pinnedMessage'), { place: pinLabel }), true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [awaitingPin, pin, pinLabel, busy]);
+    if (!canConfirmPin) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Enter' || event.isComposing || takesEnter(event.target)) return;
+      event.preventDefault();
+      confirmPinRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [canConfirmPin]);
 
-  // `answer`: the message answers the agent's question card (from the card, the chat input, or a pin from its button)
-  const send = async (text: string, answer = false) => {
+  // `answer`: the message answers the agent's question card (from the card, the chat input, or a pin from its button).
+  // `again` (AID-79): ask the last question again in place of the last answer, "regenerate" when that answer was
+  // saved (the server replaces it), "resend" when the server refused the question and saved nothing.
+  const send = async (text: string, answer = false, again?: 'regenerate' | 'resend') => {
     const trimmedInput = text.trim();
     if (!trimmedInput || busy) return;
+    if (answer) setAwaitingPin(null); // the card is answered: no pin waits to answer it any more
 
     followLatest();
-    const userMsg: Message = { role: 'user', content: trimmedInput };
-    const newHistory = [...messages, userMsg];
+    const newHistory = again ? messages.slice(0, -1) : [...messages, { role: 'user', content: trimmedInput }];
     const placeholder: Message = { role: 'assistant', content: '', steps: [], live: 'writing' };
     // Where this answer sits in the conversation: its stream writes there, also once a later answer follows it
     const at = newHistory.length;
     setMessages([...newHistory, placeholder]);
-    setInput('');
+    if (!again) setInput('');
     setLoading(true);
     pendingSessionIdRef.current = null;
     const controller = new AbortController();
@@ -1048,7 +1233,8 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ messages: newHistory, session_id: sessionId,
                                place: pin ? { ...pin, label: pinLabel } : null,
-                               ...(answer ? { answer_to_question: true } : {}) }),
+                               ...(answer ? { answer_to_question: true } : {}),
+                               ...(again === 'regenerate' ? { regenerate: true } : {}) }),
         signal: controller.signal,
       });
 
@@ -1068,6 +1254,16 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
 
       const handleStreamEvent = (event: StreamEvent) => {
         switch (event.type) {
+          case 'message_ids':
+            // The saved answer's id: Stop and the rating buttons name it
+            updateLast((msg) => ({ ...msg, id: event.assistant_message_id ?? msg.id }));
+            break;
+
+          case 'stopped':
+            gotDone = true;
+            updateLast((msg) => ({ ...msg, status: 'stopped', steps: (msg.steps ?? []).map((s) => ({ ...s, done: true })) }));
+            break;
+
           case 'thinking':
             updateLast((msg) => ({
               ...msg,
@@ -1160,6 +1356,7 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
             updateLast((msg) => ({
               ...msg,
               content: msg.content || fill(t('chat.streamError'), { message: String(event.message) }),
+              status: 'error',
             }));
             break;
         }
@@ -1272,13 +1469,19 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
                 </div>
               ) : (
                 <AssistantBubble
-                  copied={copiedIndex === i}
+                  copied={copied?.index === i ? copied.kind : null}
                   isStreaming={msg.live !== undefined}
                   message={msg}
-                  onCopy={() => handleCopy(msg.content, i)}
+                  onCopy={(text, kind) => handleCopy(text, i, kind)}
+                  onRate={msg.id !== undefined && msg.status !== 'error'
+                    ? (rating) => void rateAnswer(i, msg.id!, rating) : undefined}
+                  onRegenerate={i === lastIdx && !busy && messages[i - 1]?.role === 'user'
+                    ? () => void send(messages[i - 1].content, false, msg.id === undefined ? 'resend' : 'regenerate')
+                    : undefined}
+                  onShare={exportConversation}
                   onAnswer={i === lastIdx && !loading ? (answer) => void send(answer, true) : undefined}
                   reply={messages[i + 1]?.role === 'user' ? messages[i + 1].content : undefined}
-                  onPin={() => { setMapOpen(true); setAwaitingPin({ from: pin }); }}
+                  onPin={() => { setMapOpen(true); setAwaitingPin({ placed: false }); }}
                   awaitingPin={awaitingPin !== null && i === lastIdx}
                 />
               )}
@@ -1307,7 +1510,7 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
           <form onSubmit={sendMessage} aria-busy={busy} className="relative shadow-lg rounded-xl">
             <button
               type="button"
-              onClick={() => setMapOpen((open) => !open)}
+              onClick={() => (mapOpen ? closeMap() : setMapOpen(true))}
               aria-label={mapOpen ? t('chat.hideMap') : t('chat.openMap')}
               aria-pressed={mapOpen}
               className={`absolute left-2 top-2 bottom-2 px-2.5 rounded-lg transition-transform duration-100 active:scale-95 flex items-center justify-center ${mapOpen ? 'bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-300' : 'text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-700'}`}
@@ -1321,14 +1524,29 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
               placeholder={t('chat.placeholder')}
               className="w-full p-4 pl-14 pr-24 rounded-xl border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
             />
-            <button
-              type="submit"
-              disabled={busy || !input.trim()}
-              className="absolute right-2 top-2 bottom-2 px-4 bg-blue-600 text-white font-medium rounded-lg hover:bg-blue-700 disabled:bg-zinc-300 dark:disabled:bg-zinc-700 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2"
-            >
-              {busy && <Loader2 size={14} className="animate-spin" />}
-              {t('chat.send')}
-            </button>
+            {generating ? (
+              // While an answer is generated: Stop in place of Send (the answer's id comes with its first event)
+              <button
+                type="button"
+                onClick={() => generating.id !== undefined && void stopAnswer(generating.id)}
+                disabled={generating.id === undefined || stoppingId === generating.id}
+                className="absolute right-2 top-2 bottom-2 px-4 bg-zinc-800 text-white font-medium rounded-lg hover:bg-zinc-900 disabled:bg-zinc-400 dark:bg-zinc-200 dark:text-zinc-900 dark:hover:bg-white dark:disabled:bg-zinc-600 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2"
+              >
+                {stoppingId === generating.id
+                  ? <Loader2 size={14} className="animate-spin" />
+                  : <Square size={12} fill="currentColor" />}
+                {t('chat.stop')}
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={busy || !input.trim()}
+                className="absolute right-2 top-2 bottom-2 px-4 bg-blue-600 text-white font-medium rounded-lg hover:bg-blue-700 disabled:bg-zinc-300 dark:disabled:bg-zinc-700 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2"
+              >
+                {busy && <Loader2 size={14} className="animate-spin" />}
+                {t('chat.send')}
+              </button>
+            )}
           </form>
           <p className="text-center text-xs text-zinc-400 dark:text-zinc-500 mt-3">
             {t('chat.disclaimer')}
@@ -1337,8 +1555,12 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
       </div>
     </div>
     {mapOpen && (
-      <PlacePanel pin={pin} onPinChange={movePin} onClose={() => setMapOpen(false)}
-                  onProfile={(profile) => setPinLabel(placeLabel(profile))} />
+      <PlacePanel pin={pin} onPinChange={movePin} onClose={closeMap}
+                  onProfile={(profile) => setPinLabel(placeLabel(profile))}
+                  action={awaitingPin && (
+                    <PinConfirmBar place={awaitingPin.placed ? pinnedPlace : null} canConfirm={canConfirmPin}
+                                   onConfirm={confirmPin} />
+                  )} />
     )}
     </div>
   );
