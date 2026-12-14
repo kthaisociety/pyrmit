@@ -70,6 +70,7 @@ interface ChatProps {
   sessionId: string | null;
   onSessionCreated: (newSessionId: string) => void;
   onAsked?: () => void; // a question was sent in a chat of the history: that chat was last written in now
+  onTitled?: () => void; // the server named a new chat after its first answer (AID-122)
 }
 
 function extractSseEvents(rawBuffer: string): { events: StreamEvent[]; remainder: string } {
@@ -568,7 +569,7 @@ function PinConfirmBar({ place, canConfirm, onConfirm }: {
   );
 }
 
-export default function Chat({ sessionId, onSessionCreated, onAsked }: ChatProps) {
+export default function Chat({ sessionId, onSessionCreated, onAsked, onTitled }: ChatProps) {
   const { t } = useLanguage();
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
@@ -979,6 +980,11 @@ export default function Chat({ sessionId, onSessionCreated, onAsked }: ChatProps
             gotDone = true;
             announceSession(event.session_id ?? pendingSessionIdRef.current);
             pendingSessionIdRef.current = null;
+            break;
+
+          case 'title':
+            // A summary of the first question and answer replaced the chat's first title: the history shows it
+            onTitled?.();
             break;
 
           case 'error':

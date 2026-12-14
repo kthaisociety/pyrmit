@@ -151,6 +151,7 @@ export default function Home() {
             sessionId={currentSessionId}
             onSessionCreated={handleSessionCreated}
             onAsked={() => setRefreshSidebarTrigger((count) => count + 1)}
+            onTitled={() => setRefreshSidebarTrigger((count) => count + 1)}
           />
         )}
       </main>
