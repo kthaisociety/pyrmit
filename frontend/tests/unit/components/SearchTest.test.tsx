@@ -519,3 +519,110 @@ describe('the result of a search test', () => {
     expect(screen.queryByRole('list', { name: 'Misses' })).not.toBeInTheDocument();
   });
 });
+
+describe('exporting the result of a search test', () => {
+  /** What each click on the export button downloads: the file name, and the text of the file. */
+  function recordDownloads() {
+    const blobs: Blob[] = [];
+    const files: { name: string; blob: Blob }[] = [];
+    vi.stubGlobal('URL', Object.assign(URL, {
+      createObjectURL: (blob: Blob) => {
+        blobs.push(blob);
+        return `blob:export-${blobs.length - 1}`;
+      },
+      revokeObjectURL: () => {},
+    }));
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      files.push({ name: this.download, blob: blobs[Number(this.href.replace(/^.*export-/, ''))] });
+    });
+    return files;
+  }
+
+  const textOf = (blob: Blob) =>
+    new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.readAsText(blob);
+    });
+
+  const exportButton = () => screen.findByRole('button', { name: 'Export result' });
+  const sampledOf37 = () => ({ ...done(), sampled: 37 });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('is offered beside the result of a finished run', async () => {
+    serveRun(done());
+    render(<SearchTest />);
+
+    await table();
+    expect(await exportButton()).toBeEnabled();
+  });
+
+  it('is offered again when the page is opened after the run', async () => {
+    serveReads(RUNNING, done());
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<SearchTest />);
+    await progress();
+    await pause(2100);
+
+    expect(await exportButton()).toBeInTheDocument();
+  });
+
+  it.each([
+    ['there is no run', null],
+    ['a run is going', RUNNING],
+    ['a run failed', { ...RUNNING, status: 'failed', message: 'The corpus is empty', result: RESULT } as SearchTestRun],
+  ])('is not offered when %s', async (_when, run) => {
+    serveRun(run);
+    render(<SearchTest />);
+
+    await startButton();
+    await settle();
+    expect(screen.queryByRole('button', { name: 'Export result' })).not.toBeInTheDocument();
+  });
+
+  it('downloads one JSON file holding the whole run, nothing trimmed', async () => {
+    const files = recordDownloads();
+    const run = sampledOf37();
+    serveRun(run);
+    const user = userEvent.setup();
+    render(<SearchTest />);
+
+    await user.click(await exportButton());
+    expect(files).toHaveLength(1);
+    expect(files[0].blob.type).toBe('application/json');
+    expect(JSON.parse(await textOf(files[0].blob))).toEqual(run);
+  });
+
+  it('names the file with the time of the click and the number of chunks sampled', async () => {
+    const files = recordDownloads();
+    serveRun(sampledOf37());
+    const user = userEvent.setup();
+    render(<SearchTest />);
+    const button = await exportButton();
+
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-04T15:30:45.123Z'));
+    await user.click(button);
+    expect(files.map((file) => file.name)).toEqual(['search-test-2026-12-04T15-30-45-123Z-37-chunks.json']);
+  });
+
+  it('downloads another file, under another name, when clicked again', async () => {
+    const files = recordDownloads();
+    serveRun(sampledOf37());
+    const user = userEvent.setup();
+    render(<SearchTest />);
+    const button = await exportButton();
+
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-04T15:30:45.123Z'));
+    await user.click(button);
+    vi.setSystemTime(new Date('2026-12-04T15:30:45.124Z'));
+    await user.click(button);
+    expect(files).toHaveLength(2);
+    expect(files[0].name).not.toBe(files[1].name);
+  });
+});

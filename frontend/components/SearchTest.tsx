@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { Loader2, Play } from 'lucide-react';
+import { Download, Loader2, Play } from 'lucide-react';
 import { authFetch } from '@/lib/auth';
 import { formatNumber } from '@/lib/corpus';
 
@@ -96,6 +96,17 @@ function message(error: unknown): string {
 
 function percent(share: number): string {
   return `${Math.round(100 * share)}%`;
+}
+
+/** The run as one JSON file, named with the time of the click and the chunks sampled, and handed to the browser. */
+function downloadRun(run: SearchTestRun) {
+  const time = new Date().toISOString().replace(/[:.]/g, '-');
+  const blob = new Blob([JSON.stringify(run, null, 2)], { type: 'application/json' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = `search-test-${time}-${run.sampled}-chunks.json`;
+  link.click();
+  URL.revokeObjectURL(link.href);
 }
 
 function Failure({ children }: { children: ReactNode }) {
@@ -327,6 +338,8 @@ function useSearchTestRun() {
  *   or "could not run" (the mode is not in the miss's ranks) and the sources of its top results; a list named
  *   "Keyword tokens (question)" where a discarded token reads "<token> (discarded)"; and a list named "Keyword tokens (chunk)".
  *   "No misses." instead of the list when there are none.
+ * - a button "Export result" above the table that downloads the run as one JSON file, as the page holds it, named
+ *   `search-test-<time of the click, to the millisecond>-<chunks sampled>-chunks.json`. A running or failed run has none.
  */
 export default function SearchTest(): ReactElement {
   const [chunks, setChunks] = useState(String(DEFAULT_CHUNKS));
@@ -375,7 +388,18 @@ export default function SearchTest(): ReactElement {
         </p>
       )}
       {run?.status === 'failed' && <Failure>{run.message}</Failure>}
-      {run?.status === 'done' && run.result && <Result result={run.result} />}
+      {run?.status === 'done' && run.result && (
+        <>
+          <button
+            onClick={() => downloadRun(run)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+          >
+            <Download size={12} />
+            Export result
+          </button>
+          <Result result={run.result} />
+        </>
+      )}
     </div>
   );
 }
