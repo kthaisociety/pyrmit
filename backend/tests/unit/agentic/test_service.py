@@ -77,11 +77,38 @@ EARLIER_TRACE = [
 ]
 
 
-def test_a_work_note_maps_each_source_number_to_its_chunk_ids():
-    """The note says which chunk ids each [n] of the earlier answer stands for, with its label."""
+def test_a_work_note_names_each_source_by_its_chunk_ids_and_the_number_the_user_sees():
+    """The note gives each source's chunk ids first, with its label and the [n] the user sees for it."""
     note, _ = agentic.service.work_note(EARLIER_TRACE)
-    assert f"[1] = c:{'a' * 16} Plan- och bygglag, 9 kap. 4 §" in note
-    assert f"[2] = c:{'b' * 16}, c:{'c' * 16} 0380 – Taxa" in note
+    assert f"c:{'a' * 16} = Plan- och bygglag, 9 kap. 4 § (shown as [1])" in note
+    assert f"c:{'b' * 16}, c:{'c' * 16} = 0380 – Taxa (shown as [2])" in note
+
+
+# --- an earlier answer in the agent's own citation form (follow-ups that translate lost their citations) ----------
+
+EARLIER_ANSWER = ("PBL 9 kap. 4 § allows it [1]. The fee is set by the taxa [2; PBL 12 kap. 8 §]. See [3].\n\n"
+                  "---\n**Sources**\n- [1] Plan- och bygglag, 9 kap. 4 §\n- [2] 0380 – Taxa")
+
+
+def test_an_earlier_answer_cites_its_sources_by_chunk_id_again():
+    """Each [n] of an earlier answer goes back to the [c:<id>] the agent wrote, so a follow-up that copies the text
+    (a translation, a summary) cites in the form the server numbers: copied as "[1]", it showed no chip, no sources
+    and no claim check (live chat, 2026-12-14)."""
+    text = agentic.service.cited_text(EARLIER_ANSWER, EARLIER_TRACE)
+    assert f"allows it [c:{'a' * 16}]." in text
+    assert f"[c:{'b' * 16}, c:{'c' * 16}; PBL 12 kap. 8 §]" in text
+
+
+def test_an_earlier_answer_loses_the_source_list_the_server_appended():
+    """The server appends the numbered source list to every answer: the agent copied it into its own answer."""
+    text = agentic.service.cited_text(EARLIER_ANSWER, EARLIER_TRACE)
+    assert "**Sources**" not in text and text.endswith("See [3].")
+
+
+def test_an_earlier_answer_without_citations_stays_as_it_was():
+    """Without a citations event (an older answer, a RAG answer) nothing says what [n] stands for: the text stays."""
+    assert agentic.service.cited_text(EARLIER_ANSWER, []) == EARLIER_ANSWER
+    assert agentic.service.cited_text(EARLIER_ANSWER, None) == EARLIER_ANSWER
 
 
 def test_a_work_note_returns_the_chunk_ids_it_names():

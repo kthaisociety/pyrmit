@@ -73,8 +73,9 @@ def _arguments(text: str | None) -> str:
 
 def work_note(trace: list[dict] | None) -> tuple[str, list[str]]:
     """What an earlier answer did, from its saved trace, for the follow-ups' history (AID-125): its mode, pinned place,
-    tool calls and what each [n] stands for ("[1] = c:<id> label"), and the chunk ids it names. ("", []) without a
-    trace. Without it a follow-up saw only the answer's text, could not cite it again and repeated its tool calls."""
+    tool calls and its sources ("c:<id> = label (shown as [1])": the number the user sees, for "what is source 1?"),
+    and the chunk ids it names. ("", []) without a trace. Without it a follow-up saw only the answer's text, could not
+    cite it again and repeated its tool calls."""
     from place.context import named_place
 
     data = {}
@@ -87,7 +88,7 @@ def work_note(trace: list[dict] | None) -> tuple[str, list[str]]:
             for cited in item.get("items") or []:
                 chunk_ids = [row["chunk_id"] for row in cited.get("chunks") or [] if row.get("chunk_id")]
                 ids += [chunk_id for chunk_id in chunk_ids if chunk_id not in ids]
-                sources.append(f"[{cited.get('n')}] = {', '.join(f'c:{i}' for i in chunk_ids)} {cited.get('label')}")
+                sources.append(f"{', '.join(f'c:{i}' for i in chunk_ids)} = {cited.get('label')} (shown as [{cited.get('n')}])")
         elif stage in ("mode", "place", "places"):
             data[stage] = item
     pin = (data.get("place") or {}).get("pin") or {}
@@ -103,6 +104,33 @@ def work_note(trace: list[dict] | None) -> tuple[str, list[str]]:
     if not lines:
         return "", []
     return "(Work note on this answer, not shown to the user. " + " ".join(lines) + ")", ids
+
+
+# The source list the chat appends to an answer (routers.chat._format_sources), at the end of the saved text
+SOURCE_LIST = re.compile(r"\n*---\n\*\*Sources\*\*\n(?:- [^\n]*(?:\n|$))*\s*$")
+NUMBER_GROUP = re.compile(r"\[([^\[\]]*)\]")
+
+
+def cited_text(content: str, trace: list[dict] | None) -> str:
+    """An earlier answer's saved text as the agent wrote it, for the follow-ups' history: each [n] back to the
+    [c:<id>]s it stands for (the answer's citations event) and the source list the chat appended dropped. Shown as
+    saved, a follow-up that copies the answer (a translation, a summary) copied "[1]" and the list: the server numbers
+    only [c:<id>], so the copy had no chip, no sources and no claim check (live chat, 2026-12-14). Unchanged without a
+    citations event (an older or a RAG answer: nothing says what [n] stands for)."""
+    ids = {str(cited.get("n")): [row["chunk_id"] for row in cited.get("chunks") or [] if row.get("chunk_id")]
+           for event in trace or [] if event.get("stage") == "citations"
+           for cited in (event.get("data") or {}).get("items") or []}
+    ids = {n: chunk_ids for n, chunk_ids in ids.items() if chunk_ids}
+    if not ids:
+        return content
+
+    def group(match: re.Match) -> str:
+        pieces = [piece.strip() for piece in match.group(1).split(";")]
+        if not any(piece in ids for piece in pieces):
+            return match.group(0)  # a bracket that is no citation ("[sic]", a link text)
+        return "[" + "; ".join(", ".join(f"c:{i}" for i in ids[p]) if p in ids else p for p in pieces) + "]"
+
+    return NUMBER_GROUP.sub(group, SOURCE_LIST.sub("", content))
 
 
 # Chunk ids are 16 hex characters; the model sometimes drops a few, so 8-15 are resolved by unique prefix
