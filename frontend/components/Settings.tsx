@@ -153,10 +153,10 @@ export default function Settings({ user, onBack, onLogout, logoutLoading, logout
               <div className="min-w-0 flex-1">
                 <p className="truncate font-medium">{user.name}</p>
                 <p className="truncate text-sm text-[var(--ink2)]">{user.email}</p>
+                <span className="mt-1.5 inline-block rounded-full bg-[var(--mist2)] px-2.5 py-0.5 text-xs font-medium text-[var(--ink2)]">
+                  {t('settings.role')}: {t(ROLE_LABEL[user.role ?? 'user'])}
+                </span>
               </div>
-              <span className="shrink-0 rounded-full bg-[var(--mist2)] px-2.5 py-1 text-xs font-medium text-[var(--ink2)]">
-                {t('settings.role')}: {t(ROLE_LABEL[user.role ?? 'user'])}
-              </span>
             </div>
           </section>
 
