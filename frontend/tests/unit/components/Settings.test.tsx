@@ -95,17 +95,15 @@ describe('Settings', () => {
       expect(screen.getByRole('button', { name: 'Back' })).toHaveClass('ui-icon-button');
     });
 
-    it('shows each section as a card that rises in', async () => {
-      /** Every section rises in and holds its content in a card of the app's surface. */
+    it('shows each section as a card, standing still', async () => {
+      /** Every section holds its content in a card of the app's surface, and nothing rolls in when the page opens. */
       renderSettings('owner');
       await screen.findByLabelText('Role of me@kth.se');
 
       const sections = document.querySelectorAll('section');
       expect(sections.length).toBeGreaterThan(5);
-      sections.forEach((section) => {
-        expect(section).toHaveClass('ui-rise');
-        expect(section.querySelector('.ui-card')).not.toBeNull();
-      });
+      sections.forEach((section) => expect(section.querySelector('.ui-card')).not.toBeNull());
+      expect(document.querySelector('.ui-rise')).toBeNull();
     });
 
     it('gives the primary actions the brand button', () => {
