@@ -1032,15 +1032,28 @@ def test_a_follow_up_gets_the_history_saved_on_the_server(harness, follow_up):
                         {"role": "user", "content": QUESTION}])
     history = follow_up.given["history"]
     assert [m["role"] for m in history] == ["user", "assistant"]
-    assert history[0]["content"] == "Question 0" and history[1]["content"].startswith("Answer 0 [1]")
+    assert history[0]["content"] == "Question 0" and history[1]["content"].startswith(f"Answer 0 [c:{'a' * 16}]")
 
 
 def test_an_earlier_answer_in_the_history_carries_its_work_note(harness, follow_up):
-    """An earlier answer comes with its work note: which chunk ids its [n] stand for and the tools it called."""
+    """An earlier answer comes with its work note: its sources' chunk ids and the tools it called."""
     follow_up.chat_of(1)
     ask_in_s1(harness)
     answer = follow_up.given["history"][1]["content"]
-    assert f"[1] = c:{'a' * 16}" in answer and "law_section(" in answer
+    assert f"c:{'a' * 16} = " in answer and "law_section(" in answer
+
+
+def test_an_earlier_answer_in_the_history_cites_by_chunk_id(harness, follow_up):
+    """The agent sees an earlier answer as it wrote it, [c:<id>] and no source list, so a translation of it keeps
+    citations the server can number (it copied "[1]": no chip, no sources, no claim check)."""
+    follow_up.chat_of(1)
+    with harness.Session() as db:
+        answer = db.query(models.ChatMessage).filter(models.ChatMessage.role == "assistant").one()
+        answer.content += "\n\n---\n**Sources**\n- [1] Plan- och bygglag, 9 kap. 4 §"
+        db.commit()
+    ask_in_s1(harness)
+    text = follow_up.given["history"][1]["content"].split("(Work note")[0]
+    assert "[1]" not in text and "**Sources**" not in text
 
 
 def test_the_chunk_ids_of_earlier_answers_are_given_to_the_agent(harness, follow_up):

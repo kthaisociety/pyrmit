@@ -990,10 +990,11 @@ OLDER_MESSAGES = ("[Earlier messages of this chat are not shown here. When the u
 
 def _agent_history(session_id: str, before_id: int, db: Session) -> tuple[list[dict], list[str], list[str]]:
     """The agent's history for a question (AID-125): the chat's messages before it, as saved, the newest ones that fit
-    in HISTORY_CHARS (the latest always), each earlier answer followed by its work note (agentic.service.work_note),
+    in HISTORY_CHARS (the latest always), each earlier answer citing [c:<id>] as the agent wrote it, not [n]
+    (agentic.service.cited_text), and followed by its work note (agentic.service.work_note),
     after OLDER_MESSAGES when older ones are left out; the chunk ids those notes name; and the data of the places
     those answers looked up (AID-129). An answer that failed is left out."""
-    from agentic.service import work_note
+    from agentic.service import cited_text, work_note
 
     newest = db.query(models.ChatMessage).filter(
         models.ChatMessage.session_id == session_id, models.ChatMessage.id < before_id,
@@ -1002,8 +1003,10 @@ def _agent_history(session_id: str, before_id: int, db: Session) -> tuple[list[d
     ).order_by(models.ChatMessage.created_at.desc(), models.ChatMessage.id.desc()).yield_per(10)
     taken, used, older = [], 0, False
     for message in newest:  # read a few rows at a time: a long chat's older traces are never loaded
-        note, ids = work_note(message.trace) if message.role == "assistant" else ("", [])
-        content = f"{message.content}\n\n{note}" if note else message.content
+        assistant = message.role == "assistant"
+        note, ids = work_note(message.trace) if assistant else ("", [])
+        content = cited_text(message.content, message.trace) if assistant else message.content
+        content = f"{content}\n\n{note}" if note else content
         if taken and used + len(content) > HISTORY_CHARS:
             older = True
             break
