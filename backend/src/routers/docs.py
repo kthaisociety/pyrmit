@@ -45,6 +45,13 @@ def _pdf_path(chunk: dict):
     return pdf_path(chunk.get("doc_id"), chunk.get("url")), ocr_path(chunk.get("doc_id"))
 
 
+def _gone(chunk: dict) -> bool:
+    """A crawled PDF whose site answered 404 / 410 when the viewer last tried to download it."""
+    from corpus.pdf_files import is_gone, split_doc_id
+
+    return split_doc_id(chunk.get("doc_id")) is not None and is_gone(chunk.get("url"))
+
+
 def _phrases(text: str) -> list[str]:
     """Consecutive WINDOW-word phrases of each paragraph (search units robust to line wraps and hyphenation)."""
     phrases = []
@@ -188,6 +195,10 @@ def locate(chunk_id: str = Query(...), download: bool = True, _user: models.User
         if needs_download(chunk.get("doc_id"), chunk.get("url")):
             return {**base, "type": "pdf", "needs_download": True, "source_host": urlparse(chunk["url"]).hostname}
     path, _ocr = _pdf_path(chunk)
+    if path is None and _gone(chunk):
+        # The kommun took the PDF down (a document the crawl carried over, or a link moved since): the cited passage
+        # is all there is, so say so rather than open a dead link
+        return {**base, "type": "gone", "source_host": urlparse(chunk["url"]).hostname}
     if path is not None:
         page = _pdf_page(chunk_id)
         view = _view(chunk_id)

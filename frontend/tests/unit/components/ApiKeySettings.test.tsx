@@ -8,6 +8,7 @@ import ApiKeySettings from '@/components/ApiKeySettings';
 import { LanguageProvider } from '@/lib/i18n';
 
 import { server } from '../../mocks/server';
+import { rawColourClasses } from '../../look';
 
 const KEY = 'sk-or-v1-' + 'ab12'.repeat(16);
 
@@ -111,5 +112,36 @@ describe('ApiKeySettings', () => {
     renderSection();
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not read your API key settings');
+  });
+
+  describe('in the new look (#162)', () => {
+    it('takes every colour from the app palette', async () => {
+      /** The section paints with the app's colours, with a key set and without. */
+      server.use(http.get('*/api/auth/api-key', () => HttpResponse.json({ enabled: true, has_key: true, last4: 'ab12' })));
+      renderSection();
+      await screen.findByText('Key set (…ab12)');
+      await userEvent.click(screen.getByRole('button', { name: 'Replace' }));
+
+      expect(rawColourClasses(document.body)).toEqual([]);
+    });
+
+    it('gives the key field the brand focus ring and saving the brand button', async () => {
+      /** The key field is a field of the app and Save key its primary action. */
+      renderSection();
+
+      expect(await screen.findByLabelText('Your OpenRouter API key')).toHaveClass('ui-field');
+      expect(screen.getByRole('button', { name: 'Save key' })).toHaveClass('ui-primary');
+    });
+
+    it('marks a saved key in the ok colour', async () => {
+      /** The check shown once a key is saved uses the ok colour. */
+      server.use(http.put('*/api/auth/api-key', () => HttpResponse.json({ enabled: true, has_key: true, last4: 'ab12' })));
+      renderSection();
+      await userEvent.type(await screen.findByLabelText('Your OpenRouter API key'), KEY);
+      await userEvent.click(screen.getByRole('button', { name: 'Save key' }));
+
+      await screen.findByText('Key set (…ab12)');
+      expect(document.querySelector('svg.text-ok')).not.toBeNull();
+    });
   });
 });
