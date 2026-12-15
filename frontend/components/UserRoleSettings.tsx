@@ -78,60 +78,60 @@ export default function UserRoleSettings({ currentUserId }: { currentUserId: str
   };
 
   return (
-    <section className="space-y-1.5">
-      <h2 className="px-1 text-[13px] font-semibold text-zinc-500 dark:text-zinc-400">
-        {t('settings.roles.heading')}
-      </h2>
-      <p className="px-1 text-xs text-zinc-500 dark:text-zinc-400">{t('settings.roles.hint')}</p>
-      {loadError ? (
-        <p role="alert" className="text-red-500 text-sm">{loadError}</p>
-      ) : !rows ? (
-        <p className="text-sm text-zinc-500">{t('settings.roles.loading')}</p>
-      ) : (
-        <ul className="overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-black/5 dark:bg-zinc-800 dark:ring-white/10 divide-y divide-zinc-200/70 dark:divide-white/10">
-          {rows.map((row) => {
-            const locked = row.role === 'owner' && (row.from_owner_emails || owners <= 1);
-            return (
-              <li key={row.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
-                <div className="min-w-0">
-                  <p className="text-sm font-medium truncate">
-                    {row.name || row.email}
-                    {row.id === currentUserId && (
-                      <span className="ml-1.5 text-xs text-zinc-500">({t('settings.roles.you')})</span>
-                    )}
-                  </p>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">{row.email}</p>
-                </div>
-                <span className="flex items-center gap-1.5 shrink-0">
-                  {locked && (
-                    <span
-                      className="text-zinc-400"
-                      title={row.from_owner_emails ? t('settings.roles.fromEnv') : t('settings.roles.lastOwner')}
-                    >
-                      <Lock size={12} aria-hidden />
-                      <span className="sr-only">
-                        {row.from_owner_emails ? t('settings.roles.fromEnv') : t('settings.roles.lastOwner')}
+    <section className="space-y-2.5">
+      <h2 className="font-display text-[15px] font-semibold tracking-[-0.01em]">{t('settings.roles.heading')}</h2>
+      <p className="text-[13px] text-[var(--ink2)]">{t('settings.roles.hint')}</p>
+      <div className="ui-card overflow-hidden">
+        {loadError ? (
+          <p role="alert" className="px-4 py-3.5 text-sm text-danger">{loadError}</p>
+        ) : !rows ? (
+          <p className="px-4 py-3.5 text-sm text-[var(--ink3)]">{t('settings.roles.loading')}</p>
+        ) : (
+          <ul className="divide-y divide-[var(--line)]">
+            {rows.map((row) => {
+              const locked = row.role === 'owner' && (row.from_owner_emails || owners <= 1);
+              return (
+                <li key={row.id} className="flex items-center justify-between gap-3 px-4 py-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium">
+                      {row.name || row.email}
+                      {row.id === currentUserId && (
+                        <span className="ml-1.5 text-xs font-normal text-[var(--ink3)]">({t('settings.roles.you')})</span>
+                      )}
+                    </p>
+                    <p className="truncate text-xs text-[var(--ink3)]">{row.email}</p>
+                  </div>
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    {locked && (
+                      <span
+                        className="text-[var(--ink3)]"
+                        title={row.from_owner_emails ? t('settings.roles.fromEnv') : t('settings.roles.lastOwner')}
+                      >
+                        <Lock size={12} aria-hidden />
+                        <span className="sr-only">
+                          {row.from_owner_emails ? t('settings.roles.fromEnv') : t('settings.roles.lastOwner')}
+                        </span>
                       </span>
-                    </span>
-                  )}
-                  <select
-                    aria-label={`${t('settings.roles.roleOf')} ${row.email}`}
-                    value={row.role}
-                    disabled={busyId !== null || locked}
-                    onChange={(e) => changeRole(row, e.target.value as Role)}
-                    className="text-xs px-2 py-1 rounded-lg border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-zinc-800 disabled:opacity-60"
-                  >
-                    {ROLES.map((role) => (
-                      <option key={role} value={role}>{t(ROLE_LABEL[role])}</option>
-                    ))}
-                  </select>
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {error && <p role="alert" className="text-red-500 text-sm mt-2">{error}</p>}
+                    )}
+                    <select
+                      aria-label={`${t('settings.roles.roleOf')} ${row.email}`}
+                      value={row.role}
+                      disabled={busyId !== null || locked}
+                      onChange={(e) => changeRole(row, e.target.value as Role)}
+                      className="ui-field h-8 rounded-[9px] px-2 text-xs disabled:opacity-60"
+                    >
+                      {ROLES.map((role) => (
+                        <option key={role} value={role}>{t(ROLE_LABEL[role])}</option>
+                      ))}
+                    </select>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
     </section>
   );
 }
