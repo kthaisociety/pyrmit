@@ -11,6 +11,7 @@ from typing import Generator
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import func
 
@@ -26,6 +27,7 @@ from dependencies import get_current_user
 from agentic.agent import OFF_TOPIC
 from agentic.claim_check import check_claims
 from agentic.service import AgentStopped, agent_enabled
+from agentic.trajectory import save_trajectory, trajectory_dir
 from localrag.service import SWEDISH_QUERY_SUFFIX, local_backend_enabled, retrieve as local_retrieve, split_rewrite
 from llm import (
     build_responses_input,
@@ -122,6 +124,22 @@ def _check_claims(run, place: str | None = None) -> dict:
         return resolve_cited(tools.get_chunk, chunk_id, run.seen_chunks)
 
     return check_claims(run.answer, get_chunk, place).as_event()
+
+
+def _save_trajectory(message_id: int, session_id: str, **record) -> None:
+    """The answer's whole agent loop as a file, when AGENT_TRAJECTORY_DIR is set (AID-124); never fails the chat."""
+    folder = trajectory_dir()
+    if folder is None:
+        return
+    run = record.pop("run")
+    try:
+        save_trajectory(folder, session_id, message_id, {
+            "message_id": message_id, "session_id": session_id, "saved_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            **record, "answer_raw": run.answer, "mode": run.mode, "llm_calls": run.llm_calls, "seconds": run.seconds,
+            "first_token_s": run.first_token_s, "usage": run.usage, "steps": run.steps, "seen_chunks": run.seen_chunks,
+            "cited_chunks": run.cited_chunks, "transcript": run.transcript})
+    except Exception:  # a full disk or bad path must not lose the answer
+        logger.warning("Could not save the trajectory of message %s", message_id, exc_info=True)
 
 
 def _failed_check(run, place: str | None, message_id: int) -> dict:
@@ -484,6 +502,8 @@ def chat_stream(
 
     # Capture for use inside generator
     messages_snapshot = list(request.messages)
+    history, known, earlier_places = (_agent_history(session_id, user_message_id, db) if agent_enabled()
+                                      else ([], [], []))
     original_content = last_message.content
     pinned = request.place
 
@@ -524,8 +544,6 @@ def chat_stream(
 
                     yield _sse({"type": "thinking", "label": "Exploring the documents"})
                     yield emit("intent", location=None, units=None, project_type=None, route="agent")
-                    history = [{"role": m.role, "content": m.content} for m in messages_snapshot[:-1][-6:]
-                               if m.role in ("user", "assistant") and m.content]
 
                     def record(**call):
                         recorder.record(**call)
@@ -542,7 +560,7 @@ def chat_stream(
 
                     outcome = yield from stream_agent(question, history, record, _sse,
                                                       flush=lambda: list(emit_calls()), allow_ask=not answered,
-                                                      stop=stop)
+                                                      stop=stop, known=known, words=original_content)
                     yield from emit_calls()
                     yield emit("retrieval", agent="law", query=original_content, embedding_ok=True,
                                matches=outcome["law_rows"])
@@ -559,12 +577,26 @@ def chat_stream(
                     yield _sse({"type": "response.output_text.delta", "delta": suffix})
                     yield emit("citations", items=outcome["citations"])
                     run = outcome.get("run")
+                    if getattr(run, "mode", None):  # named by this answer's work note in later follow-ups
+                        yield emit("mode", mode=run.mode)
+                    if getattr(run, "places", None):  # backs a follow-up's site facts about them (AID-129)
+                        yield emit("places", places=run.places)
+                    check = None
                     if _makes_claims(run, asked):
                         yield _sse({"type": "thinking", "label": "Checking the claims"})
-                        check = _check_claims(run, place)
+                        # The pin's data and that of the places looked up, in this answer or an earlier one of the
+                        # chat (AID-129), back site facts
+                        looked_up = dict.fromkeys([*(getattr(run, "places", None) or []), *earlier_places])
+                        known_places = "\n\n".join(filter(None, [place, *looked_up]))
+                        check = _check_claims(run, known_places or None)
                         if check["status"] == "failed":  # kept with what a retry needs (#139)
-                            check = _failed_check(run, place, assistant_id)
+                            check = _failed_check(run, known_places or None, assistant_id)
                         yield emit("claim_check", **check)
+                    _save_trajectory(assistant_id, session_id, run=run, user_message=original_content,
+                                     answer_to_question=answered, pin=pinned.model_dump() if pinned else None,
+                                     question_sent=question, history=history, answer=accumulated,
+                                     citations=outcome["citations"], questions=outcome.get("questions") or [],
+                                     claim_check=check)
                     yield _sse({"type": "response.completed"})
                     yield _sse({"type": "done", "session_id": session_id})
                     return
@@ -876,8 +908,8 @@ def chat_stream(
             for chunk in answer:
                 if stop.is_set():
                     break
-                events.put(chunk)
                 if not chunk.startswith("data: "):
+                    events.put(chunk)
                     continue
                 event = json.loads(chunk[len("data: "):])
                 kind = event.get("type")
@@ -892,10 +924,13 @@ def chat_stream(
                     content = content or f"Error: {event.get('message')}"
                 elif kind == "done":
                     status = "done"
+                # Saved before it is relayed: a question sent during a long step (the claim check, #137) reads the
+                # whole answer and its trace
                 starts_a_long_step = kind == "thinking"
                 if starts_a_long_step or time.monotonic() - last_save > 2:
                     save()
                     last_save = time.monotonic()
+                events.put(chunk)
                 if stop.is_set():
                     break
             if stop.is_set() and status == "streaming":
@@ -941,6 +976,50 @@ def chat_stream(
             "Connection": "keep-alive",
         },
     )
+
+
+# The earlier messages the agent gets with a question, newest first while they fit: ~10k tokens (4 characters each),
+# work notes included. At 6 messages, "which source did you use earlier" was answered "I gave no such rule" and
+# "summarise the whole chat" covered its last three questions (live run, 2026-12-13). The history goes with each model
+# turn, so a full budget adds ~10k input tokens to each
+HISTORY_CHARS = 40_000
+OLDER_MESSAGES = ("[Earlier messages of this chat are not shown here. When the user refers to something that is not in "
+                  "the messages below, say that you cannot see that part of the conversation, never that it was not "
+                  "said.]")
+
+
+def _agent_history(session_id: str, before_id: int, db: Session) -> tuple[list[dict], list[str], list[str]]:
+    """The agent's history for a question (AID-125): the chat's messages before it, as saved, the newest ones that fit
+    in HISTORY_CHARS (the latest always), each earlier answer citing [c:<id>] as the agent wrote it, not [n]
+    (agentic.service.cited_text), and followed by its work note (agentic.service.work_note),
+    after OLDER_MESSAGES when older ones are left out; the chunk ids those notes name; and the data of the places
+    those answers looked up (AID-129). An answer that failed is left out."""
+    from agentic.service import cited_text, work_note
+
+    newest = db.query(models.ChatMessage).filter(
+        models.ChatMessage.session_id == session_id, models.ChatMessage.id < before_id,
+        models.ChatMessage.role.in_(("user", "assistant")), models.ChatMessage.content != "",
+        or_(models.ChatMessage.status.is_(None), models.ChatMessage.status != "error"),
+    ).order_by(models.ChatMessage.created_at.desc(), models.ChatMessage.id.desc()).yield_per(10)
+    taken, used, older = [], 0, False
+    for message in newest:  # read a few rows at a time: a long chat's older traces are never loaded
+        assistant = message.role == "assistant"
+        note, ids = work_note(message.trace) if assistant else ("", [])
+        content = cited_text(message.content, message.trace) if assistant else message.content
+        content = f"{content}\n\n{note}" if note else content
+        if taken and used + len(content) > HISTORY_CHARS:
+            older = True
+            break
+        taken.append((message, content, ids))
+        used += len(content)
+    history, known, places = ([{"role": "user", "content": OLDER_MESSAGES}] if older else []), [], []
+    for message, content, ids in reversed(taken):
+        history.append({"role": message.role, "content": content})
+        known += [chunk_id for chunk_id in ids if chunk_id not in known]
+        for event in (message.trace or []) if message.role == "assistant" else []:
+            if event.get("stage") == "places":
+                places += [text for text in (event.get("data") or {}).get("places") or [] if text not in places]
+    return history, known, places
 
 
 def _replace_last_answer(session_id: str, question: schemas.ChatMessage, db: Session) -> models.ChatMessage:
