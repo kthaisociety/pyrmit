@@ -61,40 +61,6 @@ describe('authFetch', () => {
 
     expect(sentAuthorization).toBe('Bearer abc');
   });
-
-  it('redirects to the access gate when the backend asks for the access password', async () => {
-    const assign = vi.fn();
-    vi.spyOn(window, 'location', 'get').mockReturnValue({
-      ...window.location,
-      pathname: '/chat',
-      search: '?x=1',
-      assign,
-    });
-    server.use(
-      http.get('*/api/auth/me', () =>
-        HttpResponse.json({ detail: 'Access password required' }, { status: 401 }),
-      ),
-    );
-
-    const response = await authFetch('/api/auth/me');
-
-    expect(response.status).toBe(401);
-    expect(assign).toHaveBeenCalledWith('/dev-access?next=%2Fchat%3Fx%3D1');
-  });
-
-  it('keeps the JWT when redirecting to the access gate', async () => {
-    storeAccessToken('abc');
-    vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, assign: vi.fn() });
-    server.use(
-      http.get('*/api/auth/me', () =>
-        HttpResponse.json({ detail: 'Access password required' }, { status: 401 }),
-      ),
-    );
-
-    await authFetch('/api/auth/me');
-
-    expect(getStoredAccessToken()).toBe('abc');
-  });
 });
 
 describe('authFetch on a revoked or expired login', () => {

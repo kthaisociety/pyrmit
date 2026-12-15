@@ -31,8 +31,6 @@ Next.js Frontend (frontend/ -- port 3000)
     v
 FastAPI Backend (backend/ -- port 8000)
     |
-    |--- Access-gate middleware (main.py + dev_access.py) -- global password, cookie
-    |--- Access gate router (/api/access-gate/unlock)
     |--- Auth router   (/api/auth/*)      -- signup, signin, token, signout, me, password
     |--- Chat router   (/api/chat, /api/chat/stream, /api/sessions/*, /api/history)
     |--- Chunks router (/api/chunks/*)    -- ingest detaljplan PDF/markdown, ingest data folder
@@ -67,7 +65,7 @@ Note: `docker-compose.yml` still defines a local `db` pgvector container (seeded
 | Name       | Location          | Type                 | Purpose                                                      |
 | ---------- | ----------------- | -------------------- | ------------------------------------------------------------ |
 | `backend`  | `backend/`        | Python (FastAPI)     | REST API, auth, chat with RAG, ingestion, DB models          |
-| `frontend` | `frontend/`       | TypeScript (Next.js) | Chat UI with sidebar session list, auth page, access gate    |
+| `frontend` | `frontend/`       | TypeScript (Next.js) | Chat UI with sidebar session list, auth page                 |
 | `agents`   | `backend/src/agents/` | Python               | Multi-agent RAG: LawAgent + DocumentAgent + Orchestrator     |
 | `localrag` | `backend/src/localrag/` | Python             | Local retrieval: GPU embeddings, Swedish BM25, hybrid + rerank, kommun gazetteer, disk store, hosted corpus store, eval |
 | `agentic`  | `backend/src/agentic/` | Python              | Tool-calling agent over the corpus (`CHAT_MODE=agent`), case benchmarks, reports |
@@ -80,7 +78,6 @@ Note: `docker-compose.yml` still defines a local `db` pgvector container (seeded
 
 | Concern                        | Owner          | Key File(s)                                                       |
 | ------------------------------ | -------------- | ----------------------------------------------------------------- |
-| Access gate (global password)  | Backend        | `backend/src/dev_access.py`, `backend/src/routers/access_gate.py`, `backend/src/main.py` |
 | User auth (JWT)                | Backend        | `backend/src/routers/auth.py`, `backend/src/security.py`, `backend/src/dependencies.py` |
 | Auth token storage             | Frontend       | `frontend/lib/auth.ts` (localStorage, `authFetch`)                |
 | Chat session & message history | Backend (DB)   | `backend/src/routers/chat.py`, `backend/src/models.py`                    |
@@ -98,7 +95,7 @@ Note: `docker-compose.yml` still defines a local `db` pgvector container (seeded
 | Embedding benchmark            | Backend        | `backend/src/benchmark/`                                              |
 | Chat UI / session switching    | Frontend       | `frontend/components/Chat.tsx`, `frontend/components/Sidebar.tsx` |
 | Pipeline inspector / DB browser UI | Frontend   | `frontend/components/PipelineTrace.tsx`, `frontend/components/DatabaseBrowser.tsx` |
-| Auth & access-gate pages       | Frontend       | `frontend/app/(protected)/auth/`, `frontend/app/dev-access/`      |
+| Auth page                      | Frontend       | `frontend/app/(protected)/auth/`                                  |
 
 ---
 
@@ -108,7 +105,6 @@ Note: `docker-compose.yml` still defines a local `db` pgvector container (seeded
 
 | Method | Path                               | Purpose                                   |
 | ------ | ---------------------------------- | ----------------------------------------- |
-| POST   | `/api/access-gate/unlock`          | Pass the access gate, set its cookie      |
 | POST   | `/api/auth/signup`                 | Register, returns JWT                     |
 | POST   | `/api/auth/signin`                 | Sign in, returns JWT                      |
 | POST   | `/api/auth/token`                  | OAuth2 password form login, returns JWT   |
@@ -163,7 +159,7 @@ Note: `docker-compose.yml` still defines a local `db` pgvector container (seeded
 | GET    | `/api/place/review/coverage`       | Every registry kommun and snapshot as a GeoJSON outline: covered, polygons, matched, fetch date, why not (review mode) |
 | GET    | `/api/place/review/plans?bbox=`    | The plan polygons in a box of at most 2° by 1°, at most 4,000, with their match level and `truncated`; 422 for a wider or malformed box (ADR-0008) |
 | GET    | `/api/place/search?q=`             | Property / address / place search for the map (the pilot kommun's property register for a designation such as "Kvarngärdet 10:2", its address register for a street and number, else Nominatim at 1 request/s); 503 when Nominatim is down |
-| GET    | `/api/glossary`                    | The shared glossary, {term: English explanation}, for the page's tooltips; no sign-in (still behind the access gate, ADR-0014) |
+| GET    | `/api/glossary`                    | The shared glossary, {term: English explanation}, for the page's tooltips; no sign-in (ADR-0014) |
 
 ---
 
@@ -219,8 +215,7 @@ curl -X POST http://localhost:8000/api/chunks/ingest-detaljplan \
 ### Run the app on this machine
 
 The app configuration (agent chat, local corpus, GPT-6 Luna) is in `backend/.env` with the secrets, so no
-command-line overrides are needed. Don't blank `ACCESS_GATE_PASSWORD` or override `.env` values when starting it
-for the user. Needs the GPU and `backend/data/` (local store, `corpus/plans.jsonl`).
+command-line overrides are needed. Don't override `.env` values when starting it for the user. Needs the GPU and `backend/data/` (local store, `corpus/plans.jsonl`).
 
 ```bash
 # 0. Nothing already running? (a stale backend on :8000 or frontend on :3000 makes the new one fail)
@@ -232,7 +227,7 @@ cd backend && .venv/Scripts/python.exe -m uvicorn main:app --app-dir src --port 
 # 2. Frontend (background shell), from frontend/
 cd frontend && bun run dev                         # hot reload
 #    or: bun run build && bun run start            # lighter; rebuild after any frontend change
-# 3. http://localhost:3000 -> access-gate password (from backend/.env, the user types it) -> sign in
+# 3. http://localhost:3000 -> sign in
 ```
 
 Check: `curl -s localhost:8000/docs -o /dev/null -w "%{http_code}"` -> 200 (or 401 with the gate on: still up).
@@ -263,9 +258,8 @@ Backend (`backend/.env`), names as read by the code:
 - `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` -- optional, turn on Langfuse tracing of model calls
 - `OPENAI_BASE_URL` -- optional override of the OpenAI endpoint
 - `JWT_SECRET_KEY`, `ACCESS_TOKEN_EXPIRE_MINUTES`
-- `OWNER_EMAILS` -- comma-separated, case-insensitive: these accounts become owners at startup and at each sign-in / sign-up (`backend/src/roles.py`, #112). Never demotes; an owner listed here can't be demoted from the app. The first owner must sign up before anyone else can with that email (no email verification; the access gate is the only fence)
-- `ACCESS_GATE_PASSWORD`, `ACCESS_GATE_COOKIE_DOMAIN`, `ACCESS_GATE_COOKIE_SAMESITE`, `ACCESS_GATE_COOKIE_SECURE`
-- `DEV_ACCESS_PASSWORD`, `APP_ENV`, `CORS_ALLOWED_ORIGINS`, `COOKIE_SAMESITE`, `COOKIE_SECURE`
+- `OWNER_EMAILS` -- comma-separated, case-insensitive: these accounts become owners at startup and at each sign-in / sign-up (`backend/src/roles.py`, #112). Never demotes; an owner listed here can't be demoted from the app. The first owner must sign up before anyone else can with that email (no email verification and no access gate: anyone with the app's URL can sign up, so an owner email should sign up as soon as it is listed)
+- `APP_ENV`, `CORS_ALLOWED_ORIGINS`
 
 Frontend (`frontend/.env`):
 
@@ -293,7 +287,6 @@ Frontend (`frontend/.env`):
 - `backend/src/dependencies.py` -- `get_current_session` checks the bearer JWT and its login session row, `get_current_user` returns its user, `require_role(*roles)` the user if their role is listed, else 403 (#112)
 - `backend/src/roles.py` -- roles owner / developer / user (`STAFF` = owner + developer: ingestion, benchmark runs, and every route of the Benchmark, Pipeline and Database views, which the sidebar hides from users), `OWNER_EMAILS` promotion at startup and sign-in, `set_role` (never the last owner, never an `OWNER_EMAILS` owner)
 - `backend/src/routers/users.py` -- owners list users and change roles
-- `backend/src/routers/access_gate.py` -- Access gate unlock
 - `backend/src/routers/auth.py` -- Signup, signin, token, signout, /me, profile, password
 - `backend/src/routers/chat.py` -- Chat and streaming chat endpoints, chat session CRUD; the streamed answer is generated in a background thread and saved as it goes (see Chat Request)
 - `backend/src/routers/chunks.py` -- Ingestion endpoints
@@ -325,18 +318,15 @@ Frontend (`frontend/.env`):
 
 ### Frontend (TypeScript / Next.js)
 
-- `frontend/next.config.js` -- `/api/*` rewrite to the backend
-- `frontend/lib/auth.ts` -- Token storage (localStorage), `authFetch`, access-gate redirect
+- `frontend/next.config.js` -- `/api/*` rewrite to the backend; `/dev-access` (the removed access gate page) redirects to `/`
+- `frontend/lib/auth.ts` -- Token storage (localStorage), `authFetch` (back to `/auth` on a 401)
 - `frontend/lib/i18n.tsx` -- `LanguageProvider` (page language, remembered in localStorage `pyrmit.language`, glossary fetched once), `useLanguage().t` (its type: `Translate`), `fill` for `{name}` placeholders (ADR-0012)
 - `frontend/lib/messages.ts` -- the page's texts, `en` and `sv`, one key per text
 - `frontend/app/globals.css` + `frontend/tailwind.config.js` -- the look: colours, one shadow and three easings as CSS variables with dark values (`--ink`, `--line`, `--mist`, `--brand`, `--brand-ink` = the brand as text, `--danger` / `--ok` / `--warn` and their `-tint`), under the Tailwind names `brand`, `brand-dark`, `brand-tint`, `brand-ink`, `danger`, `ok`, `warn` (`text-danger`, `bg-warn-tint`...) and `font-display` (Schibsted Grotesk from `app/layout.tsx`); the restyled views take their colours from these (the staff views, Benchmark / Pipeline / Database, and a few hover tints still write their own). The chat's motion is in classes prefixed `ui-` (`ui-rise`, `ui-shimmer`, `ui-word`, `ui-flag`, `ui-pin-drop`...), the source and map panels' under `.source-*` / `.place-map`, the settings page's surfaces in `ui-card` (a card of the page), `ui-field` (a text field with the message box's focus ring) and `ui-primary` (the brand button of a form's main action), its other buttons `ui-pill` / `ui-icon-button` as under an answer; one rule ends every animation and transition at once under `prefers-reduced-motion`, except the spinners (`ui-ring`, `animate-spin`). `ui-fresh` on an answer makes its citation numbers and flags pop in, only for an answer written on this page. Every button shrinks a little when pressed, except one as wide as its row (`w-full`): one global rule, so a button sets no press of its own. In the built CSS a hand-written `.ui-*` rule comes after the plain utilities and before the variant ones (`hover:`, `dark:`), so it beats the first and loses to the second
-- `frontend/components/LanguageSwitch.tsx` -- SV / EN switch, a segmented control whose pill slides to the chosen language on the app's spring, on the access gate, the sign-in page and first in Settings (#133, look #162)
+- `frontend/components/LanguageSwitch.tsx` -- SV / EN switch, a segmented control whose pill slides to the chosen language on the app's spring, on the sign-in page and first in Settings (#133, look #162)
 - `frontend/components/Term.tsx` -- a Swedish domain term, with its glossary explanation as tooltip on the English page (ADR-0014)
-- `frontend/lib/dev-access.ts`, `frontend/lib/access-gate-server.ts` -- Access-gate cookie helpers
 - `frontend/app/(protected)/page.tsx` -- Main page: Sidebar + Chat
 - `frontend/app/(protected)/auth/page.tsx` -- Login / signup
-- `frontend/app/(protected)/layout.tsx` -- Server-side guard: redirects to `/dev-access` without the access-gate cookie
-- `frontend/app/dev-access/` -- Access-gate password page
 - `frontend/components/QuestionCard.tsx` -- The agent's question card (`QuestionCard`, `getQuestionCard`), see Agentic RAG
 - `frontend/components/Chat.tsx` -- Message list, SSE stream consumption, session history fetch; a new chat is announced
   to the sidebar on the `session_id` event and a question taken in an existing chat through `onAsked` (the page then
@@ -478,7 +468,7 @@ Frontend (`frontend/.env`):
 
 The frontend uses `POST /api/chat/stream` (SSE); `POST /api/chat` runs the same logic without streaming.
 
-1. Access-gate middleware, then `get_current_user` checks the bearer JWT and its login session.
+1. `get_current_user` checks the bearer JWT and its login session.
 2. The chat session is created or looked up; the user message and an empty assistant message (status `streaming`) are saved. The answer is generated in a background thread independent of the HTTP connection: the response only relays its events, so closing the tab or opening another chat neither stops nor loses the answer.
 3. A model call rewrites the latest message as a standalone English query (location, units and project type from the last 5 messages) and decides the answer language on a first `LANG: sv|en` line (`answer_language.split_language`, ADR-0011).
 4. `parse_query` extracts location, units and project type by regex.
@@ -505,10 +495,6 @@ Gotchas: a location the regex misses ("for Vallentuna": only in / at / i / på /
 ```
 
 `ACCESS_TOKEN_EXPIRE_MINUTES` (default 10080, 7 days) sets both the JWT expiry and the session row's `expires_at`.
-
-## Access Gate
-
-When `ACCESS_GATE_PASSWORD` (or `DEV_ACCESS_PASSWORD`) is set, every backend request except `/api/access-gate/unlock` and OPTIONS returns 401 `"Access password required"` unless it carries the `dev_access_granted` cookie or an `x-access-gate-password` header. The frontend's `authFetch` redirects to `/dev-access` on that response.
 
 ---
 
@@ -1230,7 +1216,6 @@ moved (KTHAIS -> Projekt) made Turbopack panic ("Next.js package not found"): de
 > If a bug occurs, you should always be able to answer:
 > **"Is this a data/retrieval bug (backend) or a display/UX bug (frontend)?"**
 
-- **Access gate**: 401 "Access password required" -> `backend/src/dev_access.py`, cookie settings, `frontend/lib/auth.ts`
 - **Auth bugs**: 401 "Could not validate credentials" -> expired/missing JWT, `JWT_SECRET_KEY`, `backend/src/security.py`, `backend/src/dependencies.py`
 - **Wrong answer style** (generic RAG vs feasibility verdict): check the translated query and `parse_query` output (logged in observations as `parsed_location` / `parsed_units`)
 - **RAG quality bugs**: open the "Pipeline inspector" on the answer (rewritten query, route, retrieved chunks + distances), or try queries in the Database view's semantic search; also retrieval logs/Langfuse (source, chunk_index, distance, preview) -> `backend/src/agents/base.py`, chunk sizes, embeddings

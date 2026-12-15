@@ -49,7 +49,7 @@ _Avoid_: page language (the UI's language choice, which never affects the answer
 The Swedish domain terms an English text keeps in Swedish (bygglov, strandskydd, detaljplan, ...), each explained in English on first use: in an answer by the model, in the **Place card**'s notes and permits in parentheses, and on the English page as a tooltip. A term not in it stays in Swedish without explanation.
 
 **Page language**:
-The language of the page's own texts, Swedish or English, chosen with the language switch (in Settings, and on the access gate and sign-in page) and remembered per browser; a first visit follows the browser's preferred language (Swedish for sv, else English). It also sets the language of the **Place card**, but never that of an answer.
+The language of the page's own texts, Swedish or English, chosen with the language switch (in Settings, and on the sign-in page) and remembered per browser; a first visit follows the browser's preferred language (Swedish for sv, else English). It also sets the language of the **Place card**, but never that of an answer.
 _Avoid_: answer language (decided per question by the model)
 
 **Law agent**:
@@ -85,10 +85,6 @@ A person who signs in. Their password hash lives on a separate account row.
 
 **Account**:
 The credentials row for a user, holding the provider and password hash.
-
-**Access gate**:
-A shared unlock code that guards the deployed app before sign-in. Passing it sets a cookie, and the frontend sends users back to it on 401 or 403.
-_Avoid_: dev access, login
 
 **Pin**:
 The point a user puts on the map in the chat: the place the chat is about. Only the user moves it.
@@ -225,7 +221,6 @@ A **Search test** question that is a bare reference to its chunk (a statute sect
 - A user message becomes a **Parsed query**. If location or units are missing, the reply is a **Clarifying prompt**.
 - Otherwise the **Law agent** searches **Law chunks** and the **Document agent** searches **Document chunks**, both by **Embedding** similarity.
 - The **Orchestrator** combines both agents' results into a **Verdict**, which becomes the **Feasibility analysis** saved as an assistant **Chat message**.
-- The **Access gate** sits in front of everything, including sign-in.
 - A **Pin** in a **Pilot kommun** gives a **Property** (looked up live) and a **Place profile** (from the **Snapshot**): its **Detaljplaner**, **Land-use zones**, **Plans in progress**, **Protected areas** and **National interests**, plus the **Ancient remains** on it (looked up live). The **Likely permits** follow from that profile. The **Place card** shows all of it.
 - A **Pin** in a **Plan-layer kommun** gives a **Place profile** with the **Detaljplaner** at the point from the kommun's **Snapshot**, each with its aktbeteckning, page and document links and licence, and nothing else. The **Plan source** says how the **Snapshot** was read; the **Coverage report** says how well.
 - Every **Detaljplan** polygon in a **Snapshot** is matched to its documents in the document store by **Match level**, giving **Plan-document links** that the **Place profile** carries; the polygons without one go to the **Fetch list**.

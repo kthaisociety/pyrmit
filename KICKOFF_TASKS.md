@@ -6,8 +6,8 @@
 
 **Setup**
 ```bash
-cp backend/.env.example backend/.env   # fill in OPENAI_API_KEY, JWT_SECRET_KEY, ACCESS_GATE_PASSWORD, DATABASE_URL (Neon), etc.
-# frontend/.env needs ACCESS_GATE_PASSWORD (must match backend) and API_PROXY_TARGET
+cp backend/.env.example backend/.env   # fill in OPENAI_API_KEY, JWT_SECRET_KEY, DATABASE_URL (Neon), etc.
+# frontend/.env needs API_PROXY_TARGET
 ```
 
 **Run everything (Docker)**
