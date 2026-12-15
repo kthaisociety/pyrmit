@@ -52,7 +52,8 @@ function evidenceText(e: Evidence): string {
   return e.contains ? `${where}: “${e.contains}”` : where;
 }
 
-const TAB_LABELS = { approaches: 'Approaches tested', uppsala: 'Uppsala case study', cases: 'Case by case' } as const;
+// The Uppsala case study comes first: the kommun the corpus covers best, measured end to end on the data the app serves
+const TAB_LABELS = { uppsala: 'Uppsala case study', approaches: 'Approaches tested', cases: 'Case by case' } as const;
 
 const TASK_LABELS: Record<string, string> = {
   verdict: 'Verdict', explain: 'Explain', propose: 'Propose', develop: 'Develop',
@@ -204,7 +205,7 @@ function RunPanel({ set, caseId }: { set: string; caseId: string }) {
 }
 
 export default function BenchmarkBrowser({ onBack }: { onBack: () => void }) {
-  const [mode, setMode] = useState<'approaches' | 'uppsala' | 'cases'>('approaches');
+  const [mode, setMode] = useState<'approaches' | 'uppsala' | 'cases'>('uppsala');
   const [sets, setSets] = useState<CaseSet[]>([]);
   const [current, setCurrent] = useState<string>('cases');
   const [query, setQuery] = useState('');
@@ -254,7 +255,7 @@ export default function BenchmarkBrowser({ onBack }: { onBack: () => void }) {
         </button>
         <h1 className="text-lg font-semibold">Benchmark</h1>
         <div className="ml-2 flex rounded-lg border border-zinc-200 p-0.5 text-sm dark:border-zinc-700" role="tablist">
-          {(['approaches', 'uppsala', 'cases'] as const).map((key) => (
+          {(['uppsala', 'approaches', 'cases'] as const).map((key) => (
             <button
               key={key}
               role="tab"

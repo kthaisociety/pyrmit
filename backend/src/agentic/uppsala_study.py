@@ -13,20 +13,20 @@ Four parts, each its own command so a paid one can be re-run alone:
             so the scores show what the modes add.
   pins      the map-pin benchmark, run apart (place.bench_answers, 15 Uppsala places under the conditions pin /
             address / vague / conflict / general / general_pin): `summary --pins <file>` reads its result
-  jev       the claim check of stored answers run again with the default decision model (Jev), to compare its
-            verdicts with the model the study used, claim by claim (same stretches, other model)
+  compare   the claim check of stored answers run again with another decision model (COMPARE_MODEL, Liquid's d1.3
+            ultra), to compare its verdicts with the live check's, claim by claim (same stretches, other model)
   coverage  free: how much of what Uppsala publishes the hosted corpus holds. Plans in force (Uppsala's own plan
             layer, complete) with documents, a plankarta and readable text, by decade of their legal force; guidance
             topics a resident asks about, by document title; the corpus's Uppsala documents by type
 
-The study's own runs check claims with CLAIM_MODEL (Liquid's d1.3 ultra, through the same System One endpoint as Jev)
-instead of the live check's model: main sets bench.CLAIM_OPTIONS. `place.bench_answers` runs the live check. Paid commands stop starting answers past --max-cost.
+Every run checks claims with the live check, as the chat does (agentic.claim_check.CheckOptions defaults: Jev, the
+places the agent looked up counting as sources); `compare` reruns it with COMPARE_MODEL. Paid commands stop starting answers past --max-cost.
 
     cd backend   (LOCAL_RAG_STORE=neon LOCAL_RAG_MODEL=or-bge-m3: the hosted corpus, as the deployed app)
     python -m agentic.uppsala_study modes --repeats 2
     python -m agentic.uppsala_study modes --single-format
     python -m place.bench_answers run --repeats 1 --claim-check --label uppsala-study
-    python -m agentic.uppsala_study jev data/agentic/uppsala-modes-<time>.json data/agentic/place-answers-<time>-uppsala-study.json
+    python -m agentic.uppsala_study compare data/agentic/uppsala-modes-<time>.json data/agentic/place-answers-<time>-uppsala-study.json
     python -m agentic.uppsala_study coverage
     python -m agentic.uppsala_study summary --pins data/agentic/place-answers-<time>-uppsala-study.json
 """
@@ -52,8 +52,9 @@ FINDINGS_PATH = Path(__file__).resolve().parent / "uppsala_findings.json"  # han
 RESULTS_DIR = RESULTS_ROOT / "agentic"
 STUDY_PATH = RESULTS_DIR / "uppsala-study.json"
 KOMMUN = "0380"
-CLAIM_MODEL = "liquid/d1.3-ultra"
-COMPARE_MODEL = "typesafe/jev-1.14"
+# The claim check is the chat's live one (CheckOptions defaults, Jev); COMPARE_MODEL is the second decision model its
+# verdicts are compared with, claim by claim (`compare`). Until 2026-12-15 the study checked with d1.3 and compared Jev
+COMPARE_MODEL = "liquid/d1.3-ultra"
 JUDGE_MODEL = "xiaomi/mimo-v2.6-flash"
 TASKS = ("verdict", "explain", "propose", "develop")
 MAX_COST_USD = 3.0
@@ -721,9 +722,9 @@ def main() -> None:
     modes.add_argument("--max-cost", type=float, default=MAX_COST_USD)
     modes.add_argument("--disable-tools", nargs="*", default=[], help="agent tools left out (e.g. look_up_place)")
     modes.add_argument("--resume", type=Path)
-    jev = sub.add_parser("jev")
-    jev.add_argument("paths", nargs="+", type=Path)
-    jev.add_argument("--model", default=COMPARE_MODEL)
+    compare = sub.add_parser("compare")
+    compare.add_argument("paths", nargs="+", type=Path)
+    compare.add_argument("--model", default=COMPARE_MODEL)
     sub.add_parser("coverage")
     show = sub.add_parser("summary")
     show.add_argument("--modes", type=Path)
@@ -733,9 +734,6 @@ def main() -> None:
     show.add_argument("--locate", type=Path, help="the pin benchmark's run with look_up_place (address typed)")
     show.add_argument("--spent", type=float, help="total spend of the study (USD), from the key's usage")
     args = parser.parse_args()
-    import agentic.bench as agentic_bench
-
-    agentic_bench.CLAIM_OPTIONS = CheckOptions(model=CLAIM_MODEL)
     cases = load_cases()
     if args.command == "modes":
         pool = hosted_dev_cases() if args.set == "hosted" else cases
@@ -750,7 +748,7 @@ def main() -> None:
         result = run_modes(chosen, repeats=args.repeats, workers=args.workers, bench=bench, resume=args.resume,
                            set_name=args.set)
         print(f"{len(result['rows'])} answers, ${result.get('spent')} -> {result['path']}")
-    elif args.command == "jev":
+    elif args.command == "compare":
         from agentic.service import get_tools
 
         tools = get_tools()
