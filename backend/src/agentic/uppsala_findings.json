@@ -1,16 +1,14 @@
 [
- {"figure": "74 % vs 41 %", "title": "A pin nearly doubles what the answer gets right",
-  "text": "Key points covered with the place pinned against only the address typed (15 locked Uppsala places, 2 runs each). Pinned answers name half of the place facts (property, plan, protected areas) and never describe the wrong place."},
- {"figure": "41 % → 77 %", "title": "Looking up a typed address closes most of the gap",
-  "text": "An address lookup (locate_place in this run, now look_up_place) finds a typed address in Uppsala's register and loads its place card, as a pin would: place facts named went from 10 % to 80 %, and 70 % of the claims are backed by their sources (73 % with a pin). The agent used it on all 30 address questions."},
- {"figure": "8 / 10 · 10 / 10", "title": "It asks back when it should, and only then",
-  "text": "With no place named it asks which one in 8 of 10 answers; when the pin and the question name different places, in 10 of 10. General questions with a pin are answered generally (16 of 16)."},
- {"figure": "+8 pts", "title": "The modes are recognised; the answer format is what matters",
-  "text": "Every answer picked an accepted mode. One shared answer format instead of the four mode formats kept the key points (±1 point) and raised the claims backed by their sources by 8 points [+3, +14] on 35 question pairs. That shared format is now the agent's."},
- {"figure": "63 %", "title": "Most claims are backed by the source they cite",
-  "text": "Of 1,043 claims, 28 % cite a source that does not state them and 9 % have none. In a sample of 12 unbacked claims none stated a wrong rule: most were advice glued to a cited rule. Jev gives the same verdict as d1.3 ultra on 85 % of them."},
- {"figure": "15 of 85", "title": "Uppsala's newest plans are mostly missing",
-  "text": "90 % of the 1,377 plans in force have their documents in the corpus, but only 75 % of the 2010s plans and 15 of the 85 from the 2020s: their pages are not in the registry the documents were fetched from."},
+ {"figure": "74 % · 74 %", "title": "Pinned or typed, the address gets the same answer",
+  "text": "Key points covered with the place pinned and with only the address typed (15 locked Uppsala places, 2 runs each). The agent looks a typed address up itself (look_up_place), names 61 % of the place facts against 48 % pinned, and described the wrong place once in 60 answers."},
+ {"figure": "8 / 10", "title": "It asks back only when no place is named",
+  "text": "With no place named it asks which one in 8 of 10 answers. When the question names another place than the pin, it answers for the place named (10 of 10), and general questions are answered generally, pinned or not (16 of 16)."},
+ {"figure": "32 / 32", "title": "Every answer takes an accepted mode",
+  "text": "The 12 questions (3 per mode, 4 also asked pinned and with the address typed) all got an accepted mode and the right verdict line. Key points: explain 87 %, verdict 74 %, propose 63 % (the places the plans name: 92 %), develop 48 %, the weakest."},
+ {"figure": "59 %", "title": "Most claims are backed by the source they cite",
+  "text": "The chat's own claim check (Jev) on 877 claims: 59 % backed, 28 % cite a source that does not state them, 12 % have none. A second decision model (d1.3 ultra) gives the same verdict on 83 % of the 515 claims compared."},
+ {"figure": "98 %", "title": "Almost every plan in force has its documents",
+  "text": "1,355 of Uppsala's 1,377 plans in force have their documents in the corpus, 1,345 their plankarta, and 84 of the 85 from the 2020s (15 on 1 December): the plan pages missing from the registry are found again. Planbesked still has no guidance page."},
  {"figure": "≈ $0.01", "title": "About a cent and under a minute per answer",
-  "text": "45-60 s per answer, first words after 35-55 s. The 160 graded answers of the study, with the judge and both claim checks, cost $1.76."}
+  "text": "45-53 s per answer, first words after 33-45 s; develop answers take longest (72 s). The 128 graded answers of this run, with the judge and the claim check, cost $1.28."}
 ]
