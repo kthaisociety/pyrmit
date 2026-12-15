@@ -184,7 +184,7 @@ describe('the pinned place in the chat', () => {
 
 const INPUT_PLACEHOLDER = 'Ask about building permits...';
 const HEADLINE = { level: 1, name: 'What would you like to build?' };
-const SUGGESTION = 'Can I build a jetty on the Fyris River in Uppsala?';
+const SUGGESTION = 'How is Uppsala planning the new Södra staden district around Bergsbrunna, and where can a developer get involved?';
 
 describe('a new chat after a conversation', () => {
   it('shows the start screen again, without the conversation', async () => {
@@ -1789,11 +1789,11 @@ describe('the start screen of a new chat', () => {
     }));
     chat();
 
-    await userEvent.click(screen.getByRole('button', { name: /storey/ }));
+    await userEvent.click(screen.getByRole('button', { name: /eco-district/ }));
 
     await waitFor(() => expect(sent).not.toBeNull());
-    expect(sent!.messages).toEqual([{ role: 'user', content: 'Can I add a storey to the house here in Fjärdingen?' }]);
-    expect(sent!.place).toEqual({ lat: expect.closeTo(59.856, 2), lon: expect.closeTo(17.632, 2), label: 'Fjärdingen, Uppsala' });
+    expect(sent!.messages).toEqual([{ role: 'user', content: 'We want to build an eco-district of about 500 homes here in Ulleråker. What do the plans and the water protection allow?' }]);
+    expect(sent!.place).toEqual({ lat: expect.closeTo(59.833, 2), lon: expect.closeTo(17.649, 2), label: 'Ulleråker, Uppsala' });
     expect(await screen.findByRole('complementary', { name: 'Map' })).toBeInTheDocument();
   });
 

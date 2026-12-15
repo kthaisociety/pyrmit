@@ -6,8 +6,8 @@ import { describe, expect, it, vi } from 'vitest';
 import StartScreen from '@/components/StartScreen';
 import { LanguageProvider } from '@/lib/i18n';
 
-const JETTY = 'Can I build a jetty on the Fyris River in Uppsala?';
-const PINNED = 'Can I add a storey to the house here in Fjärdingen?';
+const NEW_DISTRICT = 'How is Uppsala planning the new Södra staden district around Bergsbrunna, and where can a developer get involved?';
+const PINNED = 'We want to build an eco-district of about 500 homes here in Ulleråker. What do the plans and the water protection allow?';
 
 describe('StartScreen', () => {
   it('asks what the reader would like to build', () => {
@@ -22,38 +22,38 @@ describe('StartScreen', () => {
     const onAsk = vi.fn();
     render(<StartScreen onAsk={onAsk} slotRef={null} />, { wrapper: LanguageProvider });
 
-    await userEvent.click(screen.getByRole('button', { name: JETTY }));
+    await userEvent.click(screen.getByRole('button', { name: NEW_DISTRICT }));
 
     expect(onAsk).toHaveBeenCalledOnce();
-    expect(onAsk.mock.calls[0][0]).toBe(JETTY);
+    expect(onAsk.mock.calls[0][0]).toBe(NEW_DISTRICT);
   });
 
-  it('suggests questions about Uppsala and Swedish law', () => {
-    /** The four suggestions are about Uppsala and a recent Swedish rule, not generic planning terms. */
+  it('suggests neighbourhood-scale projects in Uppsala', () => {
+    /** The four suggestions are whole districts in Uppsala, the kommun the corpus covers best, not single houses. */
     render(<StartScreen onAsk={vi.fn()} slotRef={null} />, { wrapper: LanguageProvider });
 
     expect(screen.getAllByRole('button')).toHaveLength(4);
-    expect(screen.getByRole('button', { name: JETTY })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /attefallshus after the 2025 law change/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Sunnersta/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: NEW_DISTRICT })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Östra Sala backe/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Boländerna/ })).toBeInTheDocument();
   });
 
   it('shows the place a pinned suggestion asks about', () => {
     /** The suggestion that comes with a pin names its place on the card. */
     render(<StartScreen onAsk={vi.fn()} slotRef={null} />, { wrapper: LanguageProvider });
 
-    expect(screen.getByRole('button', { name: /storey/ })).toHaveTextContent('Fjärdingen, Uppsala');
+    expect(screen.getByRole('button', { name: /eco-district/ })).toHaveTextContent('Ulleråker, Uppsala');
   });
 
   it('asks a pinned suggestion with its place', async () => {
-    /** Clicking the pinned suggestion hands its question and its point in central Uppsala to the chat. */
+    /** Clicking the pinned suggestion hands its question and its point in Ulleråker to the chat. */
     const onAsk = vi.fn();
     render(<StartScreen onAsk={onAsk} slotRef={null} />, { wrapper: LanguageProvider });
 
-    await userEvent.click(screen.getByRole('button', { name: /storey/ }));
+    await userEvent.click(screen.getByRole('button', { name: /eco-district/ }));
 
     expect(onAsk).toHaveBeenCalledExactlyOnceWith(PINNED, {
-      lat: expect.closeTo(59.856, 2), lon: expect.closeTo(17.632, 2), label: 'Fjärdingen, Uppsala',
+      lat: expect.closeTo(59.833, 2), lon: expect.closeTo(17.649, 2), label: 'Ulleråker, Uppsala',
     });
   });
 });
