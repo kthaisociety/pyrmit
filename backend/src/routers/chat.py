@@ -25,7 +25,7 @@ from glossary import glossary_prompt
 from db.database import SessionLocal, get_db
 from dependencies import get_current_user
 from agentic.agent import OFF_TOPIC
-from agentic.claim_check import check_claims
+from agentic.claim_check import CheckOptions, check_claims
 from agentic.service import AgentStopped, agent_enabled
 from agentic.trajectory import save_trajectory, trajectory_dir
 from localrag.service import SWEDISH_QUERY_SUFFIX, local_backend_enabled, retrieve as local_retrieve, split_rewrite
@@ -588,9 +588,13 @@ def chat_stream(
                         # chat (AID-129), back site facts
                         looked_up = dict.fromkeys([*(getattr(run, "places", None) or []), *earlier_places])
                         known_places = "\n\n".join(filter(None, [place, *looked_up]))
+                        started = time.monotonic()
                         check = _check_claims(run, known_places or None)
                         if check["status"] == "failed":  # kept with what a retry needs (#139)
                             check = _failed_check(run, known_places or None, assistant_id)
+                        # For the pipeline inspector's "Check claims" step: which decision model judged, how long
+                        check = {**check, "model": CheckOptions().model,
+                                 "ms": round((time.monotonic() - started) * 1000)}
                         yield emit("claim_check", **check)
                     _save_trajectory(assistant_id, session_id, run=run, user_message=original_content,
                                      answer_to_question=answered, pin=pinned.model_dump() if pinned else None,

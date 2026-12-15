@@ -465,8 +465,21 @@ def assistant_message(checked_chat) -> models.ChatMessage:
         return db.query(models.ChatMessage).filter(models.ChatMessage.role == "assistant").one()
 
 
+INSPECTOR_FIELDS = ("model", "ms")  # what the pipeline inspector shows of the check, beside its verdicts
+
+
 def claim_events(message: models.ChatMessage) -> list[dict]:
-    return [event["data"] for event in message.trace or [] if event["stage"] == "claim_check"]
+    """The answer's "claim_check" events, without the inspector's model and duration."""
+    return [{key: value for key, value in event["data"].items() if key not in INSPECTOR_FIELDS}
+            for event in message.trace or [] if event["stage"] == "claim_check"]
+
+
+def test_the_check_names_its_decision_model_and_time_for_the_inspector(checked_chat, jev):
+    """The pipeline inspector's "Check claims" step shows which decision model judged the claims, and how long."""
+    jev(supported={HOUSE: 0.9, FEE: 0.1})
+    stream_events(checked_chat)
+    event = next(e["data"] for e in saved_answer(checked_chat).trace if e["stage"] == "claim_check")
+    assert event["model"] == chat.CheckOptions().model and isinstance(event["ms"], int) and event["ms"] >= 0
 
 
 def while_checking(checked_chat, jev) -> models.ChatMessage:
