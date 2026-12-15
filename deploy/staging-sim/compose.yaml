@@ -41,11 +41,8 @@ services:
       DATABASE_URL: postgresql://pyrmit_backend:pyrmit_backend@db:5432/pyrmit_backend
       APP_ENV: development
       ACCESS_TOKEN_EXPIRE_MINUTES: "30"
-      ACCESS_GATE_COOKIE_SECURE: "false"   # "true" on Dokploy (HTTPS); plain HTTP here
-      ACCESS_GATE_COOKIE_SAMESITE: lax
       CORS_ALLOWED_ORIGINS: http://localhost:8080
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-staging-sim-not-a-secret}
-      ACCESS_GATE_PASSWORD: ${ACCESS_GATE_PASSWORD:-staging-sim}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       # Proposed additions to project.yaml: the agent over the corpus in Postgres
       LLM_PROVIDER: openrouter

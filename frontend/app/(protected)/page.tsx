@@ -78,7 +78,7 @@ export default function Home() {
     setLogoutError('');
     try {
       const response = await authFetch('/api/auth/signout', { method: 'POST' });
-      if (response.status === 401) return; // authFetch handles session expiry and the access gate.
+      if (response.status === 401) return; // authFetch handles session expiry.
       if (!response.ok) throw new Error('Sign out failed');
       clearAccessToken();
       router.replace('/auth');

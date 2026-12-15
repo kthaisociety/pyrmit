@@ -2,16 +2,6 @@
 export const en = {
   'language.switch': 'Language',
 
-  'gate.eyebrow': 'Protected Access',
-  'gate.title': 'Enter the shared password',
-  'gate.body': 'This deployed site is password protected. You need the shared access password before you can enter '
-    + 'the website or use its API.',
-  'gate.password': 'Password',
-  'gate.placeholder': 'Enter access password',
-  'gate.checking': 'Checking...',
-  'gate.continue': 'Continue',
-  'gate.denied': 'Access denied.',
-
   'auth.welcomeBack': 'Welcome Back',
   'auth.createAccount': 'Create Account',
   'auth.signInLead': 'Sign in to continue to Pyrmit',
@@ -295,16 +285,6 @@ export type MessageKey = keyof typeof en;
 
 export const sv: Record<MessageKey, string> = {
   'language.switch': 'Språk',
-
-  'gate.eyebrow': 'Skyddad åtkomst',
-  'gate.title': 'Ange det gemensamma lösenordet',
-  'gate.body': 'Den här webbplatsen är lösenordsskyddad. Du behöver det gemensamma lösenordet innan du kan gå in på '
-    + 'webbplatsen eller använda dess API.',
-  'gate.password': 'Lösenord',
-  'gate.placeholder': 'Ange lösenordet',
-  'gate.checking': 'Kontrollerar...',
-  'gate.continue': 'Fortsätt',
-  'gate.denied': 'Åtkomst nekad.',
 
   'auth.welcomeBack': 'Välkommen tillbaka',
   'auth.createAccount': 'Skapa konto',
