@@ -17,8 +17,6 @@ import pytest
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret")
 os.environ["RETRIEVAL_BACKEND"] = "pgvector"
 os.environ["CHAT_MODE"] = "rag"
-os.environ.pop("ACCESS_GATE_PASSWORD", None)
-os.environ.pop("DEV_ACCESS_PASSWORD", None)
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient

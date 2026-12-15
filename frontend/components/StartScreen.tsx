@@ -13,15 +13,17 @@ interface Suggestion {
   place?: PinnedPlace;
 }
 
-// Fjärdingen in central Uppsala: an 1880 town plan ("Staden Uppsala, nya stadsdelar"), riksintresse for
-// kulturmiljö (Uppsala stad) and a water protection area (Uppsala- och Vattholmaåsarna), so the answer has much to weigh
-const FJARDINGEN: PinnedPlace = { lat: 59.856, lon: 17.6322, label: 'Fjärdingen, Uppsala' };
+// Ulleråker in southern Uppsala: the former hospital grounds the kommun is turning into a district, with plans in
+// progress (Tallstråket, Norra Ulleråker) on the Uppsala esker's water protection area, so the answer has much to weigh
+const ULLERAKER: PinnedPlace = { lat: 59.8333, lon: 17.6490, label: 'Ulleråker, Uppsala' };
 
+// Neighbourhood-scale projects in Uppsala, the kommun the corpus covers best (99 % of its plans in force with their
+// documents): the questions testers and planners ask, a whole district rather than one house
 const SUGGESTIONS: Suggestion[] = [
-  { question: 'chat.example.storey', place: FJARDINGEN },
-  { question: 'chat.example.jetty' },
-  { question: 'chat.example.attefall' },
-  { question: 'chat.example.subdivide' },
+  { question: 'chat.example.ecoDistrict', place: ULLERAKER },
+  { question: 'chat.example.newDistrict' },
+  { question: 'chat.example.landAllocation' },
+  { question: 'chat.example.transformIndustrial' },
 ];
 
 // The pointer's place on a suggestion card, for the light that follows it

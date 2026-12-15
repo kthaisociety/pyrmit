@@ -74,7 +74,7 @@ Either way the corpus ages: kommuner adopt new plans and revise their översikts
 | 8 GB RAM | Embedding model (0.9–1.7 GB) + store + backend |
 | 2 GB disk (+18.4 GB with the PDFs) | Local corpus (see [Data](#data)) |
 | NVIDIA GPU (optional) | Faster query embeddings; **required only to rebuild the corpus** |
-| `backend/.env` | API keys, Neon `DATABASE_URL`, `JWT_SECRET_KEY`, access-gate password. Ask a maintainer; never commit it. Template: `backend/.env.example` |
+| `backend/.env` | API keys, Neon `DATABASE_URL`, `JWT_SECRET_KEY`. Ask a maintainer; never commit it. Template: `backend/.env.example` |
 
 ### Install
 
@@ -104,7 +104,6 @@ cd ../frontend && bun install
    OPENROUTER_KEY=...            # agent model (openai/gpt-6-luna by default)
    DATABASE_URL=postgresql://... # Neon: users and chats
    JWT_SECRET_KEY=...
-   ACCESS_GATE_PASSWORD=...
    HF_HUB_DISABLE_XET=1          # Hugging Face downloads can hang on Windows without it
    ```
 
@@ -139,7 +138,7 @@ Place evaluation (report: `reports/place_eval_report.md`):
 - `python -m place.bench_answers run --repeats 3` (paid, about $1 for 120 answers) has the chat agent answer the locked cases in `place/cases_answers.jsonl` with and without a pin, and their general questions the same way. `rejudge <file> --judge-model openai/gpt-6-luna` adds a second judge; `compare <before.json> <after.json>` puts two runs side by side (tool calls, searches, points, cost).
 - `python -m place.report --sources … --search name=… --answers … [--compare name=…]` builds the report from the result files and `place/report_findings.md`.
 
-Open <http://localhost:3000>, enter the access-gate password, then sign up. The first start downloads the embedding model from Hugging Face (2.3 GB on a GPU, 570 MB on a CPU), then preloads the store in about 30–60 s.
+Open <http://localhost:3000> and sign up. The first start downloads the embedding model from Hugging Face (2.3 GB on a GPU, 570 MB on a CPU), then preloads the store in about 30–60 s.
 
 > `docker-compose.yml` predates the local corpus (no data mount, no GPU): use the manual setup above.
 
@@ -287,7 +286,7 @@ Cases are in `backend/src/agentic/cases*.jsonl`. Past results are in `backend/da
 pyrmit/
 ├── backend/
 │   ├── src/
-│   │   ├── main.py            # FastAPI app, access gate, routers, store preload
+│   │   ├── main.py            # FastAPI app, routers, store preload
 │   │   ├── embeddings.py      # embedding providers + GPU/ONNX runtime selection
 │   │   ├── routers/           # auth, chat (SSE), docs (open cited PDFs), benchmark, db browser, pipeline, place
 │   │   ├── agentic/           # tool-calling agent, tools, benchmark, cases, reports

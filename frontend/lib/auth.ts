@@ -26,20 +26,6 @@ export function getAuthHeaders(headers?: HeadersInit): Headers {
   return nextHeaders;
 }
 
-function redirectToAccessGate() {
-  if (typeof window === 'undefined') {
-    return;
-  }
-
-  if (window.location.pathname === '/dev-access') {
-    return;
-  }
-
-  const next = `${window.location.pathname}${window.location.search}`;
-  const nextParam = next && next !== '/' ? `?next=${encodeURIComponent(next)}` : '';
-  window.location.assign(`/dev-access${nextParam}`);
-}
-
 export async function authFetch(input: RequestInfo | URL, init: RequestInit = {}) {
   const tokenSent = getStoredAccessToken();
   const response = await fetch(input, {
@@ -48,22 +34,16 @@ export async function authFetch(input: RequestInfo | URL, init: RequestInit = {}
     headers: getAuthHeaders(init.headers),
   });
 
-  if (response.status === 401 || response.status === 403) {
-    const clone = response.clone();
-    const data = await clone.json().catch(() => null);
-    if (data?.detail === 'Access password required') {
-      redirectToAccessGate();
-    } else if (response.status === 401 && typeof window !== 'undefined') {
-      const url = input instanceof Request ? input.url : String(input);
-      const path = new URL(url, window.location.href).pathname.replace(/\/$/, '');
-      if (!['/api/auth/token', '/api/auth/signin', '/api/auth/signup'].includes(path)) {
-        // A late 401 for an old token must not erase a newer login (e.g. from another tab).
-        const currentToken = getStoredAccessToken();
-        if (currentToken === null || currentToken === tokenSent) {
-          clearAccessToken();
-          if (window.location.pathname !== '/auth') {
-            window.location.assign('/auth');
-          }
+  if (response.status === 401 && typeof window !== 'undefined') {
+    const url = input instanceof Request ? input.url : String(input);
+    const path = new URL(url, window.location.href).pathname.replace(/\/$/, '');
+    if (!['/api/auth/token', '/api/auth/signin', '/api/auth/signup'].includes(path)) {
+      // A late 401 for an old token must not erase a newer login (e.g. from another tab).
+      const currentToken = getStoredAccessToken();
+      if (currentToken === null || currentToken === tokenSent) {
+        clearAccessToken();
+        if (window.location.pathname !== '/auth') {
+          window.location.assign('/auth');
         }
       }
     }

@@ -10,16 +10,10 @@ load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 from sqlalchemy import inspect, text
 from db.database import engine, Base
-from dev_access import (
-    is_access_gate_exempt_path,
-    is_dev_access_enabled,
-    request_has_dev_access,
-)
 from embeddings import EmbeddingConfig
-from routers import (access_gate, chat, auth, chunks, agents, db_browser, docs, benchmark, pipeline, place, glossary,
+from routers import (chat, auth, chunks, agents, db_browser, docs, benchmark, pipeline, place, glossary,
                      users, corpus)
 from logging_config import setup_logging
 
@@ -127,21 +121,6 @@ async def lifespan(app: FastAPI):
 app = FastAPI(lifespan=lifespan)
 
 
-@app.middleware("http")
-async def development_access_middleware(request, call_next):
-    if (
-        request.method != "OPTIONS"
-        and is_dev_access_enabled()
-        and not is_access_gate_exempt_path(request.url.path)
-        and not request_has_dev_access(request)
-    ):
-        return JSONResponse(
-            status_code=401,
-            content={"detail": "Access password required"},
-        )
-
-    return await call_next(request)
-
 cors_allowed_origins = [
     origin.strip()
     for origin in os.getenv("CORS_ALLOWED_ORIGINS", "http://localhost:3000").split(",")
@@ -157,7 +136,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(access_gate.router, prefix="/api/access-gate", tags=["access-gate"])
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(users.router, prefix="/api", tags=["users"])
 app.include_router(chat.router, prefix="/api", tags=["chat"])

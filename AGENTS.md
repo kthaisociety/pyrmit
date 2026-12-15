@@ -31,8 +31,6 @@ Next.js Frontend (frontend/ -- port 3000)
     v
 FastAPI Backend (backend/ -- port 8000)
     |
-    |--- Access-gate middleware (main.py + dev_access.py) -- global password, cookie
-    |--- Access gate router (/api/access-gate/unlock)
     |--- Auth router   (/api/auth/*)      -- signup, signin, token, signout, me, password
     |--- Chat router   (/api/chat, /api/chat/stream, /api/sessions/*, /api/history)
     |--- Chunks router (/api/chunks/*)    -- ingest detaljplan PDF/markdown, ingest data folder
@@ -67,7 +65,7 @@ Note: `docker-compose.yml` still defines a local `db` pgvector container (seeded
 | Name       | Location          | Type                 | Purpose                                                      |
 | ---------- | ----------------- | -------------------- | ------------------------------------------------------------ |
 | `backend`  | `backend/`        | Python (FastAPI)     | REST API, auth, chat with RAG, ingestion, DB models          |
-| `frontend` | `frontend/`       | TypeScript (Next.js) | Chat UI with sidebar session list, auth page, access gate    |
+| `frontend` | `frontend/`       | TypeScript (Next.js) | Chat UI with sidebar session list, auth page                 |
 | `agents`   | `backend/src/agents/` | Python               | Multi-agent RAG: LawAgent + DocumentAgent + Orchestrator     |
 | `localrag` | `backend/src/localrag/` | Python             | Local retrieval: GPU embeddings, Swedish BM25, hybrid + rerank, kommun gazetteer, disk store, hosted corpus store, eval |
 | `agentic`  | `backend/src/agentic/` | Python              | Tool-calling agent over the corpus (`CHAT_MODE=agent`), case benchmarks, reports |
@@ -80,7 +78,6 @@ Note: `docker-compose.yml` still defines a local `db` pgvector container (seeded
 
 | Concern                        | Owner          | Key File(s)                                                       |
 | ------------------------------ | -------------- | ----------------------------------------------------------------- |
-| Access gate (global password)  | Backend        | `backend/src/dev_access.py`, `backend/src/routers/access_gate.py`, `backend/src/main.py` |
 | User auth (JWT)                | Backend        | `backend/src/routers/auth.py`, `backend/src/security.py`, `backend/src/dependencies.py` |
 | Auth token storage             | Frontend       | `frontend/lib/auth.ts` (localStorage, `authFetch`)                |
 | Chat session & message history | Backend (DB)   | `backend/src/routers/chat.py`, `backend/src/models.py`                    |
@@ -98,7 +95,7 @@ Note: `docker-compose.yml` still defines a local `db` pgvector container (seeded
 | Embedding benchmark            | Backend        | `backend/src/benchmark/`                                              |
 | Chat UI / session switching    | Frontend       | `frontend/components/Chat.tsx`, `frontend/components/Sidebar.tsx` |
 | Pipeline inspector / DB browser UI | Frontend   | `frontend/components/PipelineTrace.tsx`, `frontend/components/DatabaseBrowser.tsx` |
-| Auth & access-gate pages       | Frontend       | `frontend/app/(protected)/auth/`, `frontend/app/dev-access/`      |
+| Auth page                      | Frontend       | `frontend/app/(protected)/auth/`                                  |
 
 ---
 
@@ -108,7 +105,6 @@ Note: `docker-compose.yml` still defines a local `db` pgvector container (seeded
 
 | Method | Path                               | Purpose                                   |
 | ------ | ---------------------------------- | ----------------------------------------- |
-| POST   | `/api/access-gate/unlock`          | Pass the access gate, set its cookie      |
 | POST   | `/api/auth/signup`                 | Register, returns JWT                     |
 | POST   | `/api/auth/signin`                 | Sign in, returns JWT                      |
 | POST   | `/api/auth/token`                  | OAuth2 password form login, returns JWT   |
@@ -156,12 +152,14 @@ Note: `docker-compose.yml` still defines a local `db` pgvector container (seeded
 | POST   | `/api/benchmark/run`               | Run the agent on a case now (chat settings) and grade it; background job (spends credits) |
 | GET    | `/api/benchmark/run/{job_id}`      | Progress and result of that job (polled) |
 | GET    | `/api/pipeline`                    | Measures of each corpus-building step (crawl coverage, PDF filter errors, OCR benchmark, checks, retrieval eval, plans, tool latency) read from the files the steps write; cached until one changes. Without a corpus: the national snapshot `data/agentic/pipeline-national.json` |
+| POST   | `/api/pipeline/search-test`        | Owners and developers: start a search test on the connected corpus (`{chunks}`, 1-200, default 40) in the background, on the caller's OpenRouter key if saved; 409 while one runs (#124) |
+| GET    | `/api/pipeline/search-test`        | Owners and developers: the one current or latest run (progress, then result or failure message), `null` when none since the backend started |
 | GET    | `/api/place/profile?lat=&lon=&language=` | Place profile of a pinned point, its notes and permits in the page language (`sv`/`en`, default `en`, ADR-0013): property (live), plans with their documents, zones, plans in progress, inside / outside detaljplan (no model call, ADR-0003) |
 | GET    | `/api/place/coverage`              | Every kommun with a snapshot, pilot or plan-layer (code, name, bbox, fetch date); the map no longer reads it, it opens straight on central Uppsala (`PlacePanel.FIRST_VIEW`, set before its first frame) |
 | GET    | `/api/place/review/coverage`       | Every registry kommun and snapshot as a GeoJSON outline: covered, polygons, matched, fetch date, why not (review mode) |
 | GET    | `/api/place/review/plans?bbox=`    | The plan polygons in a box of at most 2° by 1°, at most 4,000, with their match level and `truncated`; 422 for a wider or malformed box (ADR-0008) |
 | GET    | `/api/place/search?q=`             | Property / address / place search for the map (the pilot kommun's property register for a designation such as "Kvarngärdet 10:2", its address register for a street and number, else Nominatim at 1 request/s); 503 when Nominatim is down |
-| GET    | `/api/glossary`                    | The shared glossary, {term: English explanation}, for the page's tooltips; no sign-in (still behind the access gate, ADR-0014) |
+| GET    | `/api/glossary`                    | The shared glossary, {term: English explanation}, for the page's tooltips; no sign-in (ADR-0014) |
 
 ---
 
@@ -217,8 +215,7 @@ curl -X POST http://localhost:8000/api/chunks/ingest-detaljplan \
 ### Run the app on this machine
 
 The app configuration (agent chat, local corpus, GPT-6 Luna) is in `backend/.env` with the secrets, so no
-command-line overrides are needed. Don't blank `ACCESS_GATE_PASSWORD` or override `.env` values when starting it
-for the user. Needs the GPU and `backend/data/` (local store, `corpus/plans.jsonl`).
+command-line overrides are needed. Don't override `.env` values when starting it for the user. Needs the GPU and `backend/data/` (local store, `corpus/plans.jsonl`).
 
 ```bash
 # 0. Nothing already running? (a stale backend on :8000 or frontend on :3000 makes the new one fail)
@@ -230,7 +227,7 @@ cd backend && .venv/Scripts/python.exe -m uvicorn main:app --app-dir src --port 
 # 2. Frontend (background shell), from frontend/
 cd frontend && bun run dev                         # hot reload
 #    or: bun run build && bun run start            # lighter; rebuild after any frontend change
-# 3. http://localhost:3000 -> access-gate password (from backend/.env, the user types it) -> sign in
+# 3. http://localhost:3000 -> sign in
 ```
 
 Check: `curl -s localhost:8000/docs -o /dev/null -w "%{http_code}"` -> 200 (or 401 with the gate on: still up).
@@ -262,9 +259,8 @@ Backend (`backend/.env`), names as read by the code:
 - `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` -- optional, turn on Langfuse tracing of model calls
 - `OPENAI_BASE_URL` -- optional override of the OpenAI endpoint
 - `JWT_SECRET_KEY`, `ACCESS_TOKEN_EXPIRE_MINUTES`
-- `OWNER_EMAILS` -- comma-separated, case-insensitive: these accounts become owners at startup and at each sign-in / sign-up (`backend/src/roles.py`, #112). Never demotes; an owner listed here can't be demoted from the app. The first owner must sign up before anyone else can with that email (no email verification; the access gate is the only fence)
-- `ACCESS_GATE_PASSWORD`, `ACCESS_GATE_COOKIE_DOMAIN`, `ACCESS_GATE_COOKIE_SAMESITE`, `ACCESS_GATE_COOKIE_SECURE`
-- `DEV_ACCESS_PASSWORD`, `APP_ENV`, `CORS_ALLOWED_ORIGINS`, `COOKIE_SAMESITE`, `COOKIE_SECURE`
+- `OWNER_EMAILS` -- comma-separated, case-insensitive: these accounts become owners at startup and at each sign-in / sign-up (`backend/src/roles.py`, #112). Never demotes; an owner listed here can't be demoted from the app. The first owner must sign up before anyone else can with that email (no email verification and no access gate: anyone with the app's URL can sign up, so an owner email should sign up as soon as it is listed)
+- `APP_ENV`, `CORS_ALLOWED_ORIGINS`
 
 Frontend (`frontend/.env`):
 
@@ -288,11 +284,10 @@ Frontend (`frontend/.env`):
 - `backend/src/models.py` -- SQLAlchemy ORM models
 - `backend/src/schemas.py` -- Pydantic request/response schemas
 - `backend/src/security.py` -- JWT creation/decoding, password hashing
-- `backend/src/user_keys.py` -- users' own OpenRouter keys (#108): Fernet-encrypted in `user_api_keys`, `key_for` gives the router the decrypted key or None. The chat runs its model calls inside `llm.openrouter_key(key)`, a ContextVar read by `chat_client_settings` (provider openrouter) and `ask_decision_model`; the agent's worker thread and the claim check's pool run in `contextvars.copy_context()`. Embeddings stay on the shared key. `llm.public_error` keeps keys out of the error texts sent and saved
+- `backend/src/user_keys.py` -- users' own OpenRouter keys (#108): Fernet-encrypted in `user_api_keys`, `key_for` gives the router the decrypted key or None. The chat runs its model calls inside `llm.openrouter_key(key)`, a ContextVar read by `chat_client_settings` (provider openrouter) and `ask_decision_model`; the agent's worker thread and the claim check's pool run in `contextvars.copy_context()`. Embeddings stay on the shared key, except the search test (#124): its thread enters `llm.openrouter_key` itself (ADR-0022), so its question-writing calls and, with an openrouter embedder, its query embeddings run on the caller's key. `llm.public_error` keeps keys out of the error texts sent and saved
 - `backend/src/dependencies.py` -- `get_current_session` checks the bearer JWT and its login session row, `get_current_user` returns its user, `require_role(*roles)` the user if their role is listed, else 403 (#112)
 - `backend/src/roles.py` -- roles owner / developer / user (`STAFF` = owner + developer: ingestion, benchmark runs, and every route of the Benchmark, Pipeline and Database views, which the sidebar hides from users), `OWNER_EMAILS` promotion at startup and sign-in, `set_role` (never the last owner, never an `OWNER_EMAILS` owner)
 - `backend/src/routers/users.py` -- owners list users and change roles
-- `backend/src/routers/access_gate.py` -- Access gate unlock
 - `backend/src/routers/auth.py` -- Signup, signin, token, signout, /me, profile, password
 - `backend/src/routers/chat.py` -- Chat and streaming chat endpoints, chat session CRUD; the streamed answer is generated in a background thread and saved as it goes (see Chat Request)
 - `backend/src/routers/chunks.py` -- Ingestion endpoints
@@ -309,7 +304,8 @@ Frontend (`frontend/.env`):
 - `backend/src/routers/docs.py` -- opens a cited chunk in its original document (PDF page + highlight, or URL text fragment; the PDF comes from `corpus.pdf_files`); chunks come from the agent's corpus tools
 - `backend/src/routers/benchmark.py` -- Benchmark view API: case sets, past results parsed from the result file names, in-memory run jobs (lost on restart)
 - `backend/src/routers/place.py` -- `/api/place/*`
-- `backend/src/routers/pipeline.py` -- Pipeline view API, written for a reader without the project's context: six steps (collect, filter, read/OCR, index, plan registry, search tools), each with what it does, how it is measured, a status, tiles and detail sections, from `data/corpus/check.json`, the manifests, `data/agentic/coverage-*.json` / `replay-*.json`, the PDF filter decisions, `data/eval/ocr-*.json` and the latest `localrag.eval` file; cached until a source file changes; `python -m routers.pipeline --snapshot` refreshes the national snapshot
+- `backend/src/routers/pipeline.py` -- Pipeline view API, written for a reader without the project's context: six steps (collect, filter, read/OCR, index, plan registry, search tools), each with what it does, how it is measured, a status, tiles and detail sections, from `data/corpus/check.json`, the manifests, `data/agentic/coverage-*.json` / `replay-*.json`, the PDF filter decisions, `data/eval/ocr-*.json` and the latest `localrag.eval` file; cached until a source file changes; `python -m routers.pipeline --snapshot` refreshes the national snapshot. Also the search test routes (#124): one run per process, held in memory, in its own thread; the section marked `search_test` is where the view shows it (set in `_tools_step` and in the snapshot)
+- `backend/src/localrag/search_modes.py` -- the search test (#124): `sample_chunks` (half statute, half municipal; random rowid lookups on a large store), `write_natural_question` (chat model), `reference_questions` (a statute section in four spellings, a property label as kommun + N:N, a plan identifier with and without `P`/`DP`), `search_question` (semantic / keyword / hybrid, top 10, a municipal chunk within its kommun), `build_report`, `run_search_test`
 - `backend/src/benchmark/` -- the early retrieval-only embedding benchmark on the pgvector tables: `export_corpus.py`, `models.toml`, `questions.jsonl`, `generate_questions.py`, `run.py` (hit@k / recall@5 / MRR; vectors cached in `src/benchmark/cache/`, results in `src/benchmark/results/`). Its frozen corpus `src/benchmark/data/corpus.jsonl` (gitignored) also holds the 7 `legacy:` documents `corpus.extract` keeps
 - `reports/` -- the benchmark, technical, hosting and place-evaluation reports (generated into `../pyrmit_doc/` by `agentic.report`, `agentic.report_technical`, `place.report`: copy them here after regenerating) and the hand-written architecture report and status deck (HTML, printed to PDF with headless Chrome)
 - `backend/src/place/` -- `sources.py` (layers, attribute mapping, pilot kommuner), `fetch.py` (snapshot CLI), `registry.py` (`plan_sources.json`, built from the survey in `docs/research/`), `plan_layers.py`, `plan_links.py`, `review.py` (review mode, ADR-0008), `store.py` (`PlaceStore`, STRtree per layer), `live.py`, `profile.py` (`build_profile`), `permits.py`, `context.py` (the place as text for the agent), `geocode.py`, `check_sources.py` / `check_search.py` / `bench_answers.py` / `bench.py` / `report.py` (the evaluation, see Place Lookup)
@@ -323,18 +319,15 @@ Frontend (`frontend/.env`):
 
 ### Frontend (TypeScript / Next.js)
 
-- `frontend/next.config.js` -- `/api/*` rewrite to the backend
-- `frontend/lib/auth.ts` -- Token storage (localStorage), `authFetch`, access-gate redirect
+- `frontend/next.config.js` -- `/api/*` rewrite to the backend; `/dev-access` (the removed access gate page) redirects to `/`
+- `frontend/lib/auth.ts` -- Token storage (localStorage), `authFetch` (back to `/auth` on a 401)
 - `frontend/lib/i18n.tsx` -- `LanguageProvider` (page language, remembered in localStorage `pyrmit.language`, glossary fetched once), `useLanguage().t` (its type: `Translate`), `fill` for `{name}` placeholders (ADR-0012)
 - `frontend/lib/messages.ts` -- the page's texts, `en` and `sv`, one key per text
 - `frontend/app/globals.css` + `frontend/tailwind.config.js` -- the look: colours, one shadow and three easings as CSS variables with dark values (`--ink`, `--line`, `--mist`, `--brand`, `--brand-ink` = the brand as text, `--danger` / `--ok` / `--warn` and their `-tint`), under the Tailwind names `brand`, `brand-dark`, `brand-tint`, `brand-ink`, `danger`, `ok`, `warn` (`text-danger`, `bg-warn-tint`...) and `font-display` (Schibsted Grotesk from `app/layout.tsx`); the restyled views take their colours from these (the staff views, Benchmark / Pipeline / Database, and a few hover tints still write their own). The chat's motion is in classes prefixed `ui-` (`ui-rise`, `ui-shimmer`, `ui-word`, `ui-flag`, `ui-pin-drop`...), the source and map panels' under `.source-*` / `.place-map`, the settings page's surfaces in `ui-card` (a card of the page), `ui-field` (a text field with the message box's focus ring) and `ui-primary` (the brand button of a form's main action), its other buttons `ui-pill` / `ui-icon-button` as under an answer; one rule ends every animation and transition at once under `prefers-reduced-motion`, except the spinners (`ui-ring`, `animate-spin`). `ui-fresh` on an answer makes its citation numbers and flags pop in, only for an answer written on this page. Every button shrinks a little when pressed, except one as wide as its row (`w-full`): one global rule, so a button sets no press of its own. In the built CSS a hand-written `.ui-*` rule comes after the plain utilities and before the variant ones (`hover:`, `dark:`), so it beats the first and loses to the second
-- `frontend/components/LanguageSwitch.tsx` -- SV / EN switch, a segmented control whose pill slides to the chosen language on the app's spring, on the access gate, the sign-in page and first in Settings (#133, look #162)
+- `frontend/components/LanguageSwitch.tsx` -- SV / EN switch, a segmented control whose pill slides to the chosen language on the app's spring, on the sign-in page and first in Settings (#133, look #162)
 - `frontend/components/Term.tsx` -- a Swedish domain term, with its glossary explanation as tooltip on the English page (ADR-0014)
-- `frontend/lib/dev-access.ts`, `frontend/lib/access-gate-server.ts` -- Access-gate cookie helpers
 - `frontend/app/(protected)/page.tsx` -- Main page: Sidebar + Chat
 - `frontend/app/(protected)/auth/page.tsx` -- Login / signup
-- `frontend/app/(protected)/layout.tsx` -- Server-side guard: redirects to `/dev-access` without the access-gate cookie
-- `frontend/app/dev-access/` -- Access-gate password page
 - `frontend/components/QuestionCard.tsx` -- The agent's question card (`QuestionCard`, `getQuestionCard`), see Agentic RAG
 - `frontend/components/Chat.tsx` -- Message list, SSE stream consumption, session history fetch; a new chat is announced
   to the sidebar on the `session_id` event and a question taken in an existing chat through `onAsked` (the page then
@@ -353,7 +346,7 @@ Frontend (`frontend/.env`):
   "Worked for N s" and the number of tool calls, that opens the steps. An answer reopened from the history has no
   measured time and says "Steps"
 - `frontend/components/StartScreen.tsx` -- a new chat before its first question: the frog, the headline and four
-  suggested questions about Uppsala and Swedish law, each asked when clicked; one comes with a place (Fjärdingen, an 1880 town plan in the riksintresse Uppsala stad), which the chat pins, shows on the map and sends as the question's place (`Chat.askSuggestion`, #162) (hidden in a window under 620 px high); it keeps the room (`slotRef`) the chat lifts its message box into
+  suggested neighbourhood-scale projects in Uppsala (an eco-district in Ulleråker, the southeastern districts around Bergsbrunna, land allocation in Östra Sala backe, turning Boländerna into a mixed district), each asked when clicked; one comes with a place (Ulleråker, plans in progress on the esker's water protection area), which the chat pins, shows on the map and sends as the question's place (`Chat.askSuggestion`, #162) (hidden in a window under 620 px high); it keeps the room (`slotRef`) the chat lifts its message box into
 - `frontend/components/PipelineTrace.tsx` -- "Inspect pipeline" panel rendering `pipeline` events (live or from saved `trace`): a totals line (time, tokens, cost) then one collapsible step per stage (Understand, Retrieve, Agents, Verdict, Answer) with a one-line summary, and the stage's API calls nested inside (assigned by call kind/name in `stepOf`). An expanded `view_map_area` / `view_pdf_page` tool call shows the image the agent looked at: traces store no images (tool records carry `tool` + `image`), `ToolImage` re-renders them from the call's arguments via `/api/docs/tool-image` (older traces: tool taken from the call name)
 - `frontend/components/DatabaseBrowser.tsx` -- Database view of the agent's corpus only (store `local` in the API;
   the "pgvector tables" toggle and every Neon mention went in #114, the legacy routes stay): its name and detail from
@@ -389,13 +382,18 @@ Frontend (`frontend/.env`):
   (floating search, Enter only; a match becomes a grey proposed pin with "Pin here"), `PlaceChip` (the chat's pinned
   place above the input), `glass.ts` (the shared glass style); `frontend/lib/place.ts` -- types
   and `fetchPlaceProfile`
-- `frontend/components/BenchmarkOverview.tsx` -- the Benchmark tab's first view, "Approaches tested" (#116): one table per study, solutions by benchmark set with the success rate, cost and time per answer, the best result per set in green (ties too), the study's best configuration and the one in use badged, a solution's full measures and source files on click
-- `frontend/components/BenchmarkUppsala.tsx` -- the Benchmark tab "Uppsala case study", in cards like "Approaches tested": headline tiles, the hand-written reading (`uppsala_findings.json`: a figure, a title, two sentences each), the four modes with the mode confusion as a heatmap, the answer formats against the four mode formats (paired difference and interval as a dot and a line), pin vs address vs address looked up with `look_up_place`, when asking back is right, the claim check (d1.3 ultra) as one stacked bar against Jev, document coverage (plans in force with documents by decade, guidance topics), and every case grouped by mode with its answers as markdown
-- `frontend/components/BenchmarkBrowser.tsx` -- Benchmark view (sidebar, above Database), opening on "Approaches tested" with "Uppsala case study" and "Case by case" beside it: browse the case sets, a case's
+- `frontend/components/BenchmarkOverview.tsx` -- the Benchmark tab's "Approaches tested" view, second after the Uppsala case study (#116): one table per study, solutions by benchmark set with the success rate, cost and time per answer, the best result per set in green (ties too), the study's best configuration and the one in use badged, a solution's full measures and source files on click
+- `frontend/components/BenchmarkUppsala.tsx` -- the Benchmark tab "Uppsala case study", in cards like "Approaches tested": headline tiles, the hand-written reading (`uppsala_findings.json`: a figure, a title, two sentences each), the four modes with the mode confusion as a heatmap, the answer formats against the four mode formats (paired difference and interval as a dot and a line), pin vs address vs address looked up with `look_up_place`, when asking back is right, the claim check (the chat's live one, Jev) as one stacked bar against d1.3 ultra, document coverage (plans in force with documents by decade, guidance topics), and every case grouped by mode with its answers as markdown
+- `frontend/components/BenchmarkBrowser.tsx` -- Benchmark view (sidebar, above Database), opening on "Uppsala case study" with "Approaches tested" and "Case by case" beside it: browse the case sets, a case's
   reference (verdicts, key points, evidence, source, map crop) and past results, and "Test with the agent" (run + judge)
 - `frontend/components/PipelineBrowser.tsx` -- Pipeline view (sidebar, below Benchmark), progressive: an introduction,
   a strip of the six steps (key number + status, click to open), one card per step (status, tiles; opened: what it does,
-  how it is measured, collapsible detail sections), a glossary
+  how it is measured, collapsible detail sections), a glossary. Given the user's `role`, owners and developers also get
+  `SearchTest` in the section marked `search_test`
+- `frontend/components/SearchTest.tsx` -- the search test (#124): "Chunks to sample" + "Run search test", progress
+  polled every 2 s, the table (share found in the top 1 / 5 / 10 per question kind, spelling and mode) and the misses
+  (ranks, top results, keyword tokens with the discarded ones marked), "Export result" saves a finished run as one
+  JSON file (#148, `search-test-<time>-<chunks sampled>-chunks.json`); English only (ADR-0012)
 - `frontend/components/Sidebar.tsx` -- Session list, new chat, Benchmark / Pipeline / Database buttons, and at the bottom the profile button (initial + name) that opens Settings (#133). Always rendered: `collapsed` folds it into a 64 px rail of icons (each icon named by its `title`, the frog becomes the Open sidebar button on hover or keyboard focus) and `onToggle` is its one menu button; a chat that appears after the first fetch glides in with its title typed out. The chats are listed under the period they were last written in (`periodOf` on `updated_at`: today, yesterday, the 7 and 30 days before, then the month of this year, then the year)
 - `frontend/components/Settings.tsx` -- Language, profile, password and the other settings in the chat's look (#162, replacing the iOS style of #134): a back icon button and a title in `font-display`, then each section a `ui-card` on the white page under a display-font heading, with no entrance animation (a staggered rise-in was tried and found distracting), `ui-field` fields, `ui-primary` for a form's main action, `ui-pill` for the others, danger / ok colours from the variables, so dark mode follows the app's. `ApiKeySettings` and `UserRoleSettings` repeat its class strings; `tests/look.ts` (`rawColourClasses`) lets their tests fail on any raw Tailwind palette colour
 - `frontend/components/UserRoleSettings.tsx` -- Settings section for owners: every user with a role select; the last owner and `OWNER_EMAILS` owners are locked, a 409's message is shown (#112)
@@ -471,7 +469,7 @@ Frontend (`frontend/.env`):
 
 The frontend uses `POST /api/chat/stream` (SSE); `POST /api/chat` runs the same logic without streaming.
 
-1. Access-gate middleware, then `get_current_user` checks the bearer JWT and its login session.
+1. `get_current_user` checks the bearer JWT and its login session.
 2. The chat session is created or looked up; the user message and an empty assistant message (status `streaming`) are saved. The answer is generated in a background thread independent of the HTTP connection: the response only relays its events, so closing the tab or opening another chat neither stops nor loses the answer.
 3. A model call rewrites the latest message as a standalone English query (location, units and project type from the last 5 messages) and decides the answer language on a first `LANG: sv|en` line (`answer_language.split_language`, ADR-0011).
 4. `parse_query` extracts location, units and project type by regex.
@@ -499,10 +497,6 @@ Gotchas: a location the regex misses ("for Vallentuna": only in / at / i / på /
 ```
 
 `ACCESS_TOKEN_EXPIRE_MINUTES` (default 10080, 7 days) sets both the JWT expiry and the session row's `expires_at`.
-
-## Access Gate
-
-When `ACCESS_GATE_PASSWORD` (or `DEV_ACCESS_PASSWORD`) is set, every backend request except `/api/access-gate/unlock` and OPTIONS returns 401 `"Access password required"` unless it carries the `dev_access_granted` cookie or an `x-access-gate-password` header. The frontend's `authFetch` redirects to `/dev-access` on that response.
 
 ---
 
@@ -964,14 +958,16 @@ place's data) and put to the claim check; `modes --single-format` is the ablatio
 replaced by one); `modes --variant <name> --set hosted` runs an answer format of `VARIANTS` (`live` = the agent's,
 `modes` = the four old mode formats kept in `MODE_FORMATS`, `single`, `hybrid`, `hybrid-cite`, `hybrid-cite-v2` = what
 went live, its headings in English only since #147) on the larger hosted dev set (`hosted_dev_cases`), and `summary` compares every variant with `modes` on the
-questions both answered (`format_comparison`: paired difference with a bootstrap interval); `jev <files>` reruns the claim check of stored answers with Jev and stores its verdicts per stretch
+questions both answered (`format_comparison`: paired difference with a bootstrap interval); `compare <files>` reruns the claim check of stored answers with `COMPARE_MODEL` (d1.3 ultra) and stores its verdicts per stretch
 (`claim_compare`); `coverage` (free) measures Uppsala in the corpus database: plans in force of the plan layer with
 linked documents / plankarta / text, by decade, and guidance topics by title; `summary --pins <place-answers file> [--locate <place-answers file of an address run with look_up_place>]`
 writes `data/agentic/uppsala-study.json`, with the reading in `agentic/uppsala_findings.json` (hand-written: update it
-after a new run). The study's runs check claims with `liquid/d1.3-ultra` (`CLAIM_MODEL`, set as `bench.CLAIM_OPTIONS`; Liquid's decision model on
-the same System One endpoint; it answered a few calls 422 that Jev takes). The run of 2026-12-01 on the hosted corpus
-(`LOCAL_RAG_STORE=neon`, `or-bge-m3`; main needs the unpooled Neon host: the pooler refuses the `search_path` option):
-see the tab; the files are named in it.
+after a new run). The study's runs check claims with the chat's live check (`CheckOptions` defaults, Jev; until 2026-12-15 they used
+`liquid/d1.3-ultra`, now the comparison model). The run of 2026-12-15 on the three-kommun dump (`pyrmit-corpus-20261215T154927`, Uppsala / Stockholm /
+Vallentuna, restored in a local Postgres and served with `LOCAL_RAG_STORE=neon`, `or-bge-m3`, as the deployed app;
+main needs the unpooled Neon host for the hosted one: the pooler refuses the `search_path` option): see the tab; the
+files are named in it. Its raw result files are gitignored (too big for a reviewable PR): only `uppsala-study.json` is
+versioned.
 The check itself is graded against a referee (Claude Opus 5.5 through OpenRouter, #125): `python -m agentic.claim_referee run --out <answers.json>` (paid, resumes) answers the 15 Uppsala place cases with a pin and with the address plus the 15 general questions of `agentic/referee_questions.json` (locked; tuning / validation split by case) and keeps every stretch with the check's verdict (`not_checked` when the check or its call failed; question cards only counted); `referee <answers.json> --out <reference.json>` shows the cost estimate before any call, retries an unreadable reply once (then `no_verdict`) and freezes the labels with the check's version (a hash of `claim_check.py`); `report <reference.json> --out <md>` gives the agreement per condition, form and split label, tuning and validation apart, with every disagreement; `recheck <reference.json> [--core] [--supported-at N] [--skip-hedges] [--per-sentence]` runs the check, with those changes switched on, on the saved answers and prints, for tuning and for validation, its agreement next to the frozen one and the share of the referee's "no" claims still flagged. Tuning the check (#126, ADR-0018 to 0021): the four changes are fields of `claim_check.CheckOptions` (`question` strict / core, `supported_at`, `skip_hedges`: a hedge gets the verdict `skipped` and is never flagged, `per_sentence`), whose defaults are the live check the chat runs. `tune <reference.json> --out <md>` (Jev calls) rechecks each of `TUNE_VARIANTS` alone and the kept ones together against the current check rechecked in the same run; a change is kept when validation agreement rises, the share of "no" claims still flagged does not fall and no validation stretch is unlabelled, and the report ends with what to make live. A change that cuts answers differently (`--per-sentence`) needs labels first: `prompts <reference.json> --per-sentence --out <folder>` writes one referee prompt per answer with unlabelled stretches (free, answered in a Claude session as `<n>.reply.txt`), `labels <reference.json> <folder>` reads the replies into the rows' `labels` map, never over a frozen label. Making the winner live is a manual step: change the `CheckOptions` defaults. The real `tune` run (2026-11-25, `reports/claim_check_tune.md`): no change clearly beat the current check, the defaults are unchanged. A measure to trust (#128, ADR-0022, ADR-0023): `second <reference.json>` has a second referee of another model family (GPT-6 Luna, `SECOND_REFEREE_MODEL`; cost shown first, resumes) label the same stretches, as `second` on each item and `second_referee` on the row, never over the first referee's labels. A stretch the two disagree on, on two levels ("yes" against "partly" / "no"; `needed` for an uncited sentence), is disputed (`standing`): left out of every agreement figure (`report`, `recheck`, `tune`, `measure`) and listed in the report; a reference without a second referee counts as before. `cases <reference.json> --out <cases.json>` (free) builds the known-answer cases from the claims both referees call supported: the claim untouched, with a number its source states changed to one no source states, and with its source swapped for a chunk only another case's answers cite (rows without place data only); the same reference always gives the same cases. `measure <reference.json> <cases.json> --out <md>` (Jev calls) checks the saved answers one at a time, as the chat does, and gives per split the agreement on the agreed stretches, the share of each kind of case the check gets right, the seconds per answer (median, max) and the mean number of Jev calls, with a table of the answers over `SLOW_SECONDS` (2 s). `ClaimCheck` carries `calls` and `seconds` for that; they stay out of the saved `claim_check` event. The real runs (2026-11-25, `reports/claim_check_measure.md`, cases in `data/agentic/referee-cases-20261125.json`): the second referee cost $0.07 and disputes 142 of 472 stretches (it is the stricter one: 73 claims "yes" -> "partly", 64 uncited sentences "not needed" -> "needed"); 263 cases (137 untouched, 36 number, 90 source). The current check on validation: 81% agreement on the 96 agreed stretches, 95% of the untouched claims passed, 87% of the number-changed and 100% of the source-swapped ones caught, 0.3 s per answer (median, max 0.5 s) with 6.6 Jev calls. A better check (#129, ADR-0024, ADR-0025): three more fields of `CheckOptions`; `each_sentence` is on since the real `improve` run, the other two are off. `each_sentence`: a claim of several sentences is judged sentence by sentence against the claim's own chunks, each sentence in a Jev call of its own (a second pool, `_SENTENCE_POOL`, so a claim's worker never waits on calls queued behind itself), asked also whether it states a fact; the claim is "unsupported" when a fact-stating sentence is not backed, and those sentences are its `unbacked`. `additions`: Jev is also asked, in the same call, whether the claim says something its sources do not state; backed only when it adds nothing. `levels`: a cited claim gets `level` full / partly / none; the verdict of a partly backed claim stays "unsupported", so everything that flags on the verdict flags it as before. `Claim.level` and `Claim.unbacked` are part of the saved `claim_check` event (with the live check: `level` None, `unbacked` the sentences not backed). `improve <reference.json> <cases.json> --out <md>` (Jev calls) measures the current check and each of `IMPROVE_VARIANTS` with `measure` in one run, then the winning ones together; a change wins (`wins`) when, on validation, both its agreement on the agreed stretches and its share of known-answer cases right (the three kinds together) are higher; the report ends with what to make live or why nothing won. `measure` now also lists the known-answer cases the check got wrong and the match on three levels. Making the winner live stays a manual change of the `CheckOptions` defaults. The real `improve` run (2026-11-26, `reports/claim_check_improve.md`, 2.6 min): `each_sentence` won and is now the `CheckOptions` default, so the chat runs it. On validation: agreement 81% -> 83% (80/96), known-answer cases right 95% -> 96% (74/77; number-changed caught 13 -> 14 of 15), still 0.4 s per answer (median, max 0.6 s) but 12.8 Jev calls instead of 6.6. A thin margin (2 stretches, 1 case), and on tuning the cases right fell 96% -> 95%. `additions` raised agreement most (89%) but flagged 5 of 37 untouched claims; `levels` changes no verdict and matched the referees' three levels on 76% (44/58). `IMPROVE_VARIANTS` now holds only `additions` and `levels`. What is behind the numbers: `python -m agentic.claim_audit recheck | audit | report <results.json>` (`recheck` puts
 stored answers to the check again, `audit` has a model of another family label each claim's kind and form and say
 whether its cited chunks back it, `report` writes `reports/claim_support_eval.md`: support with an interval, per kind
@@ -1222,7 +1218,6 @@ moved (KTHAIS -> Projekt) made Turbopack panic ("Next.js package not found"): de
 > If a bug occurs, you should always be able to answer:
 > **"Is this a data/retrieval bug (backend) or a display/UX bug (frontend)?"**
 
-- **Access gate**: 401 "Access password required" -> `backend/src/dev_access.py`, cookie settings, `frontend/lib/auth.ts`
 - **Auth bugs**: 401 "Could not validate credentials" -> expired/missing JWT, `JWT_SECRET_KEY`, `backend/src/security.py`, `backend/src/dependencies.py`
 - **Wrong answer style** (generic RAG vs feasibility verdict): check the translated query and `parse_query` output (logged in observations as `parsed_location` / `parsed_units`)
 - **RAG quality bugs**: open the "Pipeline inspector" on the answer (rewritten query, route, retrieved chunks + distances), or try queries in the Database view's semantic search; also retrieval logs/Langfuse (source, chunk_index, distance, preview) -> `backend/src/agents/base.py`, chunk sizes, embeddings
