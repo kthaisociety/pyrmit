@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 
 from localrag import service
@@ -30,3 +32,11 @@ def test_no_database_at_all_raises(monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)
     with pytest.raises(KeyError):
         service.corpus_database_url()
+
+
+def test_a_result_row_names_its_source_as_the_index_does():
+    """The Database view and the chat show the source the way `chunk_source` writes it (#124)."""
+    chunk = {"chunk_id": "c1", "doc_id": "d1", "kind": "pdf", "chunk_index": 3, "url": "https://x/p.pdf",
+             "kommun": "Vallentuna", "title": "Detaljplan för centrum", "header": "h", "text": "Byggnadsarea 200 m2"}
+    row = service._row(SimpleNamespace(chunk=chunk, score=0.123456789))
+    assert (row["source"], row["chunk_id"], row["score"]) == ("Vallentuna – Detaljplan för centrum", "c1", 0.123457)

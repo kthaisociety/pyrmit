@@ -4670,6 +4670,7 @@
     },
     {
      "title": "Search quality (retrieval evaluation)",
+     "search_test": true,
      "summary": "recall@5 88 % on the national corpus, 94 % on the 2026-10-22 one",
      "text": "45 questions written for real use cases (4 kommuner), each labelled with the passages that answer it: recall@5 = share of the expected passages in the first 5 results. The national corpus has three times more passages for these kommuner: no expected passage is missing, but some fall to ranks 7-12 behind other documents of the same kommun (the statutes are unchanged). hybrid-sv-stem is the agent's search.",
      "table": {
