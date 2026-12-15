@@ -18,7 +18,7 @@ import SourceViewer, { type Citation } from '@/components/SourceViewer';
 import CitedMarkdown, { type ClaimFlag } from '@/components/CitedMarkdown';
 import PlaceChip from '@/components/place/PlaceChip';
 import PlacePanel from '@/components/place/PlacePanel';
-import { placeFromHistory, placeLabel, pointLabel, type Pin } from '@/lib/place';
+import { placeFromHistory, placeLabel, pointLabel, type Pin, type PinnedPlace } from '@/lib/place';
 
 interface Message {
   id?: number;
@@ -816,7 +816,19 @@ export default function Chat({ sessionId, onSessionCreated, onAsked, onTitled }:
   // `answer`: the message answers the agent's question card (from the card, the chat input, or a pin from its button).
   // `again` (AID-79): ask the last question again in place of the last answer, "regenerate" when that answer was
   // saved (the server replaces it), "resend" when the server refused the question and saved nothing.
-  const send = async (text: string, answer = false, again?: 'regenerate' | 'resend') => {
+  // A suggestion of the start screen: one with a place pins it, shows it on the map and asks about it
+  const askSuggestion = (question: string, place?: PinnedPlace) => {
+    if (place) {
+      setPin({ lat: place.lat, lon: place.lon });
+      setPinLabel(place.label);
+      openMap();
+    }
+    void send(question, false, undefined, place);
+  };
+
+  // place: the chat's place for this question, given by a suggestion that set it in this same click (state set now
+  // is not read until the next render)
+  const send = async (text: string, answer = false, again?: 'regenerate' | 'resend', place?: PinnedPlace) => {
     const trimmedInput = text.trim();
     if (!trimmedInput || busy) return;
     if (answer) setAwaitingPin(null); // the card is answered: no pin waits to answer it any more
@@ -866,7 +878,7 @@ export default function Chat({ sessionId, onSessionCreated, onAsked, onTitled }:
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ messages: newHistory, session_id: sessionId,
-                               place: pin ? { ...pin, label: pinLabel } : null,
+                               place: place ?? (pin ? { ...pin, label: pinLabel } : null),
                                ...(answer ? { answer_to_question: true } : {}),
                                ...(again === 'regenerate' ? { regenerate: true } : {}) }),
         signal: controller.signal,
@@ -1140,7 +1152,7 @@ export default function Chat({ sessionId, onSessionCreated, onAsked, onTitled }:
         </div>
       </div>
 
-      {empty && <StartScreen onAsk={(question) => void send(question)} slotRef={slotRef} />}
+      {empty && <StartScreen onAsk={askSuggestion} slotRef={slotRef} />}
 
       {/* Says "Copied" for two seconds; empty the rest of the time, so a screen reader hears it when it comes.
           bottom-[150px]: clear of the message box with a place chip above it */}

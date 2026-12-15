@@ -193,3 +193,32 @@ def test_looking_up_a_file_that_cannot_exist_makes_no_request(site):
 
 def test_only_crawled_pdfs_have_an_ocr_output(site):
     assert pdf_files.ocr_path("law:plan_och_bygglag") is None
+
+
+# --- a PDF the kommun took down ----------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("status", [404, 410])
+def test_a_pdf_the_site_no_longer_has_is_gone(site, status):
+    site.pages["https://orebro.se/plan.pdf"] = (status, b"not found")
+    pdf_files.pdf_path("pdf:1880:dd", "https://orebro.se/plan.pdf")
+    assert pdf_files.is_gone("https://orebro.se/plan.pdf")
+
+
+@pytest.mark.parametrize("status, body", [(503, b"busy"), (200, b"<html>Sidan finns inte</html>")])
+def test_a_failure_that_does_not_say_the_pdf_is_gone_is_not_gone(site, status, body):
+    """A busy server or an error page answered 200 may still have the PDF: only 404 / 410 say it does not."""
+    site.pages["https://orebro.se/plan.pdf"] = (status, body)
+    pdf_files.pdf_path("pdf:1880:dd", "https://orebro.se/plan.pdf")
+    assert not pdf_files.is_gone("https://orebro.se/plan.pdf")
+
+
+def test_a_pdf_back_on_the_site_is_no_longer_gone(site):
+    site.pages["https://orebro.se/plan.pdf"] = (404, b"not found")
+    pdf_files.pdf_path("pdf:1880:dd", "https://orebro.se/plan.pdf")
+    site.pages["https://orebro.se/plan.pdf"] = (200, PDF)
+    pdf_files.pdf_path("pdf:1880:dd", "https://orebro.se/plan.pdf")
+    assert not pdf_files.is_gone("https://orebro.se/plan.pdf")
+
+
+def test_a_pdf_never_asked_for_is_not_gone(site):
+    assert not pdf_files.is_gone("https://orebro.se/never.pdf")

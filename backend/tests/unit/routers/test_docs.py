@@ -114,3 +114,28 @@ def test_scanned_pdf_without_word_positions_opens_at_the_cited_page(scanned_with
 
 def test_scanned_pdf_without_word_positions_opens_without_highlight(scanned_without_positions):
     assert _locate(scanned_without_positions)["highlighted"] is False
+
+
+# --- a PDF the kommun took down ----------------------------------------------------------------------------------
+
+def _cited_pdf(monkeypatch, *, gone: bool) -> str:
+    """A cited chunk of a crawled PDF that this install cannot get; its site answered 404 when `gone`."""
+    chunk_id = f"gone-{next(_ids)}"
+    chunk = {"chunk_id": chunk_id, "doc_id": "pdf:1880:dd", "url": "https://www.orebro.se/plan.pdf",
+             "kind": "pdf", "title": "Detaljplan för Tullen 8", "text": PASSAGE}
+    tools = SimpleNamespace(get_chunk=lambda wanted: chunk if wanted == chunk_id else None)
+    monkeypatch.setitem(sys.modules, "agentic.service", SimpleNamespace(get_tools=lambda: tools))
+    monkeypatch.setattr(corpus.pdf_files, "pdf_path", lambda doc_id, url: None)
+    monkeypatch.setattr(corpus.pdf_files, "ocr_path", lambda doc_id: None)
+    monkeypatch.setattr(corpus.pdf_files, "is_gone", lambda url: gone)
+    return chunk_id
+
+
+def test_a_pdf_the_kommun_took_down_is_reported_gone(monkeypatch):
+    located = _locate(_cited_pdf(monkeypatch, gone=True))
+    assert (located["type"], located["source_host"]) == ("gone", "www.orebro.se")
+
+
+def test_a_pdf_that_failed_for_another_reason_still_opens_its_link(monkeypatch):
+    """A busy site may still have it: the viewer opens the original link, as before."""
+    assert _locate(_cited_pdf(monkeypatch, gone=False))["type"] == "url"

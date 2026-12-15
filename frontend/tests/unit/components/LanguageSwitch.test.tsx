@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import LanguageSwitch from '@/components/LanguageSwitch';
 import { LanguageProvider } from '@/lib/i18n';
+import { rawColourClasses } from '../../look';
 
 afterEach(() => {
   document.documentElement.lang = '';
@@ -36,5 +37,15 @@ describe('LanguageSwitch', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Svenska' }));
 
     expect(screen.getByRole('button', { name: 'English' })).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  describe('in the new look (#162)', () => {
+    it('slides on the app spring in the app colours', () => {
+      /** The pill under the chosen language moves on the app's spring easing and the switch uses its colours. */
+      const { container } = render(<LanguageSwitch />, { wrapper: LanguageProvider });
+
+      expect(container.querySelector('[class*="var(--spring)"]')).not.toBeNull();
+      expect(rawColourClasses(container)).toEqual([]);
+    });
   });
 });

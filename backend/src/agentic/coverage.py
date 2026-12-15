@@ -36,6 +36,7 @@ from lxml import html as lxml_html
 from corpus.common import (
     DOCUMENTS_PATH,
     MUNICIPALITIES_PATH,
+    RESULTS_ROOT,
     USER_AGENT,
     WEB_DIR,
     read_jsonl,
@@ -46,7 +47,7 @@ from corpus.pdf_filter import DECISIONS_PATH
 HERE = Path(__file__).resolve().parent
 SOURCES_PATH = HERE / "coverage_sources.jsonl"
 PLANS_PATH = HERE / "coverage_plans.jsonl"
-RESULTS_DIR = HERE.parent / "data" / "agentic"
+RESULTS_DIR = RESULTS_ROOT / "agentic"  # backend/data/agentic, as the other benchmarks (HERE.parent is src/)
 SAMPLE = 30
 PLANS_PER_KOMMUN = 20  # listed plans fetched per municipality (a random sample of the list)
 DELAY = 2.0

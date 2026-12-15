@@ -184,7 +184,7 @@ describe('the pinned place in the chat', () => {
 
 const INPUT_PLACEHOLDER = 'Ask about building permits...';
 const HEADLINE = { level: 1, name: 'What would you like to build?' };
-const SUGGESTION = 'What does PBL say about building height restrictions?';
+const SUGGESTION = 'Can I build a jetty on the Fyris River in Uppsala?';
 
 describe('a new chat after a conversation', () => {
   it('shows the start screen again, without the conversation', async () => {
@@ -1795,6 +1795,23 @@ describe('the start screen of a new chat', () => {
 
     await waitFor(() => expect(sent).not.toBeNull());
     expect(sent!.messages).toEqual([{ role: 'user', content: SUGGESTION }]);
+  });
+
+  it('asks a pinned suggestion with its place and opens the map', async () => {
+    /** The suggestion that comes with a pin sends its point as the chat's place and shows it on the map. */
+    let sent: { messages: { role: string; content: string }[]; place: Record<string, unknown> | null } | null = null;
+    server.use(http.post('*/api/chat/stream', async ({ request }) => {
+      sent = (await request.json()) as typeof sent;
+      return sse({ type: 'session_id', session_id: 's9' }, { type: 'done', session_id: 's9' });
+    }));
+    chat();
+
+    await userEvent.click(screen.getByRole('button', { name: /storey/ }));
+
+    await waitFor(() => expect(sent).not.toBeNull());
+    expect(sent!.messages).toEqual([{ role: 'user', content: 'Can I add a storey to the house here in Fjärdingen?' }]);
+    expect(sent!.place).toEqual({ lat: expect.closeTo(59.856, 2), lon: expect.closeTo(17.632, 2), label: 'Fjärdingen, Uppsala' });
+    expect(await screen.findByRole('complementary', { name: 'Map' })).toBeInTheDocument();
   });
 
   it('leaves the start screen once a question is asked', async () => {

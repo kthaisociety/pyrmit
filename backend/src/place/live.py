@@ -60,7 +60,7 @@ def _query(params: dict) -> list[dict]:
     raise AssertionError("unreachable")
 
 
-def _designation(kommun: str, fastighet: str) -> str:
+def designation(kommun: str, fastighet: str) -> str:
     """'KUNGSÄNGEN 7:8' -> 'Uppsala Kungsängen 7:8' (the kommun name, then the trakt in title case)."""
     trakt, _, number = fastighet.strip().rpartition(" ")
     return f"{kommun} {trakt.title()} {number}" if trakt else f"{kommun} {fastighet.strip()}"
@@ -104,7 +104,7 @@ def _uppsala_property(kommun: str, lon: float, lat: float) -> dict | None:
     except PlaceSourceUnavailable:
         parts = hits  # the parcel at the point: a property in several parts shows only this one
     geometry = unary_union([shape(part["geometry"]) for part in parts])
-    return {"designation": _designation(kommun, fastighet), "geometry": mapping(geometry),
+    return {"designation": designation(kommun, fastighet), "geometry": mapping(geometry),
             "addresses": _addresses_on(geometry), "source": "Uppsala kommun", "fetched": today()}
 
 
