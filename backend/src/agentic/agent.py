@@ -31,13 +31,17 @@ TOOLS_GUIDE = """You have tools over an offline corpus:
 - The websites of all 290 kommuner (pages about bygglov, avlopp, taxor, planbesked, översiktsplan, detaljplaner) and PDFs linked from them (planbeskrivningar, plankartor, översiktsplaner, taxor). Coverage is uneven: a document may be missing.
 
 How to work (on a planning question; an off-topic message follows the off-topic rule instead):
-1. Identify the kommun and the place (find_kommun). Note what the corpus has for that kommun.
+0. Plan before the first tool call, in a few words of your own reasoning: the kind of question (its mode), the facts
+   the answer needs, and where each one is (the pinned or looked-up place's data, a statute, a kommun document, the
+   plan registry). Call the tools for those facts first; add a call only when a result shows a fact you need.
+1. Identify the kommun and the place: the pin, look_up_place for a named address or property, else find_kommun. Note
+   what the corpus has for that kommun.
 2. Work out which rules decide the case: is the site inside a detaljplan? national rules (bygglov/anmälan, förhandsbesked, strandskydd, jordbruksmark, sammanhållen bebyggelse, VA)? local rules (detaljplan provisions, översiktsplan intentions, local guidance, fees)?
-3. For a site inside a detaljplan that no pinned place lists, list the kommun's plans (plans, with words of the area name) and read the plan's
+3. For a site inside a detaljplan that no pinned or looked-up place lists, list the kommun's plans (plans, with words of the area name) and read the plan's
    rules as a table (plan_rules: building area, heights, storeys, plot size, prickmark...); the plankarta shows
    which area carries which code: when the question names a property (e.g. "Grimsta 5:125") or a precise place, open
    the plankarta around it (view_map_area with the plankarta doc_id and the property number) and only apply the rules
-   of the zone the property is in. Search in Swedish (search), use grep for exact terms (plan names, property designations, 'nockhöjd', 'byggnadsarea', amounts), read the promising chunks/documents fully (read), quote the exact statute sections (law_section). Look at a plankarta image only if the needed rule is spatial or the text is missing (view_pdf_page).
+   of the zone the property is in. Search in Swedish (search), use grep for exact terms (plan names, property designations, 'nockhöjd', 'byggnadsarea', amounts), read the promising chunks/documents fully (read), quote the exact statute sections (law_section). A rule is not settled by the section that states it: law_section ends with the sections it refers to (Refers to) and those that refer to it (Referred to by), where its exceptions, conditions and the rules that bring a requirement back usually sit. Before concluding that something is required, exempt or allowed, read the ones that may change that, together in one turn. Look at a plankarta image only if the needed rule is spatial or the text is missing (view_pdf_page).
    search, grep and list_documents take doc_types (detaljplan, oversiktsplan, bygglov, strandskydd, avlopp, taxa,
    other) and title_contains to stay within some documents (e.g. the översiktsplan of a big kommun);
    grep(output='documents') shows which documents mention a term.
@@ -50,15 +54,19 @@ How to work (on a planning question; an off-topic message follows the off-topic 
 5. Local evidence decides most cases: before answer_ready, have read (read / list_documents + read) the kommun's most
    relevant document in full (the detaljplan, översiktsplan or guidance page for the place and topic) and grep'd the
    decisive exact terms (plan name, 'byggnadsarea', 'nockhöjd', 'förhandsbesked', ...).
-6. As soon as the main points of the answer are supported by sources, call answer_ready (alone) with the kind of
+6. Drop dead ends: when two searches or greps for the same fact give nothing usable, the corpus most likely lacks it:
+   stop looking for it and say in the answer that it is missing, and where the user can find it if you know.
+7. As soon as the main points of the answer are supported by sources, call answer_ready (alone) with the kind of
    question (mode). Do not keep searching for marginal details; say what is unknown instead. You will then write the
    final answer."""
 
 PIN_GUIDE = """What a pin on the map changes. A question is specific when it is about one place: it names an address, a property designation, a named plan or aktbeteckning, or says "here", "my plot", "our house" and the like. Any other planning question is a general question: how a rule, procedure, fee or document works, in Sweden or in a kommun as a whole. An off-topic message follows the off-topic rule whether or not a place is pinned: no search and no offer to pin.
-- Specific, with a pin: the pinned place lists the plans that apply. Read their documents with read_plan first, without searching for them, and an amendment together with the plan it amends, as listed: it changes that plan where they differ. Answer from the passages, citing them, and search further only for what the plans do not settle, such as statute text.
+- Specific, with a pin: the pinned place lists the plans that apply. Read their documents with read_plan first, without searching for them, and an amendment together with the plan it amends, as listed: it changes that plan where they differ. Make that read_plan call in the same turn as the other first calls you already know you need (the statute sections, a search), not alone, and skip it when the passages an earlier answer's work note cites already settle the question (reuse them);
+otherwise call read_plan again. Answer from the passages, citing them, and search further only for what the plans do not settle, such as statute text.
 - A plan listed as "Text not read": name the plan, say its text is not read, give the kommun's link listed with it and answer from the statutes.
 - General, with a pin: answer generally, without bringing in the plan or the pinned place's other data.
-- Specific, without a pin: when the answer turns wholly on where it is (a new house, a large extension, dividing land, which plan applies to "here"), your first call is ask_user with offer_pin, before any search: ask which place. When a general rule already answers it (new windows, a pond, repainting, a deck), answer with that rule, say in one sentence that the detaljplan may change it, and offer to pin the property for an exact answer.
+- An address or property designation in the question, other than the pin (the named-place rule), with or without a pin: look it up with look_up_place in the same turn as the other first calls, then follow the rules for a pinned place for it (its plans with read_plan); when another place is pinned, say in one sentence that the answer is about the named place, not the pin. Ask which place only when look_up_place lists several kommuner or finds none. A town, district or street is an area, not one site: answer for it as a general question in its kommun.
+- Specific, without a pin and without a named place: when the answer turns wholly on where it is (a new house, a large extension, dividing land, which plan applies to "here"), your first call is ask_user with offer_pin, before any search: ask which place. When a general rule already answers it (new windows, a pond, repainting, a deck), answer with that rule, say in one sentence that the detaljplan may change it, and offer to pin the property for an exact answer.
 - General, without a pin: answer with the search tools and close with one sentence's offer to pin a place for an exact answer."""
 
 ASK_GUIDE = """Answer first, ask only when you cannot answer (ask_user). Decide this before any search. If you can give
@@ -74,8 +82,8 @@ only for these facts:
   area, and the answer turns wholly on where it is ("Kan jag bygga ett hus här?", "Vad får jag bygga på min tomt?"):
   ask where it is, with offer_pin;
 - what is to be built or done, when the user has not said ("Kan jag bygga det?", "Is my project allowed?");
-- which kommun a place name means, when it exists in several (e.g. Kungsängen, Bergshamra, Ekeby), also when the
-  question is general.
+- which kommun a place name means, when find_kommun or look_up_place lists several kommuner for it (e.g. Kungsängen,
+  Bergshamra, Ekeby), also when the question is general.
 Do not ask:
 - for a size, height, distance, use or number: give the routes instead;
 - on a general question (how a rule, procedure, fee, deadline or document works, what a kommun plans, "in general"):
@@ -120,6 +128,8 @@ MODES_GUIDE = """Kinds of questions (the mode of answer_ready; a question can mi
   detaljplan vs förhandsbesked + bygglov, liten avvikelse, dispens, shared facilities as a gemensamhetsanläggning),
   and what you need to know from the user.
 - off_topic: the question is not about Swedish planning, building or land law (see the off-topic rule below).
+A follow-up about an earlier answer keeps the mode its work note gives, unless the user asks something new (the form
+they ask for is the Form rule's).
 """ + "\n" + ASK_GUIDE
 
 OFF_TOPIC_GUIDE = """Off-topic questions. Some messages are not about Swedish planning, building or land law:
@@ -171,9 +181,12 @@ ANSWER_FORMAT = """Answer in markdown, in the answer language (see the answer-la
 In explain / propose / develop, add a **Verdict:** line only if the user asks whether something is allowed: as the first line of the answer, on its own, with the mode's first heading on the next line.
 Citations: name the law reference (e.g. PBL 9 kap. 4 §) or document in the sentence, and put the source id right after the claim as [c:<chunk_id>] (several: [c:<id>; c:<id>]). Copy ids exactly (16 characters) and never nest brackets: write "PBL 9 kap. 4 § allows … [c:<id>]", not "[PBL 9 kap. 4 § [c:<id>]]". Quote decisive Swedish wording verbatim, as the answer-language rule says.
 Grounding rules (all modes but off_topic): every rule, number, fee, deadline or document fact must carry the [c:<chunk_id>] of a tool result
-that states it (tool results show these ids). If you did not read it in a tool result, do not state it, or say it
-must be checked.
-Completeness (all modes but off_topic): the user will act on this answer, so before writing go through your tool results and include every rule, condition, procedural step, fee, deadline and site constraint (strandskydd, farmland, flood, noise, risk, VA, heritage...) that bears on the question, each with its source; an adviser flags a constraint rather than omits it. Be complete on what the sources say and silent on what they do not."""
+that states it (tool results show these ids), or, for what an earlier answer stated, the id its work note gives for
+it: reuse that answer's sources instead of calling its tools again. If you did not read it in a tool result, do not
+state it, or say it must be checked.
+Versions (all modes but off_topic): tool results give a document's plan stage and the day it was fetched (when it was collected, not when it was issued), and its title often a year. When sources give different figures or rules for the same thing (a draft and an adopted plan, an older and a newer taxa or guide), use the newest one in force, name the version you used (title, stage or year) in the sentence, and say that the sources conflict and what the other one says.
+Completeness (all modes but off_topic): the user will act on this answer, so before writing go through your tool results and include every rule, condition, procedural step, fee, deadline and site constraint (strandskydd, farmland, flood, noise, risk, VA, heritage...) that bears on the question, each with its source; an adviser flags a constraint rather than omits it. Be complete on what the sources say and silent on what they do not.
+Form: when the user asks for a form (a length, a language, a translation or summary of an earlier answer), that form wins over the mode's headings and the completeness rule; keep the sources' [c:id]s, from the work note for an earlier answer."""
 # "Completeness" replaced "prefer fewer, well-sourced points" on 2026-10-21: the agent left facts it had read out of
 # its answer; +0.03 / +0.05 key points (MiMo / Luna judge) on the 52 dev cases, same latency and cost (benchmark
 # report 2.9, with the rejected variants: per-mode recipes + site checklist, MiMo Flash as the agent)
@@ -182,7 +195,20 @@ Completeness (all modes but off_topic): the user will act on this answer, so bef
 # questions (live run, 2026-11-07). It names no language: the model still decides it (ADR-0011)
 ANSWER_LANGUAGE_REMINDER = ("Write it in the user's language as the answer-language rule says: Swedish if they wrote "
                             "Swedish, otherwise English, whatever the language of the sources. Headings, any verdict line and "
-                            "every sentence are in that one language.")
+                            "every sentence are in that one language: in a Swedish answer the format's headings are "
+                            "translated too (**Svar:**, not **Answer:**).")
+WORDS_SHOWN = 300  # characters of the user's own words quoted with a language reminder
+
+
+def language_reminder(reminder: str, words: str) -> str:
+    """`reminder` followed by the user's own words: an English question after a pinned place (Swedish names, statute
+    text) and a Swedish conversation was answered in Swedish (live run, 2026-12-13). The model still decides the
+    language from them (ADR-0011)."""
+    words = " ".join(str(words or "").split())
+    if not words:
+        return reminder
+    shown = words if len(words) <= WORDS_SHOWN else words[:WORDS_SHOWN].rsplit(" ", 1)[0] + " ..."
+    return f'{reminder} The user\'s latest message, in their own words: "{shown}"'
 
 # After Swedish tool results the model wrote its question card in Swedish for an English question (missing-info eval,
 # 2026-11-12): the same drift as in answers, so the same reminder follows each turn's tool results while it can ask
@@ -235,6 +261,7 @@ class AgentRun:
     answer: str = ""
     steps: list[dict] = field(default_factory=list)       # one entry per tool call
     seen_chunks: list[str] = field(default_factory=list)  # every chunk id a tool showed
+    places: list[str] = field(default_factory=list)  # registry data of the places look_up_place found (AID-129)
     cited_chunks: list[str] = field(default_factory=list)
     usage: dict = field(default_factory=lambda: {"input_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0, "cost": 0.0})
     llm_calls: int = 0
@@ -246,6 +273,9 @@ class AgentRun:
     questions: list[AskedQuestion] = field(default_factory=list)
     offer_pin: bool = False  # ask_user: the card also offers to pin the place on the map
     error: str | None = None
+    # record=True (AID-124): {"instructions", "tools": the schemas offered, "turns": one per model call, with the
+    # input it was sent, its output items, usage and time, and the "tool_results" of the calls it made, whole}
+    transcript: dict = field(default_factory=dict)
 
 
 def _add_usage(total: dict, usage) -> None:
@@ -334,6 +364,11 @@ def questions_text(questions: list[AskedQuestion]) -> str:
     return "\n".join(asked.question for asked in questions)
 
 
+def _copy(items: list) -> list:
+    """A deep copy that later changes to the conversation do not reach (the recorded input of a model call)."""
+    return json.loads(json.dumps(items, ensure_ascii=False, default=str))
+
+
 def _run_call(tools: CorpusTools, call) -> tuple:
     try:
         arguments = json.loads(call.arguments or "{}")
@@ -347,15 +382,21 @@ def _run_call(tools: CorpusTools, call) -> tuple:
 def run_agent(question: str, tools: CorpusTools, history: list[dict] | None = None, model: str | None = None,
               effort: str = "medium", explore_effort: str | None = "low", max_steps: int = 10,
               on_event: Callable[[dict], None] | None = None, disabled_tools: set[str] | None = None,
-              allow_ask: bool = True) -> AgentRun:
+              allow_ask: bool = True, record: bool = False, known: list[str] | None = None,
+              words: str | None = None) -> AgentRun:
     """`effort` for the final answer, `explore_effort` for the tool-calling turns (None: same as `effort`).
     `disabled_tools` removes tools for a run (benchmark ablations, e.g. no map reading); `allow_ask=False` leaves
-    ask_user out (the message answers the agent's own question)."""
+    ask_user out (the message answers the agent's own question). `record=True` keeps the whole loop in
+    `run.transcript` and asks the model for its reasoning summary. `known`: chunk ids earlier answers cited (their
+    work notes in `history`), seen from the start. `words`: the user's own words when `question` puts context before
+    them (a pinned place), quoted with the language reminders; default `question`."""
     client = get_openai_client()
     model = resolve_model_name(model or os.getenv("AGENT_MODEL", DEFAULT_MODEL))
     explore_effort = explore_effort or effort
     emit = on_event or (lambda event: None)
-    run = AgentRun()
+    run = AgentRun(seen_chunks=list(known or []))
+    answer_reminder = language_reminder(ANSWER_LANGUAGE_REMINDER, words or question)
+    ask_reminder = language_reminder(ASK_LANGUAGE_REMINDER, words or question)
     started = time.perf_counter()
     conversation: list = list(history or []) + [{"role": "user", "content": question}]
     pool = ThreadPoolExecutor(max_workers=6)
@@ -367,6 +408,22 @@ def run_agent(question: str, tools: CorpusTools, history: list[dict] | None = No
     instructions = SYSTEM_PROMPT.replace(NATIONAL_SCOPE, kommun_scope(tools)) + note
     if not allow_ask:
         instructions = instructions.replace(ASK_GUIDE, ANSWERED_GUIDE)
+    summary = {"summary": "auto"} if record else {}
+    if record:
+        run.transcript = {"instructions": instructions, "tools": schemas, "turns": []}
+
+    def record_turn(step: int, turn_effort: str, sent: list | None, offered: list, response, output_text: str,
+                    turn_started: float, tool_choice: str | None = None) -> None:
+        if not record:
+            return
+        usage: dict = {}
+        _usage_dict(usage, getattr(response, "usage", None))
+        run.transcript["turns"].append({
+            "turn": step, "model": model, "effort": turn_effort, "tools": [tool["name"] for tool in offered],
+            "tool_choice": tool_choice, "input": sent,
+            "output": _copy([item.model_dump(exclude_none=True) for item in getattr(response, "output", None) or []]),
+            "output_text": output_text, "usage": usage, "ms": round((time.perf_counter() - turn_started) * 1000),
+            "tool_results": []})
     # An image goes with the next model call only (re-sending every image each turn multiplied the input tokens):
     # `fresh` = attached, not sent yet; `shown` = sent once, replaced by text before the following call
     fresh: list[int] = []
@@ -392,13 +449,17 @@ def run_agent(question: str, tools: CorpusTools, history: list[dict] | None = No
             conversation.append({"role": "user", "content": "Tool budget reached: call answer_ready now with the "
                                                             "mode of the question."})
         send_images_once()
+        offered = [ANSWER_READY_TOOL] if last else schemas
+        sent = _copy(conversation) if record else None
         response = client.responses.create(
             model=model, instructions=instructions, input=conversation,
-            tools=[ANSWER_READY_TOOL] if last else schemas, reasoning={"effort": explore_effort},
+            tools=offered, reasoning={"effort": explore_effort, **summary},
             **({"tool_choice": "required"} if last else {}),
         )
         run.llm_calls += 1
         _add_usage(run.usage, response.usage)
+        record_turn(step, explore_effort, sent, offered, response, response.output_text or "", turn_started,
+                    "required" if last else None)
         calls = [item for item in response.output if item.type == "function_call"]
         turn_event(step, explore_effort, response, turn_started,
                    ", ".join(f"{c.name}({c.arguments})" for c in calls) or "answered directly")
@@ -423,7 +484,7 @@ def run_agent(question: str, tools: CorpusTools, history: list[dict] | None = No
             run.mode = mode if mode in MODES else None
             fmt = f"the {run.mode} format" if run.mode else "the required format"
             conversation.append({"type": "function_call_output", "call_id": call.call_id,
-                                 "output": f"Write the final answer now, in {fmt}. {ANSWER_LANGUAGE_REMINDER}"})
+                                 "output": f"Write the final answer now, in {fmt}. {answer_reminder}"})
             asked_for_answer = True
         work = [c for c in calls if c.name not in ("answer_ready", "ask_user")]
         for call in work:
@@ -434,12 +495,18 @@ def run_agent(question: str, tools: CorpusTools, history: list[dict] | None = No
         for call, arguments, result, ms in pool.map(lambda c, context: context.run(_run_call, tools, c),
                                                     work, contexts):
             run.seen_chunks.extend(chunk_id for chunk_id in result.chunk_ids if chunk_id not in run.seen_chunks)
-            reminder = f"\n\n{ASK_LANGUAGE_REMINDER}" if allow_ask and call is work[-1] else ""
+            if result.place:
+                run.places.append(result.place)
+            reminder = f"\n\n{ask_reminder}" if allow_ask and call is work[-1] else ""
             conversation.append({"type": "function_call_output", "call_id": call.call_id,
                                  "output": result.text + reminder})
             if result.image_png:
                 fresh.append(len(conversation))
                 conversation.append(image_message(result))
+            if record:
+                run.transcript["turns"][-1]["tool_results"].append({
+                    "call_id": call.call_id, "name": call.name, "arguments": arguments, "output": result.text,
+                    "chunk_ids": result.chunk_ids, "error": result.error, "image": bool(result.image_png), "ms": ms})
             run.steps.append({"tool": call.name, "arguments": arguments, "chunks": result.chunk_ids,
                               "output_chars": len(result.text), "image": bool(result.image_png), "ms": ms, "turn": step,
                               "error": result.error})
@@ -456,11 +523,12 @@ def run_agent(question: str, tools: CorpusTools, history: list[dict] | None = No
         # The final answer, streamed: the only turn that uses the answer effort
         if not asked_for_answer:
             conversation.append({"role": "user", "content": "Tool budget reached: answer now with the evidence you have, "
-                                                            f"in the required format. {ANSWER_LANGUAGE_REMINDER}"})
+                                                            f"in the required format. {answer_reminder}"})
         turn_started = time.perf_counter()
         send_images_once()
+        sent = _copy(conversation) if record else None
         stream = client.responses.create(model=model, instructions=instructions, input=conversation,
-                                         reasoning={"effort": effort}, stream=True)
+                                         reasoning={"effort": effort, **summary}, stream=True)
         parts, final = [], None
         for event in stream:
             if event.type == "response.output_text.delta" and event.delta:
@@ -475,6 +543,7 @@ def run_agent(question: str, tools: CorpusTools, history: list[dict] | None = No
         if final is not None:
             _add_usage(run.usage, final.usage)
             turn_event(run.llm_calls, effort, final, turn_started, "final answer")
+        record_turn(run.llm_calls, effort, sent, [], final, run.answer, turn_started)
 
     # Every "c:<id>", also inside grouped citations like "[c:<id>; c:<id>]" or "[PBL 9 kap. 4 §; c:<id>]"
     run.cited_chunks = list(dict.fromkeys(re.findall(r"c:([0-9a-f]{8,16})(?![0-9a-f])", run.answer)))

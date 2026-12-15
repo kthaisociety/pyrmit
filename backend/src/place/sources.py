@@ -118,7 +118,8 @@ SECTION_KINDS = {"protected_areas": "protected", "natura2000": "natura2000", "na
 # (until Lantmäteriet's services are approved)
 PILOTS = {
     "0380": {"name": "Uppsala", "layers": UPPSALA_LAYERS, "property_service": "uppsala",
-             "addresses": f"{UPPSALA_MAP}/11"},  # Adresser: the kommun's belägenhetsadresser (Name, PostCity)
+             "addresses": f"{UPPSALA_MAP}/11",  # Adresser: the kommun's belägenhetsadresser (Name, PostCity)
+             "properties": f"{UPPSALA_MAP}/51"},  # Fastighetsgränser: "fastighet" = "TRAKT 7:8", one row per part
 }
 
 
