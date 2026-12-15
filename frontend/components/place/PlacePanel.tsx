@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Layers, Loader2, X } from 'lucide-react';
+import { Layers, MapPin, X } from 'lucide-react';
 
 import PlaceCard from '@/components/place/PlaceCard';
 import { GLASS } from '@/components/place/glass';
@@ -42,8 +42,8 @@ function outlinesOf(profile: PlaceProfile | null): PlaceOutline[] {
   ];
 }
 
-// The share of the panel the card covers: expanded from 38 % of the height, collapsed or empty a strip (a wider one
-// with an action)
+// The share of the panel the sheet covers: expanded from 38 % of the height, collapsed a strip; without a pin only
+// the hint at the bottom; a wider strip with an action
 function sheetCover(hasCard: boolean, expanded: boolean, hasAction: boolean): number {
   if (hasCard && expanded) return 0.6;
   const strip = hasCard ? 0.16 : 0.1;
@@ -55,7 +55,7 @@ function sheetCover(hasCard: boolean, expanded: boolean, hasAction: boolean): nu
 function sheetTop(hasCard: boolean, expanded: boolean, hasAction: boolean): string {
   if (hasCard && expanded) return 'top-[38%]';
   if (hasCard) return hasAction ? 'top-[calc(100%-12rem)]' : 'top-[calc(100%-7.5rem)]';
-  return hasAction ? '' : 'top-[calc(100%-4.25rem)]';
+  return '';
 }
 
 // A search match on the map, waiting for "Pin here" before the pin moves
@@ -71,14 +71,14 @@ function ProposalCard({ proposal, onCancel, onConfirm }: {
       <button
         type="button"
         onClick={onCancel}
-        className="rounded-lg px-2 py-1 text-[13px] text-zinc-600 transition-transform duration-100 hover:bg-black/5 active:scale-95 dark:text-zinc-300"
+        className="rounded-lg px-2 py-1 text-[13px] text-zinc-600 hover:bg-black/5 dark:text-zinc-300"
       >
         {t('place.cancel')}
       </button>
       <button
         type="button"
         onClick={onConfirm}
-        className="rounded-lg bg-blue-500 px-3 py-1 text-[13px] font-semibold text-white shadow-sm transition-transform duration-100 hover:bg-blue-600 active:scale-95"
+        className="rounded-lg bg-brand px-3 py-1 text-[13px] font-semibold text-white shadow-sm hover:bg-brand-dark"
       >
         {t('place.pinHere')}
       </button>
@@ -126,6 +126,18 @@ function ReviewCard({ coverage, plans, zoomedIn, error }: {
       {zoomedIn && plans?.truncated && (
         <p className="text-amber-700 dark:text-amber-400">{t('place.plansTruncated')}</p>
       )}
+    </div>
+  );
+}
+
+// What the sheet shows while the first place is looked up: the shape of a card, in grey
+function CardSkeleton() {
+  return (
+    <div aria-hidden className="space-y-2.5 pt-1">
+      <div className="ui-skeleton h-[18px] w-[55%]" />
+      <div className="ui-skeleton h-[13px] w-[80%]" />
+      <div className="ui-skeleton h-11 w-full !rounded-xl" />
+      <div className="ui-skeleton h-11 w-full !rounded-xl" />
     </div>
   );
 }
@@ -216,7 +228,7 @@ export default function PlacePanel({ pin, onPinChange, onClose, onProfile, actio
   return (
     <aside
       aria-label={t('place.map')}
-      className={`place-map relative h-full w-[440px] shrink-0 overflow-hidden border-l border-zinc-200 bg-zinc-100 ${SYSTEM_FONT} motion-safe:animate-[slide-in-right_280ms_cubic-bezier(0.32,0.72,0,1)] dark:border-zinc-800 dark:bg-zinc-900`}
+      className={`place-map relative h-full w-[440px] shrink-0 overflow-hidden border-l border-zinc-200 bg-zinc-100 ${SYSTEM_FONT} animate-[slide-in-right_240ms_var(--out)] dark:border-zinc-800 dark:bg-zinc-900`}
     >
       <div className="absolute inset-0">
         <PlaceMap pin={pin} outlines={outlines} bounds={FIRST_VIEW}
@@ -251,8 +263,8 @@ export default function PlacePanel({ pin, onPinChange, onClose, onProfile, actio
         aria-label={t('place.reviewCoverage')}
         aria-pressed={reviewOn}
         title={t('place.reviewCoverage')}
-        className={`absolute right-3 top-[132px] z-10 grid size-8 place-items-center rounded-full transition-transform duration-100 active:scale-90 ${
-          reviewOn ? 'bg-blue-500 text-white shadow-sm' : `text-zinc-600 dark:text-zinc-300 ${GLASS}`
+        className={`absolute right-3 top-[132px] z-10 grid size-8 place-items-center rounded-full ${
+          reviewOn ? 'bg-brand text-white shadow-sm' : `text-zinc-600 dark:text-zinc-300 ${GLASS}`
         }`}
       >
         <Layers size={15} aria-hidden />
@@ -262,46 +274,56 @@ export default function PlacePanel({ pin, onPinChange, onClose, onProfile, actio
         type="button"
         onClick={onClose}
         aria-label={t('place.closeMap')}
-        className={`absolute right-3 top-3 z-10 grid size-8 place-items-center rounded-full text-zinc-600 transition-transform duration-100 active:scale-90 dark:text-zinc-300 ${GLASS}`}
+        className={`ui-close absolute right-3 top-3 z-10 grid size-9 place-items-center rounded-xl text-zinc-600 transition-[background-color,transform] duration-150 hover:bg-white dark:text-zinc-300 dark:hover:bg-zinc-800 ${GLASS}`}
       >
         <X size={16} strokeWidth={2.5} />
       </button>
 
-      <div
-        className={`absolute inset-x-2 bottom-2 z-10 flex flex-col overflow-hidden rounded-[22px] transition-[top] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${GLASS} ${
-          sheetTop(hasCard, expanded, Boolean(action))
-        }`}
-      >
-        <button
-          type="button"
-          onClick={() => setExpanded((open) => !open)}
-          disabled={!hasCard}
-          aria-label={expanded ? t('place.collapseCard') : t('place.expandCard')}
-          aria-expanded={expanded}
-          className="flex shrink-0 justify-center pb-1 pt-2 disabled:cursor-default"
+      {!hasCard && !action && (
+        <p className={`ui-fade absolute inset-x-3 bottom-3 z-10 flex items-center gap-3 rounded-[18px] p-3 text-sm text-zinc-800 dark:text-zinc-100 ${GLASS}`}>
+          <span className="grid size-9 shrink-0 place-items-center rounded-[11px] bg-brand-tint text-brand-ink">
+            <MapPin size={17} aria-hidden />
+          </span>
+          {t('place.clickToPin')}
+        </p>
+      )}
+
+      {(hasCard || action) && (
+        <div
+          className={`ui-sheet-up absolute inset-x-3 bottom-3 z-10 flex flex-col overflow-hidden rounded-[22px] transition-[top] duration-300 ease-[var(--out)] ${GLASS} ${
+            sheetTop(hasCard, expanded, Boolean(action))
+          }`}
         >
-          <span className="h-[5px] w-9 rounded-full bg-zinc-400/60 dark:bg-zinc-500/60" />
-        </button>
-        {action && <div className="shrink-0 px-4 pb-3">{action}</div>}
-        <div className="flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
-          {!pin && !action && (
-            <p className="py-1 text-[13px] text-zinc-500 dark:text-zinc-400">{t('place.clickToPin')}</p>
-          )}
-          {pin && !settled && (
-            <p role="status" className="mb-3 flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-              <Loader2 size={12} className="animate-spin" aria-hidden /> {t('place.lookingUp')}
-            </p>
-          )}
-          {shown?.error && settled && (
-            <p role="alert" className="text-[13px] text-red-600 dark:text-red-400">{fill(t('place.lookupError'), { error: shown.error })}</p>
-          )}
-          {shown?.profile && (
-            <div className={settled ? '' : 'opacity-50 transition-opacity'}>
-              <PlaceCard profile={shown.profile} />
-            </div>
-          )}
+          {/* Without a card there is nothing to fold: the sheet holds the action alone */}
+          <button
+            type="button"
+            onClick={() => setExpanded((open) => !open)}
+            disabled={!hasCard}
+            aria-label={expanded ? t('place.collapseCard') : t('place.expandCard')}
+            aria-expanded={expanded}
+            className="flex shrink-0 justify-center pb-2 pt-2 disabled:cursor-default"
+          >
+            <span className="h-1 w-9 rounded-full bg-zinc-900/15 dark:bg-zinc-500/60" />
+          </button>
+          {action && <div className="shrink-0 px-4 pb-3">{action}</div>}
+          <div className={`flex-1 overflow-y-auto overscroll-contain px-4 ${hasCard ? 'pb-4' : ''}`}>
+            {hasCard && !settled && (
+              <p role="status" className={shown?.profile ? 'mb-3 text-xs text-zinc-500 dark:text-zinc-400' : 'sr-only'}>
+                {t('place.lookingUp')}
+              </p>
+            )}
+            {hasCard && !settled && !shown?.profile && <CardSkeleton />}
+            {shown?.error && settled && (
+              <p role="alert" className="text-[13px] text-red-600 dark:text-red-400">{fill(t('place.lookupError'), { error: shown.error })}</p>
+            )}
+            {shown?.profile && (
+              <div className={settled ? 'ui-fade' : 'opacity-50 transition-opacity'}>
+                <PlaceCard profile={shown.profile} />
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </aside>
   );
 }

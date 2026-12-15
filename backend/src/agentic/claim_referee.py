@@ -1424,7 +1424,7 @@ def _agent_answer(cases: list[dict]) -> Callable[[dict], dict]:
         try:
             run = run_agent(question, tools, effort=os.getenv("AGENT_EFFORT", "medium").strip(),
                             explore_effort=os.getenv("AGENT_EXPLORE_EFFORT", "medium").strip() or None,
-                            max_steps=int(os.getenv("AGENT_MAX_STEPS", "10")))
+                            max_steps=int(os.getenv("AGENT_MAX_STEPS", "10")), words=typed)
         except Exception as exc:  # noqa: BLE001 - a failed run is a saved row, not a crash of the run
             return {"error": f"{type(exc).__name__}: {str(exc)[:MISSING_CHARS]}"}
         return {"answer": run.answer, "questions": [{"question": q.question, "options": q.options} for q in run.questions],

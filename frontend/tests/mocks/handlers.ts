@@ -21,11 +21,17 @@ export const handlers = [
   http.get('*/api/place/review/plans', () => HttpResponse.json(reviewPlans)),
   http.get('*/api/sessions', () =>
     HttpResponse.json([
-      { id: 's1', title: 'Bygglov Storgatan 3', created_at: '2026-10-01T10:00:00Z' },
-      { id: 's2', title: null, created_at: '2026-10-02T10:00:00Z' },
+      { id: 's1', title: 'Bygglov Storgatan 3', created_at: '2026-10-01T10:00:00Z', updated_at: '2026-10-01T10:00:00Z' },
+      { id: 's2', title: null, created_at: '2026-10-02T10:00:00Z', updated_at: '2026-10-02T10:00:00Z' },
     ]),
   ),
   http.delete('*/api/sessions/:sessionId', () => new HttpResponse(null, { status: 204 })),
+  // The image an agent tool call looked at (a map area, a PDF page): the first bytes of a PNG. Bytes, not a Blob:
+  // jsdom's Blob has no stream() on Node 22
+  http.get('*/api/docs/tool-image', () =>
+    HttpResponse.arrayBuffer(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).buffer,
+                             { headers: { 'Content-Type': 'image/png' } }),
+  ),
   // The user's own OpenRouter key (issue #108): none set, the feature on
   http.get('*/api/auth/api-key', () => HttpResponse.json({ enabled: true, has_key: false, last4: null })),
 ];

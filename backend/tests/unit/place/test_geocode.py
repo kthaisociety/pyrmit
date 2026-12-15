@@ -33,12 +33,16 @@ def register_entry(name, lat, lon, city="Uppsala"):
 class FakeNominatim:
     """Nominatim, and Uppsala's address register beside it (empty unless given entries, or down)."""
 
-    def __init__(self, results=(), status=200, register=(), register_status=200):
+    def __init__(self, results=(), status=200, register=(), register_status=200, properties=()):
         self.results, self.status, self.requests = list(results), status, []
         self.register, self.register_status, self.register_requests = list(register), register_status, []
+        self.properties, self.property_requests = list(properties), []
 
     def client(self):
         def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.host == "kartportal.uppsala.se" and "/51/" in request.url.path:
+                self.property_requests.append(request)
+                return httpx.Response(self.register_status, json={"features": self.properties})
             if request.url.host == "kartportal.uppsala.se":
                 self.register_requests.append(request)
                 return httpx.Response(self.register_status, json={"features": self.register})
@@ -210,3 +214,41 @@ def test_a_number_never_finds_a_longer_number(store, fast):
                                         register_entry("Rälsvägen 1E", 59.86, 17.65)])
     [match] = search_places("Rälsvägen 1, Uppsala", client=nominatim.client(), store=store, throttle=fast)
     assert match["label"] == "Rälsvägen 1E, Uppsala"
+
+
+# --- the kommun's property register ----------------------------------------------------------------------------
+
+def property_part(fastighet, west, south, size=0.001):
+    ring = [[west, south], [west + size, south], [west + size, south + size], [west, south + size], [west, south]]
+    return {"type": "Feature", "properties": {"fastighet": fastighet},
+            "geometry": {"type": "Polygon", "coordinates": [ring]}}
+
+
+@pytest.mark.parametrize("query", ["Kvarngärdet 10:2", "Uppsala Kvarngärdet 10:2", "kvarngärdet 10:2, Uppsala"])
+def test_a_property_designation_is_found_in_the_kommuns_register(store, fast, query):
+    """OpenStreetMap knows no designations: Nominatim gave the district Kvarngärdet (live run, 2026-12-13)."""
+    nominatim = FakeNominatim([nominatim_hit(59.87, 17.65, "Kvarngärdet", kind="suburb")],
+                              properties=[property_part("KVARNGÄRDET 10:2", 17.640, 59.870)])
+    [match] = search_places(query, client=nominatim.client(), store=store, throttle=fast)
+    assert match["label"] == "Uppsala Kvarngärdet 10:2" and match["kind"] == "property"
+    assert 17.640 < match["lon"] < 17.641 and 59.870 < match["lat"] < 59.871
+    assert nominatim.requests == []
+    assert nominatim.property_requests[0].url.params["where"] == "fastighet = 'KVARNGÄRDET 10:2'"
+
+
+def test_a_designation_the_register_lacks_goes_to_nominatim(store, fast):
+    nominatim = FakeNominatim([nominatim_hit(59.87, 17.65, "Kvarngärdet", kind="suburb")])
+    [match] = search_places("Kvarngärdet 99:9", client=nominatim.client(), store=store, throttle=fast)
+    assert match["kind"] == "suburb" and len(nominatim.requests) == 1
+
+
+def test_a_designation_in_another_kommun_skips_the_register(store, fast):
+    nominatim = FakeNominatim(properties=[property_part("KUNGSÄNGEN 1:1", 17.64, 59.85)])
+    search_places("Kungsängen 1:1, Upplands-Bro", client=nominatim.client(), store=store, throttle=fast)
+    assert nominatim.property_requests == [] and len(nominatim.requests) == 1
+
+
+def test_a_designation_is_found_while_the_register_is_down_elsewhere(store, fast):
+    nominatim = FakeNominatim([UPPSALA], register_status=503)
+    [match] = search_places("Kvarngärdet 10:2", client=nominatim.client(), store=store, throttle=fast)
+    assert match["label"] == "Kungsgatan 47A, Uppsala"  # both registers down: Nominatim still answers
