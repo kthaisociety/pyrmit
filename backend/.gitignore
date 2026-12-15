@@ -168,3 +168,8 @@ src/benchmark/data/
 !/data/eval/
 # Saved agent trajectories hold users' chats (AGENT_TRAJECTORY_DIR, AID-124): never versioned.
 /data/agentic/trajectories/
+# The Uppsala case study's raw runs: inputs of `uppsala_study summary`, too big for a reviewable PR (~92k lines);
+# the Benchmark tab reads data/agentic/uppsala-study.json only
+data/agentic/uppsala-modes-*.json
+data/agentic/place-answers-*uppsala*.json
+data/agentic/place-answers-*locate-place*.json
