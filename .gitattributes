@@ -1,0 +1,4 @@
+# Benchmark and eval results written by the scripts (agentic.bench, place.bench_answers, agentic.uppsala_study,
+# localrag.eval): versioned for the Benchmark view, collapsed in GitHub's diffs so a PR that adds a run stays reviewable
+backend/data/agentic/** linguist-generated=true
+backend/data/eval/** linguist-generated=true
