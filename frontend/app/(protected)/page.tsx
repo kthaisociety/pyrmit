@@ -8,7 +8,6 @@ import Settings from '@/components/Settings';
 import DatabaseBrowser from '@/components/DatabaseBrowser';
 import BenchmarkBrowser from '@/components/BenchmarkBrowser';
 import PipelineBrowser from '@/components/PipelineBrowser';
-import SidebarToggle from '@/components/SidebarToggle';
 import { authFetch, clearAccessToken, getStoredAccessToken } from '@/lib/auth';
 import { useLanguage } from '@/lib/i18n';
 import { isStaff, type CurrentUser } from '@/lib/roles';
@@ -113,9 +112,12 @@ export default function Home() {
   }
 
   return (
-    <div className="flex h-screen w-full bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 overflow-hidden">
-      {sidebarOpen && <Sidebar
-        onClose={() => toggleSidebar(false)}
+    // overflow-clip, not hidden: a hidden box can still be scrolled by the browser (the chat's scroll to its latest
+    // message did, whenever something here was taller than the window), which moved the whole page up
+    <div className="flex h-screen w-full bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 overflow-clip">
+      <Sidebar
+        collapsed={!sidebarOpen}
+        onToggle={() => toggleSidebar(!sidebarOpen)}
         currentSessionId={currentSessionId}
         onSelectSession={(id) => { setCurrentSessionId(id); setView('chat'); }}
         onNewChat={() => { setCurrentSessionId(null); setView('chat'); }}
@@ -125,12 +127,9 @@ export default function Home() {
         onOpenDatabase={() => setView('database')}
         onOpenBenchmark={() => setView('benchmark')}
         onOpenPipeline={() => setView('pipeline')}
-      />}
+      />
 
       <main className="flex-1 flex flex-col h-full relative min-w-0">
-        {!sidebarOpen && (
-          <SidebarToggle open={false} onClick={() => toggleSidebar(true)} className="absolute left-3 top-3 z-30" />
-        )}
         {view === 'settings' && user ? (
           <Settings
             user={user}
@@ -151,7 +150,7 @@ export default function Home() {
           <Chat
             sessionId={currentSessionId}
             onSessionCreated={handleSessionCreated}
-            user={user}
+            onAsked={() => setRefreshSidebarTrigger((count) => count + 1)}
           />
         )}
       </main>

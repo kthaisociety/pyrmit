@@ -352,13 +352,13 @@ def claim_support(run: AgentRun, tools, place: str | None = None) -> dict:
 
     A cited id the agent shortened is resolved against the chunks it read. `place` is the pinned place's registry data
     as the agent got it (place.context.place_context), which counts as a source of every claim; None when nothing is
-    pinned, as in agentic.bench's own runs. Without a pin, the place the agent found for a typed address
-    (`run.located_place`) counts the same way, as in the chat."""
+    pinned, as in agentic.bench's own runs. The places the agent looked up (look_up_place, `run.places`)
+    count the same way, as in the chat."""
     row = {"claim_check": None, "claims_checked": None, "claim_support": None, "claim_list": None,
            **{f"claims_{verdict}": None for verdict in CLAIM_VERDICTS}}
     if not run.answer or run.mode == OFF_TOPIC:
         return row
-    place = place or run.located_place
+    place = "\n\n".join(filter(None, [place, *run.places])) or None
     check = check_claims(run.answer, lambda chunk_id: resolve_cited(tools.get_chunk, chunk_id, run.seen_chunks), place,
                          options=CLAIM_OPTIONS)
     row["claim_check"] = check.status
@@ -469,7 +469,8 @@ def follow_up(case: dict, asked: AgentRun, tools, model: str, effort: str = "med
     history = [*(case.get("history") or []), {"role": "user", "content": missing_info_question(case)},
                {"role": "assistant", "content": asked.answer}]
     return run_agent(question_with_place(case["reply"], None, answered=True), tools, history=history, model=model,
-                     effort=effort, explore_effort=explore_effort, max_steps=max_steps, allow_ask=False)
+                     effort=effort, explore_effort=explore_effort, max_steps=max_steps, allow_ask=False,
+                     words=case["reply"])
 
 
 def missing_info_question(case: dict) -> str:

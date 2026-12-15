@@ -4,9 +4,8 @@ import { type FormEvent, useState } from 'react';
 import { Loader2, MapPin, Search } from 'lucide-react';
 
 import { GLASS } from '@/components/place/glass';
-import type { MessageKey } from '@/lib/messages';
 import { searchPlaces, type PlaceSearchResult } from '@/lib/place';
-import { fill, useLanguage } from '@/lib/i18n';
+import { fill, type Translate, useLanguage } from '@/lib/i18n';
 
 export interface PlaceSearchProps {
   onPropose: (result: PlaceSearchResult) => void; // a match was chosen: propose a pin there
@@ -20,7 +19,7 @@ type SearchState =
 
 
 /** Who the matches come from: the kommun's address register for its street addresses, else Nominatim / OSM. */
-function credit(results: PlaceSearchResult[], t: (key: MessageKey) => string): string {
+function credit(results: PlaceSearchResult[], t: Translate): string {
   const register = results.find((result) => result.kind === 'address');
   return register
     ? fill(t('place.addressRegisterCredit'), { kommun: register.kommun ?? t('place.theKommun') })
@@ -93,7 +92,7 @@ export default function PlaceSearch({ onPropose }: PlaceSearchProps) {
                     onClick={() => choose(result)}
                     className="flex w-full items-start gap-2.5 px-3 py-2 text-left transition-colors hover:bg-black/5 active:bg-black/10 dark:hover:bg-white/5"
                   >
-                    <span className={`mt-0.5 grid size-6 shrink-0 place-items-center rounded-full text-white ${result.in_pilot ? 'bg-[#ff375f]' : 'bg-zinc-400'}`} aria-hidden>
+                    <span className={`mt-0.5 grid size-6 shrink-0 place-items-center rounded-full text-white ${result.in_pilot ? 'bg-brand' : 'bg-zinc-400'}`} aria-hidden>
                       <MapPin size={12} strokeWidth={2.5} />
                     </span>
                     <span className="min-w-0">

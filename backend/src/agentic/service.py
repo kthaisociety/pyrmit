@@ -10,6 +10,7 @@ progress into the chat's SSE events and pipeline-inspector records.
 """
 
 import contextvars
+import json
 import os
 import queue
 import re
@@ -60,6 +61,48 @@ def chunk_row(chunk: dict) -> dict:
     return {"source": source_label(chunk), "chunk_index": chunk.get("chunk_index"), "distance": None,
             "url": chunk.get("url"), "content": chunk_text(chunk), "chunk_id": chunk["chunk_id"],
             "doc_id": chunk.get("doc_id"), "kind": chunk.get("kind")}
+
+
+def _arguments(text: str | None) -> str:
+    """A tool call's JSON arguments as readable text ("§", not "\\u00a7"); kept as they are when not JSON."""
+    try:
+        return json.dumps(json.loads(text or "{}"), ensure_ascii=False)
+    except (TypeError, ValueError):
+        return text or ""
+
+
+def work_note(trace: list[dict] | None) -> tuple[str, list[str]]:
+    """What an earlier answer did, from its saved trace, for the follow-ups' history (AID-125): its mode, pinned place,
+    tool calls and what each [n] stands for ("[1] = c:<id> label"), and the chunk ids it names. ("", []) without a
+    trace. Without it a follow-up saw only the answer's text, could not cite it again and repeated its tool calls."""
+    from place.context import named_place
+
+    data = {}
+    tools, ids, sources = [], [], []
+    for event in trace or []:
+        stage, item = event.get("stage"), event.get("data") or {}
+        if stage == "call" and item.get("kind") == "tool":
+            tools.append(f"{item.get('tool')}({_arguments(item.get('input'))})")
+        elif stage == "citations":
+            for cited in item.get("items") or []:
+                chunk_ids = [row["chunk_id"] for row in cited.get("chunks") or [] if row.get("chunk_id")]
+                ids += [chunk_id for chunk_id in chunk_ids if chunk_id not in ids]
+                sources.append(f"[{cited.get('n')}] = {', '.join(f'c:{i}' for i in chunk_ids)} {cited.get('label')}")
+        elif stage in ("mode", "place", "places"):
+            data[stage] = item
+    pin = (data.get("place") or {}).get("pin") or {}
+    where = pin.get("label") or (f"{pin['lat']:.5f}, {pin['lon']:.5f}" if pin.get("lat") is not None else "")
+    looked_up = [named_place(text) or "a place" for text in (data.get("places") or {}).get("places") or []]
+    lines = [f"Mode: {data['mode'].get('mode')}." if data.get("mode", {}).get("mode") else "",
+             f"Place: {where}." if where else "",
+             f"Looked up: {'; '.join(looked_up)} (look_up_place; its data backs the facts stated about it)."
+             if looked_up else "",
+             f"Sources: {'; '.join(sources)}." if sources else "",
+             f"Tools called: {'; '.join(tools)}." if tools else ""]
+    lines = [line for line in lines if line]
+    if not lines:
+        return "", []
+    return "(Work note on this answer, not shown to the user. " + " ".join(lines) + ")", ids
 
 
 # Chunk ids are 16 hex characters; the model sometimes drops a few, so 8-15 are resolved by unique prefix
@@ -171,7 +214,8 @@ class AgentStopped(Exception):
 
 def stream_agent(question: str, history: list[dict], record: Callable[..., None], sse: Callable[[dict], str],
                  flush: Callable[[], list[str]] = list, allow_ask: bool = True,
-                 stop: threading.Event | None = None) -> Generator[str, None, dict]:
+                 stop: threading.Event | None = None, known: list[str] = (),
+                 words: str | None = None) -> Generator[str, None, dict]:
     """Yield SSE strings while the agent works, including the final answer as it streams (citations
     already numbered); return {"answer", "law_rows", "local_rows", "sources", "citations", "questions", "offer_pin",
     "run"}. "questions" is the agent's question card, [{"question": str, "options": [str]}] (options empty for an open
@@ -183,9 +227,13 @@ def stream_agent(question: str, history: list[dict], record: Callable[..., None]
 
     A stopped answer (AID-79) stops the agent's thread at its next event (a tool call or result, a model turn, a piece
     of the answer), so it starts no further model call: once `stop` is set, without waiting for the reader to see an
-    event, or once the generator is closed."""
+    event, or once the generator is closed.
+
+    `known`: the chunk ids earlier answers of the chat cited (their work notes): they count as seen. `words`: the
+    user's own words, when `question` puts the place context before them (run_agent)."""
     from agentic.agent import OFF_TOPIC, run_agent
     from agentic.tools import resolve_cited
+    from agentic.trajectory import trajectory_dir
 
     tools = get_tools()
     events: queue.Queue = queue.Queue()
@@ -205,7 +253,8 @@ def stream_agent(question: str, history: list[dict], record: Callable[..., None]
                 effort=os.getenv("AGENT_EFFORT", "medium").strip(),
                 explore_effort=os.getenv("AGENT_EXPLORE_EFFORT", "medium").strip() or None,
                 max_steps=int(os.getenv("AGENT_MAX_STEPS", "10")),
-                on_event=on_event, allow_ask=allow_ask,
+                on_event=on_event, allow_ask=allow_ask, record=trajectory_dir() is not None, known=list(known),
+                words=words,
             )
         except Exception as exc:  # noqa: BLE001 - one failing case, call or item must not stop the run
             outcome["error"] = exc
@@ -214,7 +263,7 @@ def stream_agent(question: str, history: list[dict], record: Callable[..., None]
 
     # In a copy of this context: the agent's model calls keep the user's own key (llm.openrouter_key, #108)
     threading.Thread(target=contextvars.copy_context().run, args=(worker,), daemon=True).start()
-    seen: list[str] = []  # chunks the tools showed: a miscopied cited id resolves against them
+    seen: list[str] = list(known)  # chunks the tools showed: a miscopied cited id resolves against them
     numberer = CitationNumberer(lambda chunk_id: resolve_cited(tools.get_chunk, chunk_id, seen))
     answer = ""
 
@@ -256,8 +305,8 @@ def stream_agent(question: str, history: list[dict], record: Callable[..., None]
         yield from delta(numberer.feed(run.answer) + numberer.close())
     # Sources = cited chunks (falling back to everything the agent looked at), shown like the RAG retrieval; an
     # off-topic reply has none, also when the agent searched before declining
-    chunks = numberer.chunks or ([] if run.mode == OFF_TOPIC else
-                                 [c for c in (tools.get_chunk(i) for i in run.seen_chunks) if c])
+    chunks = numberer.chunks or ([] if run.mode == OFF_TOPIC else  # not the chunks known from earlier answers
+                                 [c for c in (tools.get_chunk(i) for i in run.seen_chunks if i not in known) if c])
     law_rows = [chunk_row(c) for c in chunks if c["kind"] == "law"]
     local_rows = [chunk_row(c) for c in chunks if c["kind"] != "law"]
     return {"answer": answer, "law_rows": law_rows, "local_rows": local_rows, "sources": numberer.labels,

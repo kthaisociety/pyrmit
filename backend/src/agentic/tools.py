@@ -34,6 +34,9 @@ SCOPES = ("law", "kommun", "all")
 GREP_OUTPUTS = ("chunks", "documents")
 PLAN_STATUSES = ("in_force", "adopted", "review", "consultation", "in_progress", "unknown")  # corpus.plans
 MAP_SIZES = {"near": 150, "medium": 250, "wide": 450}  # view_map_area: points shown around the label
+# A page with less text than this is a scan for view_map_area: old stadsplaner carry a stamp or a title as text (a
+# 41-character layer hid the OCR of a Svartbäcken plan, AID-128)
+SCAN_TEXT = 200
 
 # Short names the model is likely to use -> words of the statute title
 LAW_ALIASES = {
@@ -81,6 +84,64 @@ def normalize_section(section: str) -> str:
     return text.split("§")[0].strip() + " §"  # drop "punkt 1", "första stycket"
 
 
+# A statute's references to its own sections (AID-126): "enligt 2 §", "Trots 4–6 §§", "9 kap. 4 §", "4, 5 och 7 §§",
+# "1--24 §§". A run of references joined by a list word, stycke or punkt ("2 kap. 8 § eller 9 §", "17 kap. 3 § 3 och
+# 16 §") is one chain: a reference without its chapter takes the chain's, and the whole chain belongs to another law
+# when one follows it ("8 kap. 4 § första stycket 7 och 8 plan- och bygglagen", "24 § samma lag", "i lagen (2010:900)")
+_SECTION_KEY = re.compile(r"(?:(\d+(?: [a-z])?) kap\. )?(\d+)(?: ([a-z]))? §")
+_ITEM = r"\d+(?: [a-z])?(?:\s*(?:--|[–—-])\s*\d+(?: [a-z])?)?"
+# not a point number: never right after "§ ", "stycket " or "punkt(erna) ", nor inside a number
+_REFERENCE = re.compile(rf"(?<![\d§])(?<!§ )(?<!stycket )(?<!punkt )(?<!punkterna )(?:(\d+(?: [a-z])?) kap\. )?"
+                        rf"({_ITEM}(?:(?:,\s*|\s+och\s+|\s+eller\s+){_ITEM})*)\s*§§?")
+_ORDINALS = "första|andra|tredje|fjärde|femte|sjätte|sjunde|åttonde|nionde|tionde|elfte|tolfte"
+# what may stand between two references of one chain, and before the law name that ends it
+_CHAIN_GAP = re.compile(rf"(?:[\s,–—-]|\d|\b(?:[a-z]|och|eller|samt|punkt(?:erna)?|stycket|{_ORDINALS})\b)*")
+_OTHER_LAW = re.compile(r"(?:i\s+)?(?:samma\s+lag\b|[\w-]+(?:\s+och\s+[\w-]+)?(?:balken|lagen|förordningen)\b"
+                        r"|(?:lagen|förordningen)\s*\(|\()")
+_NUMBER = re.compile(r"(\d+)(?: ([a-z]))?")
+_WHOLE_CHAPTER = re.compile(r"\bdetta kapitel\b", re.IGNORECASE)
+
+
+def _section_key(section: str) -> tuple | None:
+    """'9 kap. 4 a §' -> ('9', (4, 'a')); '13 §' -> (None, (13, ''))."""
+    match = _SECTION_KEY.fullmatch(section or "")
+    return (match.group(1), (int(match.group(2)), match.group(3) or "")) if match else None
+
+
+def _chapter_number(chapter: str | None) -> tuple:
+    return (int(chapter.split()[0]), chapter[len(chapter.split()[0]):].strip()) if chapter else (0, "")
+
+
+def _names(sections: list[str], limit: int = 12) -> str:
+    more = f" and {len(sections) - limit} more" if len(sections) > limit else ""
+    return ", ".join(sections[:limit]) + more
+
+
+def _references(text: str, chapter: str | None) -> list[tuple]:
+    """The (chapter, first, last) section ranges a statute text refers to, a bare section in `chapter`."""
+    text = " ".join(text.split())
+    # "enligt andra bestämmelser i detta kapitel": the whole chapter, (chapter, None, None)
+    found = [(chapter, None, None)] if _WHOLE_CHAPTER.search(text) else []
+    chains: list[list] = []
+    for match in _REFERENCE.finditer(text):
+        if chains and _CHAIN_GAP.fullmatch(text, chains[-1][-1].end(), match.start()):
+            chains[-1].append(match)
+        else:
+            chains.append([match])
+    for chain in chains:
+        tail = text[chain[-1].end():]
+        if _OTHER_LAW.match(tail, _CHAIN_GAP.match(tail).end()):
+            continue
+        own = chapter
+        for match in chain:
+            own = match.group(1) or (own if match is not chain[0] else chapter)
+            for item in re.split(r",\s*|\s+och\s+|\s+eller\s+", match.group(2)):
+                ends = [(int(n), letter or "") for n, letter in _NUMBER.findall(item)]
+                if ends:
+                    found.append((own, ends[0], ends[-1]))
+    return found
+
+
 @dataclass
 class ToolResult:
     """What a tool call gives back: `text` for the model, `chunk_ids` the chunks it showed (what the answer may
@@ -92,11 +153,15 @@ class ToolResult:
     listing that ran and matched nothing is an answer, not a failure: error stays "" (#153).
 
     The chat's process line does not read `error`: it shows a call as failed when its text opens with one of the
-    phrases of Chat.tsx TOOL_ERROR ("Bad arguments ...", "Unknown ...")."""
+    phrases of Chat.tsx TOOL_ERROR ("Bad arguments ...", "Unknown ...").
+
+    `place`: a place's registry data (look_up_place), which counts as a source of the answer's facts about that
+    place, as a pinned place's does."""
     text: str
     chunk_ids: list[str] = field(default_factory=list)
     image_png: bytes | None = None
     error: str = ""
+    place: str | None = None
 
 
 def _failed(kind: str, text: str) -> ToolResult:
@@ -260,6 +325,9 @@ class _MemoryCorpus:
     def law_titles(self) -> list[str]:
         return sorted({c["title"] for c in self.chunks.values() if c["kind"] == "law"})
 
+    def law_chunks(self, title: str) -> list[dict]:
+        return [c for c in self.chunks.values() if c["kind"] == "law" and c["title"] == title]
+
 
 # Kinds of kommun chunks, spelled out so SQLite uses the (kind, kommun_code) index: `kind != 'law'` or no
 # kind filter scans the whole chunks table (~0.7 s per query, find_kommun and list_documents took seconds)
@@ -365,6 +433,32 @@ class _DiskCorpus:
     def law_titles(self) -> list[str]:
         return [r[0] for r in self.store.query("SELECT DISTINCT title FROM chunks WHERE kind = 'law' ORDER BY title")]
 
+    def law_chunks(self, title: str) -> list[dict]:
+        return [self.store._chunk(r) for r in self.store.query("SELECT * FROM chunks WHERE kind = 'law' AND title = ?",
+                                                               (title,))]
+
+
+# A property designation's block and unit ("Kvarngärdet 10:2"): never an area, even when only the area matches
+PROPERTY_NUMBER = re.compile(r"\b\d+:\d+\b")
+# What Nominatim calls an area rather than one site (its addresstype; a street comes as its road class, e.g.
+# "residential"): one point's plans are not the area's rules
+AREA_KINDS = {"country", "state", "region", "county", "municipality", "city", "town", "village", "hamlet", "suburb",
+              "city_district", "district", "borough", "quarter", "neighbourhood", "locality", "postcode",
+              "road", "residential", "living_street", "pedestrian", "service", "unclassified", "tertiary", "secondary",
+              "primary", "trunk", "motorway"}
+
+
+def _search_places(query: str) -> list[dict]:
+    from place.geocode import search_places
+
+    return search_places(query)
+
+
+def _build_profile(lat: float, lon: float) -> dict:
+    from place.profile import build_profile
+
+    return build_profile(lat, lon)
+
 
 class CorpusTools:
     """The agent's tools over one corpus: each public method below that TOOL_SCHEMAS names is a tool and returns a
@@ -406,11 +500,20 @@ class CorpusTools:
         """Where a chunk is from, as a result line names it: the statute's title, or the kommun and the document's."""
         return chunk["title"] if chunk["kind"] == "law" else f"{chunk.get('kommun')} – {chunk['title']}"
 
+    @staticmethod
+    def _version(chunk: dict | None) -> str:
+        """Which version of its document a chunk is (AID-127): the plan stage and the day it was fetched, ", stage
+        adopted, fetched 2026-10-23"; "" when the corpus has neither. Lets the agent tell a draft from an adopted plan
+        and an older copy from a newer one."""
+        labels = [f"stage {chunk['plan_stage']}" if (chunk or {}).get("plan_stage") else "",
+                  f"fetched {str(chunk['fetched_at'])[:10]}" if (chunk or {}).get("fetched_at") else ""]
+        return "".join(f", {label}" for label in labels if label)
+
     def _line(self, chunk: dict, snippet: str | None = None) -> str:
         text = snippet if snippet is not None else " ".join(chunk["text"].split())[:SNIPPET]
         where = chunk["section"] if chunk["kind"] == "law" else (chunk.get("section") or "")
         return (f"[c:{chunk['chunk_id']}] {self._source(chunk)}{f' | {where}' if where else ''} "
-                f"(doc {chunk['doc_id']})\n    {text}")
+                f"(doc {chunk['doc_id']}{self._version(chunk)})\n    {text}")
 
     def _doc_id(self, doc_id: str | None) -> str | None:
         """The doc_id as stored: the model sometimes drops the 'pdf:' / 'page:' prefix ('0115:be42...') or copies the
@@ -677,7 +780,7 @@ class CorpusTools:
         if start + len(shown) < len(ids):
             parts.append(f"More to read: read(doc_id={doc_id!r}, start={start + len(shown)})")
         header = (f"{doc['title']} ({doc.get('kommun') or 'law'}, {doc['doc_type']}, {len(ids)} chunks"
-                  f"{', url ' + doc['url'] if doc.get('url') else ''})")
+                  f"{self._version(self.corpus.chunk(ids[0]))}{', url ' + doc['url'] if doc.get('url') else ''})")
         return ToolResult(header + "\n" + "\n".join(parts), shown)
 
     def law_section(self, law: str, section: str) -> ToolResult:
@@ -698,21 +801,50 @@ class CorpusTools:
             known = f"Laws: {self.corpus.law_titles()}." if not titles else f"'{law}' = {', '.join(titles)}."
             return _failed("not_found", f"No section '{normalized}' in '{law}'. {known} Sections look like '9 kap. 4 §' or "
                               f"'13 §' (laws without chapters).{hint}")
-        return ToolResult("\n\n".join(f"[c:{c['chunk_id']}] {chunk_text(c)}" for c in hits), [c["chunk_id"] for c in hits])
+        text = "\n\n".join(f"[c:{c['chunk_id']}] {chunk_text(c)}" for c in hits)
+        return ToolResult(text + self._cross_references(hits[0]["title"], hits[0]["section"]), [c["chunk_id"] for c in hits])
 
-    def locate_place(self, address: str) -> ToolResult:
-        """The place card of a street address the user typed without pinning it (place.locate): the same text a pin
-        puts before the question, so read_plan can follow. Errors: not_found (no address or house matches),
-        no_data (the search or the place data did not answer)."""
-        from place.locate import locate
+    def _cross_references(self, title: str, section: str) -> str:
+        """The lines law_section adds (AID-126): the sections of the same law this section refers to, and those that
+        refer to it, where exceptions, conditions and rules that bring a requirement back usually sit. Empty when
+        there are none."""
+        sections = self._law_index(title)
+        target = _section_key(section)
+        if target is None or section not in sections:
+            return ""
+        chapter, key = target
 
-        def law_text(law: str, section: str) -> str | None:
-            result = self.law_section(law, section)
-            return result.text if result.chunk_ids else None
+        def within(ref, place) -> bool:
+            return ref[0] == place[0] and (ref[1] is None or ref[1] <= place[1] <= ref[2])
 
-        found = locate(address, law_text=law_text)
-        error = {"found": "", "not_found": "not_found"}.get(found["status"], "no_data")
-        return ToolResult(found["text"], error=error)
+        # A reference to the whole chapter counts for the sections it reaches, not as a list of every section
+        own = [ref for ref in sections[section][1] if ref[1] is not None]
+        refers = [name for name, (place, _) in sections.items() if name != section
+                  and any(within(ref, place) for ref in own)]
+        # those naming this section first: a long list of whole-chapter references would cut them off
+        naming = [name for name, (_, refs) in sections.items() if name != section
+                  and any(ref[1] is not None and within(ref, (chapter, key)) for ref in refs)]
+        whole = [name for name, (_, refs) in sections.items() if name != section and name not in naming
+                 and any(within(ref, (chapter, key)) for ref in refs)]
+        lines = []
+        if refers:
+            lines.append(f"Refers to: {_names(refers)}.")
+        if naming or whole:
+            lines.append(f"Referred to by: {_names(naming + whole)} (they may add exceptions or conditions, or bring "
+                         "a requirement back).")
+        return "\n\n" + "\n".join(lines) if lines else ""
+
+    def _law_index(self, title: str) -> dict[str, tuple]:
+        """Each section of a law, in law order: {section: ((chapter, key), references)}, built once per law."""
+        cache = self.__dict__.setdefault("_law_indexes", {})
+        if title not in cache:
+            texts: dict[str, list[str]] = defaultdict(list)
+            for chunk in self.corpus.law_chunks(title):
+                texts[chunk.get("section") or ""].append(chunk.get("text") or "")
+            places = {name: place for name in texts if (place := _section_key(name))}
+            order = sorted(places, key=lambda name: (_chapter_number(places[name][0]), places[name][1]))
+            cache[title] = {name: (places[name], _references(" ".join(texts[name]), places[name][0])) for name in order}
+        return cache[title]
 
     def read_plan(self, doc_ids, section: str | None = None, start: int = 0) -> ToolResult:
         """The documents of a plan as one text in reading order: `doc_ids` in the order given (a list, one id or a
@@ -944,6 +1076,54 @@ class CorpusTools:
                 hits.append(rect)
         return hits
 
+    def look_up_place(self, query: str) -> ToolResult:
+        """The registry data of a place the question names (AID-129): an address, property or place name searched as
+        the map's search does (place.geocode.search_places), and the place profile of the match written out as for a
+        pin (place.context.place_context), also as `place`. Matches in more than one kommun are listed for the agent
+        to ask about; no match (not_found) and a search that cannot be reached (no_data) say to ask for a pin.
+        `find_places` and `place_profile` (query -> matches, lat, lon -> profile) replace the real ones in tests."""
+        from place.context import place_context
+
+        query = str(query or "").strip()
+        if not query:
+            return _failed("bad_args", "look_up_place needs the address, property or place as the user wrote it.")
+        find = getattr(self, "find_places", None) or _search_places
+        profile_of = getattr(self, "place_profile", None) or _build_profile
+        try:
+            matches = find(query)
+        except Exception:  # Nominatim down or rate limited
+            logger.warning("look_up_place could not search %r", query, exc_info=True)
+            return _failed("no_data", "The place search could not be reached: the place can only be known from a pin "
+                                      "on the map or from the user.")
+        if not matches:
+            return _failed("not_found", f"No place found for '{query}': add the kommun (e.g. 'Kungsgatan 47, Uppsala') "
+                                        "and look it up again; else the place can only be known from a pin on the map "
+                                        "or from the user.")
+        options = list(dict.fromkeys(f"{match['label']} ({match['kommun']})" if match.get("kommun") else match["label"]
+                                     for match in matches))
+        if len({match.get("kommun") for match in matches if match.get("kommun")}) > 1:
+            return ToolResult(f"Several places match '{query}': {'; '.join(options)}. Which one the user means is not "
+                              "known, unless the conversation names the kommun: then look it up again with it.")
+        match = matches[0]
+        if match.get("kind") in AREA_KINDS and PROPERTY_NUMBER.search(query):
+            return _failed("not_found", f"The property '{query}' is in no property register this search reads: only "
+                                        f"{options[0]}, a {match['kind']}, matches, and its rules are not the "
+                                        "property's. Find the property's plan in the kommun's documents (plans, grep on "
+                                        "its designation) and say that its site data is not known; else the place can "
+                                        "only be known from a pin on the map or from the user.")
+        if match.get("kind") in AREA_KINDS:
+            return ToolResult(f"'{query}' is found as {options[0]}, a {match['kind']}: an area, not one site. Its "
+                              "rules are not those of one point in it: answer for the area from the kommun's documents "
+                              "and the statutes, or look up an address or property in it.")
+        try:
+            profile = profile_of(match["lat"], match["lon"])
+        except Exception:  # a register or live service down
+            logger.warning("look_up_place could not build the profile of %r", match, exc_info=True)
+            return _failed("no_data", f"'{match['label']}' was found but its data could not be read: the place can "
+                                      "only be known from a pin on the map or from the user.")
+        text = place_context(profile, named=f"{query} ({match['label']})")
+        return ToolResult(text, place=text)
+
     def view_map_area(self, doc_id: str, around: str, page: int = 1, size: str = "medium") -> ToolResult:
         """Zoom on a plankarta around a label (property designation such as '5:125', a street, a code), and list
         the codes printed in that area with their meaning: which zone rules apply to a given property. Scanned
@@ -969,17 +1149,24 @@ class CorpusTools:
         target = pdf[page_index]
         hits = target.search_for(str(around).strip())
         ocr = None
-        if not hits and not target.get_text("text").strip():  # a scan: no text layer
+        layer = target.get_text("text").strip()
+        if not hits and len(layer) < SCAN_TEXT:  # a scan: no text layer, or a stray one (its OCR words, when read)
             ocr = self._ocr_words(stored, page_index)
-            if ocr is None:
-                return _failed("no_data", f"Page {page_index + 1} of {doc_id} is a scan not read by the OCR yet: look "
-                                          "at it with view_pdf_page.")
-            hits = self._find_in_words(ocr, str(around))
+            if ocr is None and not layer:
+                return self._whole_page(stored, pdf, page_index, "no_data", f"Page {page_index + 1} of {doc_id} is a "
+                                        "scan not read by the OCR yet.")
+            hits = self._find_in_words(ocr, str(around)) if ocr is not None else []
         if not hits:
             where = "read by the OCR on the scanned" if ocr is not None else "printed as text on"
-            pages = f" The PDF has {len(pdf)} pages and only this one was searched: pass another page." if len(pdf) > 1 else ""
-            return _failed("not_found", f"'{around}' is not {where} page {page_index + 1} of {doc_id} (another spelling: "
-                              f"try the bare number like '5:125', or view_pdf_page).{pages}")
+            missing = f"'{around}' is not {where} page {page_index + 1} of {doc_id}"
+            if len(pdf) > 1:
+                return _failed("not_found", f"{missing} (another spelling: try the bare number like '5:125', or "
+                                            f"view_pdf_page). The PDF has {len(pdf)} pages and only this one was "
+                                            "searched: pass another page.")
+            # One page: the map does not print it (old plans print no property numbers), so show the map whole
+            return self._whole_page(stored, pdf, page_index, "not_found", f"{missing}: this map may not print it "
+                                    "(or another spelling: try the bare number like '5:125'). Find the place on the "
+                                    "image by the streets, blocks and names around it.")
         margin = MAP_SIZES.get(size, MAP_SIZES["medium"])
 
         def area(hit):  # search and word coordinates are unrotated; rendering uses the rotated page
@@ -1038,13 +1225,21 @@ class CorpusTools:
         page_index = max(1, int(page or 1)) - 1
         if page_index >= len(pdf):
             return _failed("bad_args", f"{doc_id} has {len(pdf)} pages.")
+        return self._whole_page(stored, pdf, page_index)
+
+    def _whole_page(self, stored: str, pdf, page_index: int, error: str = "", note: str = "") -> ToolResult:
+        """Page `page_index` of `pdf` as an image, tagged with the document's first chunk; view_map_area gives it with
+        its `error` and `note` when it cannot zoom (AID-128), which saves the view_pdf_page call that followed."""
+        import pymupdf
+
         target = pdf[page_index]
         # ~1600 px on the long side: legible for legends without blowing up the context
         zoom = 1600 / max(target.rect.width, target.rect.height)
         png = target.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom)).tobytes("png")
         chunk_ids = self.corpus.doc_chunk_ids(stored)[:1]
-        return ToolResult(f"{_cite_tag(chunk_ids)}Page {page_index + 1}/{len(pdf)} of {doc_id} attached as an image.",
-                          chunk_ids, image_png=png)
+        attached = f"{'the whole ' if note else ''}page {page_index + 1}/{len(pdf)} of {stored} attached as an image."
+        text = f"{note} Here is {attached}" if note else attached[0].upper() + attached[1:]
+        return ToolResult(f"{_cite_tag(chunk_ids)}{text}", chunk_ids, image_png=png, error=error)
 
 
 _CITE = "[c:<chunk_id>]"  # the tag a chunk carries in every tool result, and in the answer's citations
@@ -1061,7 +1256,7 @@ TOOL_SCHEMAS = [
      "parameters": {"type": "object", "properties": {"place": {"type": "string"}}, "required": ["place"]}},
     {"type": "function", "name": "search",
      "description": "Semantic search over Swedish laws and municipal documents. Write the query in Swedish with the legal/planning terms (bygglov, detaljplan, strandskydd, enskilt avlopp...). scope: 'law', 'kommun' or 'all' (the default: the laws first, then the kommun documents). Give the kommun to restrict municipal results; without it they are those of the kommuner the query names, or of every kommun when it names none. doc_types / title_contains restrict them to some documents (e.g. doc_types=['oversiktsplan'] for the kommun's growth intentions) and do not filter the laws. "
-                    f"Gives the k best chunks of each pool, each as {_CITE}, its source, heading and (doc <doc_id>), with the first {SNIPPET} characters of its text: read(chunk_id) gives the whole chunk and its neighbours. There is no next page: for more, raise k or change the query.",
+                    f"Gives the k best chunks of each pool, each as {_CITE}, its source, heading and (doc <doc_id>, its plan stage and fetch day when known), with the first {SNIPPET} characters of its text: read(chunk_id) gives the whole chunk and its neighbours. There is no next page: for more, raise k or change the query.",
      "parameters": {"type": "object", "properties": {
          "query": {"type": "string"}, "scope": {"type": "string", "enum": list(SCOPES)},
          "kommun": {"type": "string", "description": "kommun name or 4-digit code"},
@@ -1071,7 +1266,7 @@ TOOL_SCHEMAS = [
          "required": ["query"]}},
     {"type": "function", "name": "grep",
      "description": "Exact / regex search (case-insensitive) in chunk texts. Best for precise terms: plan numbers (B670323), property designations (Vallentuna-Mörby 1:357), place names, 'nockhöjd', 'byggnadsarea', amounts in kronor. Needs a kommun, whose documents and the laws are then searched, or scope='law' for the laws only: it never searches every kommun. doc_types / title_contains keep to some of the kommun's documents and leave the laws out. "
-                    f"Gives the number of matching chunks (counted up to {_DiskCorpus.GREP_SCAN_LIMIT}) and the first max_results of them, each as {_CITE}, its source and (doc <doc_id>), with {SNIPPET} characters around the match: read(chunk_id) gives the whole chunk. output='documents' gives one line per matching document instead, most matches first. There is no next page: when more match than are shown, narrow the pattern or the documents.",
+                    f"Gives the number of matching chunks (counted up to {_DiskCorpus.GREP_SCAN_LIMIT}) and the first max_results of them, each as {_CITE}, its source and (doc <doc_id>, its plan stage and fetch day when known), with {SNIPPET} characters around the match: read(chunk_id) gives the whole chunk. output='documents' gives one line per matching document instead, most matches first. There is no next page: when more match than are shown, narrow the pattern or the documents.",
      "parameters": {"type": "object", "properties": {
          "pattern": {"type": "string"}, "kommun": {"type": "string", "description": "kommun name or 4-digit code"},
          "scope": {"type": "string", "enum": list(SCOPES)},
@@ -1089,13 +1284,13 @@ TOOL_SCHEMAS = [
          "title_contains": {"type": "string"}, "offset": {"type": "integer"}, "limit": {"type": "integer"}},
          "required": ["kommun"]}},
     {"type": "function", "name": "read",
-     "description": f"Read text in full. With chunk_id: that chunk, the one before it and those after it. With doc_id: the document from chunk position start. Write the ids as the tools print them. Gives up to count chunks and at most {READ_LIMIT} characters, each chunk tagged {_CITE} to cite, with its position in the document. When the document goes on, the text ends with the read call that continues.",
+     "description": f"Read text in full; the first line names the document, with its plan stage and fetch day when known. With chunk_id: that chunk, the one before it and those after it. With doc_id: the document from chunk position start. Write the ids as the tools print them. Gives up to count chunks and at most {READ_LIMIT} characters, each chunk tagged {_CITE} to cite, with its position in the document. When the document goes on, the text ends with the read call that continues.",
      "parameters": {"type": "object", "properties": {
          "chunk_id": {"type": "string"}, "doc_id": {"type": "string"},
          "start": {"type": "integer", "description": "chunk position to read from with doc_id, default 0"},
          "count": {"type": "integer", "description": f"chunks to read, default {READ_CHUNKS}, max {READ_MAX_CHUNKS}"}}}},
     {"type": "function", "name": "law_section",
-     "description": f"Exact, whole text of one statute section, tagged {_CITE} to cite, e.g. law='PBL', section='9 kap. 4 §'; law='FMH', section='13 §'. One section per call: to read around it, pass its chunk id to read. A section with a second version in force later comes with both. When the law has no such section, the reply says which laws there are and how their sections are numbered. Laws: PBL, PBF, MB, JB, FBL, BRL, AL (anläggningslag), FMH (förordning om miljöfarlig verksamhet och hälsoskydd), LAV (vattentjänster), expropriationslag, ledningsrättslag, kulturmiljölag, samfälligheter, miljöbedömningsförordning, miljöprövningsförordning.",
+     "description": f"Exact, whole text of one statute section, tagged {_CITE} to cite, e.g. law='PBL', section='9 kap. 4 §'; law='FMH', section='13 §'. One section per call: to read around it, pass its chunk id to read. A section with a second version in force later comes with both. The reply ends with the sections of the same law it refers to (Refers to) and those that refer to it (Referred to by, also through 'detta kapitel'), where its exceptions and conditions usually sit; a reference to another law is not listed. When the law has no such section, the reply says which laws there are and how their sections are numbered. Laws: PBL, PBF, MB, JB, FBL, BRL, AL (anläggningslag), FMH (förordning om miljöfarlig verksamhet och hälsoskydd), LAV (vattentjänster), expropriationslag, ledningsrättslag, kulturmiljölag, samfälligheter, miljöbedömningsförordning, miljöprövningsförordning.",
      "parameters": {"type": "object", "properties": {"law": {"type": "string"}, "section": {"type": "string"}},
                     "required": ["law", "section"]}},
     {"type": "function", "name": "plans",
@@ -1107,11 +1302,6 @@ TOOL_SCHEMAS = [
          "query": {"type": "string", "description": "words of the plan / area name"},
          "status": {"type": "string", "enum": list(PLAN_STATUSES)},
          "offset": {"type": "integer"}, "limit": {"type": "integer"}}, "required": ["kommun"]}},
-    {"type": "function", "name": "locate_place",
-     "description": "Find the place a street address the user typed names, when nothing is pinned: returns its place card as a pin would (property, plans in force with their documents for read_plan, protected areas, likely permits). Call it before asking the user to pin a place they already named by its address.",
-     "parameters": {"type": "object", "properties": {
-         "address": {"type": "string", "description": "the address as the user wrote it, with the town or kommun if they named one"}},
-         "required": ["address"]}},
     {"type": "function", "name": "read_plan",
      "description": "Read the documents of a plan the pinned place lists, in reading order, whole or one section: no search needed to find them. Pass doc_ids as the pinned place lists them; for an amendment (tillägg), also those of the plan it amends. "
                     f"Gives each document's headings, then its chunks, each tagged {_CITE} to cite; a document the corpus does not hold is named and skipped. At most {PLAN_READ_LIMIT} characters per call: when more remains, the text ends with the read_plan call that continues.",
@@ -1125,9 +1315,12 @@ TOOL_SCHEMAS = [
      "parameters": {"type": "object", "properties": {"plan_id": {"type": "string"},
                                                      "topic": {"type": "string", "enum": list(TOPICS)}},
                     "required": ["plan_id"]}},
+    {"type": "function", "name": "look_up_place",
+     "description": "The registry data of a place the user names (an address, a property designation, a place name; add the kommun when the conversation gives it): its property, kommun, the detaljplaner that apply with their documents and the read_plan call that reads them, zones, protected areas and likely permits, as for a place pinned on the map. Use it when the question names a place, also when another place is pinned: answer for the named place. When the matches lie in more than one kommun it lists them; a town, district or street is an area and gets no site data; when nothing matches it says so. Registry data, not a source with an id: state its facts as the place's data and cite the plan documents read_plan returns.",
+     "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}},
     {"type": "function", "name": "view_map_area",
      "description": "Zoom on a plankarta around a label printed on the map (property designation such as '5:125', a street or block name) and get the codes printed there with their meaning. Use it whenever the question is about a specific property or place inside a detaljplan: the plan's rules differ by zone and only the map tells which zone the property is in. Works on scanned plankartor once they are OCRed (labels read by OCR: check them on the image). "
-                    f"Gives an image of the area, the {_CITE} of the plankarta to cite what you read on it, and each code with its meaning and the {_CITE} of its legend line when the registry has it. Only the given page is searched for the label. The image is shown for one step only: note what you read on it.",
+                    f"Gives an image of the area, the {_CITE} of the plankarta to cite what you read on it, and each code with its meaning and the {_CITE} of its legend line when the registry has it. Only the given page is searched for the label. When a one-page map does not print the label (old stadsplaner print no property numbers), or a scan is not OCRed yet, the whole page comes back as the image instead, with the error: no view_pdf_page call is needed. The image is shown for one step only: note what you read on it.",
      "parameters": {"type": "object", "properties": {
          "doc_id": {"type": "string", "description": "the plankarta doc_id, a crawled PDF 'pdf:<code>:<id>' (from plans / plan_rules)"},
          "around": {"type": "string", "description": "text printed on the map, e.g. '5:125'"},
@@ -1153,8 +1346,8 @@ def run_tool(tools: CorpusTools, name: str, arguments: dict) -> ToolResult:
         "find_kommun": tools.find_kommun, "search": tools.search, "grep": tools.grep,
         "list_documents": tools.list_documents, "read": tools.read, "law_section": tools.law_section,
         "view_pdf_page": tools.view_pdf_page, "plans": tools.plans, "plan_rules": tools.plan_rules,
-        "read_plan": tools.read_plan, "locate_place": tools.locate_place,
-        "view_map_area": tools.view_map_area,
+        "read_plan": tools.read_plan,
+        "view_map_area": tools.view_map_area, "look_up_place": tools.look_up_place,
     }
     if name not in handlers:
         return _failed("bad_args", f"Unknown tool {name}. The tools are: {', '.join(handlers)}.")

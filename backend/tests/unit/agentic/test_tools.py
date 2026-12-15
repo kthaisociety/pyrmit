@@ -872,3 +872,289 @@ def test_read_plan_needs_nothing_but_the_corpus(hosted_tools, monkeypatch, tmp_p
     monkeypatch.setattr(tools_module, "pdf_path", on_disk)
     monkeypatch.setattr(tools_module, "ocr_path", on_disk)
     assert len(hosted_tools.read_plan([MAP, DESCRIPTION]).chunk_ids) == 4
+
+
+# --- AID-126: law_section points to the sections a rule refers to and those that refer to it -------------------------
+
+PBL_TITLE = "Plan- och bygglag (2010:900)"
+CHAPTER_9 = [
+    _law("9900000000000004", PBL_TITLE, "9 kap. 4 §", "Det krävs inte bygglov för en komplementbyggnad enligt 2 §."),
+    _law("9900000000000002", PBL_TITLE, "9 kap. 2 §", "Det krävs bygglov för nybyggnad."),
+    _law("9900000000000034", PBL_TITLE, "9 kap. 34 §", "Trots 4–6 §§ krävs bygglov om åtgärden vidtas närmare gränsen."),
+    _law("9900000000000040", PBL_TITLE, "9 kap. 40 §", "Bestämmelserna i 4 a § gäller även fritidshus."),
+    _law("9900000000000041", PBL_TITLE, "9 kap. 41 §", "Se 4 § miljöbalken och 7 kap. 28 a § miljöbalken."),
+    _law("1000000000000003", PBL_TITLE, "10 kap. 3 §", "Startbesked krävs inte för åtgärder enligt 9 kap. 4 §."),
+    _law("9900000000000036", PBL_TITLE, "9 kap. 36 §",
+         "Det krävs bygglov för åtgärder som inte omfattas av krav på lov enligt andra bestämmelser i detta kapitel."),
+    _law("1100000000000001", PBL_TITLE, "11 kap. 1 §", "Byggnadsnämnden utövar tillsyn."),
+    _law("9900000000000099", "Miljöbalk (1998:808)", "9 kap. 99 §", "Undantag från 9 kap. 4 §."),
+]
+
+
+@pytest.fixture
+def law_tools(build):
+    return build(CHAPTER_9)
+
+
+@pytest.fixture
+def hosted_law_tools(build):
+    """law_tools over the hosted corpus's SQL."""
+    columns = tuple(CHAPTER_9[0])
+    connection = sqlite3.connect(":memory:", check_same_thread=False)
+    connection.row_factory = sqlite3.Row
+    connection.execute(f"CREATE TABLE chunks ({', '.join(columns)})")
+    connection.executemany(f"INSERT INTO chunks VALUES ({','.join('?' * len(columns))})",
+                           [tuple(row[column] for column in columns) for row in CHAPTER_9])
+    return build(store=SimpleNamespace(query=lambda sql, params=(): connection.execute(sql, tuple(params)).fetchall(),
+                                       _chunk=DiskStore._chunk))
+
+
+def referred_by(text: str) -> str:
+    return next(line for line in text.splitlines() if line.startswith("Referred to by"))
+
+
+def test_law_section_lists_the_sections_its_text_refers_to(law_tools):
+    """A section's own references are named, to read before concluding."""
+    text = law_tools.law_section("PBL", "9 kap. 4 §").text
+    assert "Refers to: 9 kap. 2 §" in text
+
+
+def test_law_section_lists_a_section_that_refers_to_it_through_a_range(law_tools):
+    """A later section that overrides it through a range ("Trots 4–6 §§") is named as referring to it."""
+    assert "9 kap. 34 §" in referred_by(law_tools.law_section("PBL", "9 kap. 4 §").text)
+
+
+def test_law_section_lists_a_section_of_another_chapter_that_refers_to_it(law_tools):
+    """A reference written with its chapter ("enligt 9 kap. 4 §") from another chapter counts."""
+    assert "10 kap. 3 §" in referred_by(law_tools.law_section("PBL", "9 kap. 4 §").text)
+
+
+def test_law_section_leaves_out_references_to_another_law_and_to_lettered_sections(law_tools):
+    """"4 § miljöbalken", "4 a §" and a section of another law are not references to PBL 9 kap. 4 §."""
+    line = referred_by(law_tools.law_section("PBL", "9 kap. 4 §").text)
+    assert "41 §" not in line and "40 §" not in line and "99 §" not in line
+
+
+def test_law_section_without_references_adds_no_lines(law_tools):
+    """A section that refers to no section of its law, and that none refers to, comes back as its text alone."""
+    text = law_tools.law_section("PBL", "11 kap. 1 §").text
+    assert "Refers to" not in text and "Referred to by" not in text
+
+
+def test_law_section_finds_the_sections_that_refer_to_it_through_the_hosted_corpus(hosted_law_tools):
+    """The hosted corpus's SQL gives the same sections."""
+    line = referred_by(hosted_law_tools.law_section("PBL", "9 kap. 4 §").text)
+    assert "9 kap. 34 §" in line and "10 kap. 3 §" in line
+
+
+def test_a_section_that_refers_to_its_whole_chapter_refers_to_each_section_of_it(law_tools):
+    """"Enligt andra bestämmelser i detta kapitel" reaches every section of the chapter, so it is listed for them."""
+    assert "9 kap. 36 §" in referred_by(law_tools.law_section("PBL", "9 kap. 4 §").text)
+
+
+def test_a_reference_to_the_whole_chapter_is_not_listed_as_every_section(law_tools):
+    """The section that refers to its whole chapter does not list each section of it as its own references."""
+    assert "Refers to" not in law_tools.law_section("PBL", "9 kap. 36 §").text
+
+
+# Statute wordings the reference parser met in the corpus (review of AID-126, 2026-12-13)
+@pytest.mark.parametrize("text, chapter, expected", [
+    # another law, after a stycke or punkt, a hyphenated name, "samma lag" or a list: none of its sections are ours
+    ("enligt 8 kap. 4 § första stycket 7 och 8 plan- och bygglagen", "10", []),
+    ("enligt 14 kap. 5-7 och 10-13 §§ plan- och bygglagen", "31", []),
+    ("enligt 6 kap. 20 § första stycket 2 miljöbalken", "4", []),
+    ("enligt 8 kap. 24 § samma lag", "10", []),
+    ("enligt 18 § och 18 b § första stycket 1 skogsvårdslagen", "31", []),
+    # a double-dash range
+    ("tillämpas 4 kap. 1--24 §§, 28 § första stycket och 31--40 §§.", "13",
+     [("4", (1, ""), (24, "")), ("4", (28, ""), (28, "")), ("4", (31, ""), (40, ""))]),
+    # the chapter carries over a list
+    ("enligt 2 kap. 8 § eller 9 §", "5", [("2", (8, ""), (8, "")), ("2", (9, ""), (9, ""))]),
+    ("enligt 16 kap. 9-13 §§, 14 §", "5", [("16", (9, ""), (13, "")), ("16", (14, ""), (14, ""))]),
+    # a point number after § or stycket is not a section
+    ("enligt 17 kap. 3 § 3 och 16 §", "5", [("17", (3, ""), (3, "")), ("17", (16, ""), (16, ""))]),
+    ("enligt 23 § första stycket 1 b eller 31 §", "5", [("5", (23, ""), (23, "")), ("5", (31, ""), (31, ""))]),
+    # still found: an own reference before another law's
+    ("Trots 4–6 §§ krävs bygglov enligt 3 § miljöbalken", "9", [("9", (4, ""), (6, ""))]),
+])
+def test_the_references_of_a_statute_text(text, chapter, expected):
+    from agentic.tools import _references
+
+    assert _references(text, chapter) == expected
+
+
+def test_specific_referrers_are_listed_before_whole_chapter_ones(build):
+    """A section naming this one is shown before the sections that only refer to their whole chapter, which a long
+    list would otherwise cut off."""
+    rows = [_law("9900000000000004", PBL_TITLE, "9 kap. 4 §", "Det krävs inte bygglov.")]
+    rows += [_law(f"99000000000001{n:02d}", PBL_TITLE, f"9 kap. {n} §", "Enligt andra bestämmelser i detta kapitel.")
+             for n in range(5, 20)]
+    rows += [_law("9900000000000099", PBL_TITLE, "12 kap. 1 §", "Undantag gäller enligt 9 kap. 4 §.")]
+    line = referred_by(build(rows).law_section("PBL", "9 kap. 4 §").text)
+    assert line.startswith("Referred to by: 12 kap. 1 §")
+
+
+def test_the_referrers_line_gives_no_order_to_read_them_all(law_tools):
+    """The method says which ones to read; the tool's line only names them."""
+    assert "before concluding" not in referred_by(law_tools.law_section("PBL", "9 kap. 4 §").text)
+
+
+# --- AID-127: a document's version (plan stage, fetch date) in the tool results ----------------------------------------
+
+DRAFT = _document("dd", "detaljplan", "Planbeskrivning Kårsta", ["Högsta nockhöjd 6 meter, samrådshandling"])
+DRAFT[0].update(plan_stage="consultation", fetched_at="2026-10-23T08:12:00Z")
+UNLABELLED = _document("ee", "taxa", "Taxa bygglov", ["Avgift nockhöjd 900 kronor"])
+
+
+@pytest.fixture
+def version_tools(build):
+    return build(DRAFT + UNLABELLED)
+
+
+def test_a_result_line_shows_the_plan_stage_of_its_document(version_tools):
+    """A passage of a plan document says where the plan is in its process."""
+    assert "stage consultation" in version_tools.grep("nockhöjd 6", kommun="Vallentuna").text
+
+
+def test_a_result_line_shows_the_day_its_document_was_fetched(version_tools):
+    """A passage says when its document was downloaded, to the day."""
+    assert "fetched 2026-10-23" in version_tools.grep("nockhöjd 6", kommun="Vallentuna").text
+
+
+def test_a_document_without_these_labels_shows_neither(version_tools):
+    """A chunk without stage or fetch date gets no empty label."""
+    text = version_tools.grep("900 kronor", kommun="Vallentuna").text
+    assert "stage" not in text and "fetched" not in text and "None" not in text
+
+
+def test_read_names_the_version_of_the_document_it_reads(version_tools):
+    """read's header carries the document's stage and fetch date."""
+    header = version_tools.read(doc_id="pdf:0115:dd").text.splitlines()[0]
+    assert "stage consultation" in header and "fetched 2026-10-23" in header
+
+
+# --- AID-128: view_map_area on old plans --------------------------------------------------------------------------------
+
+@pytest.fixture
+def stray_text_scan_tools(scan_tools, tmp_path):
+    """The scan of scan_tools with a short stray text layer, as old stadsplaner have (a stamp, a title)."""
+    import pymupdf
+
+    path = tmp_path / "0115" / "pdf" / "dd.pdf"
+    pdf = pymupdf.open(path)
+    pdf[0].insert_text((60, 380), "STADSPLAN 1958 Skala 1:1000")
+    pdf.saveIncr()
+    return scan_tools
+
+
+def test_view_map_area_reads_the_ocr_of_a_scan_with_a_short_text_layer(stray_text_scan_tools):
+    """A few stray words in a text layer do not hide the OCR: the label is found among the words it read."""
+    result = stray_text_scan_tools.view_map_area(SCAN, "5:125", size="near")
+    assert result.error == "" and "read by OCR" in result.text
+
+
+def test_a_label_not_on_a_one_page_map_comes_with_the_whole_page(scan_tools):
+    """When the map does not print the label, the whole page is attached, so no second call is needed to see it."""
+    result = scan_tools.view_map_area(SCAN, "7:1")
+    assert result.error == "not_found" and result.image_png and "whole page" in result.text
+
+
+def test_a_scan_the_ocr_has_not_read_comes_with_the_whole_page(scan_tools, tmp_path):
+    """A scan without OCR words still shows its page, as view_pdf_page would."""
+    (tmp_path / "0115" / "ocr" / "dd.json").unlink()
+    result = scan_tools.view_map_area(SCAN, "5:125")
+    assert result.error == "no_data" and result.image_png
+
+
+def test_a_label_not_on_one_page_of_several_attaches_no_page(map_tools):
+    """In a document of several pages the searched page may be the wrong one: nothing is attached, the text says so."""
+    result = map_tools.view_map_area(PLAN, "5:125")
+    assert result.error == "not_found" and result.image_png is None
+
+
+# --- AID-129: look_up_place, a place the question names --------------------------------------------------------------
+
+def _match(label, kommun, lat=59.85, lon=17.64):
+    return {"label": label, "lat": lat, "lon": lon, "kind": "address", "kommun": kommun, "in_pilot": True}
+
+
+@pytest.fixture
+def place_tools(tools, profile_of):
+    """The tools with a place search answering from `tools.matches` and the fake Kungsängen 7:8 as every profile."""
+    tools.matches = [_match("Kungsgatan 47A, Uppsala", "Uppsala kommun"),
+                     _match("Kungsgatan 47B, Uppsala", "Uppsala kommun")]
+    tools.find_places = lambda query: tools.matches
+    tools.place_profile = profile_of
+    return tools
+
+
+def test_look_up_place_gives_the_named_places_data(place_tools):
+    """One place found: its property, plans and permits, as a pin would give them, introduced by the query."""
+    result = place_tools.look_up_place("Kungsgatan 47")
+    assert result.error == "" and "Kungsängen 7:8" in result.text and "Kungsgatan 47" in result.text
+
+
+def test_look_up_place_returns_the_place_data_as_a_source(place_tools):
+    """The place data counts as a source for the claim check, as a pin's does."""
+    result = place_tools.look_up_place("Kungsgatan 47")
+    assert result.place == result.text
+
+
+def test_look_up_place_lists_places_in_several_kommuner_to_ask_about(place_tools):
+    """Matches in more than one kommun: no profile, the places listed and the agent told to ask which one."""
+    place_tools.matches = [_match("Storgatan 1, Uppsala", "Uppsala kommun"), _match("Storgatan 1, Knivsta", "Knivsta kommun")]
+    result = place_tools.look_up_place("Storgatan 1")
+    assert "Storgatan 1, Knivsta" in result.text and "which one" in result.text.lower() and result.place is None
+
+
+def test_look_up_place_without_a_match_says_how_to_go_on(place_tools):
+    place_tools.matches = []
+    result = place_tools.look_up_place("Ingenstansvägen 9")
+    assert result.error == "not_found" and "pin" in result.text
+
+
+def test_look_up_place_when_the_search_is_down_says_so(place_tools):
+    def down(query):
+        raise RuntimeError("Nominatim is down")
+    place_tools.find_places = down
+    result = place_tools.look_up_place("Kungsgatan 47")
+    assert result.error == "no_data" and "pin" in result.text
+
+
+@pytest.mark.parametrize("kind", ["city", "municipality", "village", "suburb", "road", "residential"])
+def test_look_up_place_gives_no_site_data_for_an_area(place_tools, kind):
+    """A town, kommun, district or street is an area: one point's plans would not be its rules (review of AID-129)."""
+    place_tools.matches = [{**_match("Uppsala", "Uppsala kommun"), "kind": kind}]
+    result = place_tools.look_up_place("Uppsala")
+    assert result.place is None and "area" in result.text and "Kungsängen 7:8" not in result.text
+
+
+def test_look_up_place_finds_a_property_designation(place_tools):
+    """A property found in a kommun's property register is one site: its data, as for an address."""
+    place_tools.matches = [{**_match("Uppsala Kvarngärdet 10:2", "Uppsala kommun"), "kind": "property"}]
+    result = place_tools.look_up_place("Kvarngärdet 10:2")
+    assert result.error == "" and result.place == result.text
+
+
+def test_look_up_place_never_takes_a_property_for_its_area(place_tools):
+    """A designation no register knows matched only its district (live run, 2026-12-13): the property is not found,
+    and its data is not the area's."""
+    place_tools.matches = [{**_match("Kvarngärdet, Uppsala", "Uppsala kommun"), "kind": "suburb"}]
+    result = place_tools.look_up_place("Uppsala Kvarngärdet 10:2")
+    assert result.error == "not_found" and result.place is None
+    assert "Kvarngärdet 10:2" in result.text and "plans" in result.text and "not known" in result.text
+
+
+def test_look_up_place_names_the_kommun_of_each_option(place_tools):
+    """Places of one name in several kommuner are told apart by their kommun, each kept once."""
+    place_tools.matches = [{**_match("Svartbäcken", "Boden kommun"), "kind": "village"},
+                           {**_match("Svartbäcken", "Haninge kommun"), "kind": "village"},
+                           {**_match("Svartbäcken", "Haninge kommun"), "kind": "village"}]
+    text = place_tools.look_up_place("Svartbäcken").text
+    assert "Svartbäcken (Boden kommun)" in text and text.count("Haninge kommun") == 1
+
+
+def test_look_up_place_leaves_asking_to_the_rules(place_tools):
+    """A failed lookup states what happened; whether to ask is the prompt's rule, since a run may have no ask_user."""
+    place_tools.matches = []
+    assert "ask_user" not in place_tools.look_up_place("Ingenstansvägen 9").text

@@ -47,6 +47,7 @@ from tests.unit.agentic.claims import (
     C,
     get_chunk,
 )
+from tests.unit.agentic.test_service import EARLIER_TRACE
 from tests.unit.place.snapshot import PIN
 
 ANSWER_PARTS = [f"part{i} " for i in range(12)]
@@ -181,7 +182,8 @@ def harness(monkeypatch, profile_of):
         db.commit()
     asked, choices, allowed = [], [], []
 
-    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None):
+    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None, known=(),
+                          words=None):
         asked.append(question)
         allowed.append(allow_ask)
         yield sse({"type": "response.output_text.delta", "delta": "An answer."})
@@ -347,7 +349,8 @@ def test_an_ordinary_answer_records_no_options(harness):
 def card_harness(harness, monkeypatch, questions, offer_pin=False):
     checked = []
 
-    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None):
+    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None, known=(),
+                          words=None):
         yield sse({"type": "response.output_text.delta", "delta": "What will the building be used for?"})
         return {"answer": "What will the building be used for?", "law_rows": [], "local_rows": [], "sources": [],
                 "citations": [], "questions": questions, "offer_pin": offer_pin, "run": AgentRun()}
@@ -419,7 +422,8 @@ def checked_chat(monkeypatch):
         db.commit()
     state = types.SimpleNamespace(choices=[])
 
-    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None):
+    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None, known=(),
+                          words=None):
         numberer = agentic.service.CitationNumberer(get_chunk)
         shown = numberer.feed(RAW) + numberer.close()
         yield sse({"type": "response.output_text.delta", "delta": shown})
@@ -714,7 +718,8 @@ def test_an_off_topic_answer_is_not_claim_checked(harness, monkeypatch):
     """A short answer to an off-topic question cites nothing by design: the claim check would strip or flag it."""
     checked = []
 
-    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None):
+    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None, known=(),
+                          words=None):
         yield sse({"type": "response.output_text.delta", "delta": "Hej! Vad kan jag hjälpa dig med?"})
         return {"answer": "Hej! Vad kan jag hjälpa dig med?", "law_rows": [], "local_rows": [], "sources": [],
                 "citations": [], "questions": [], "offer_pin": False, "run": AgentRun(mode="off_topic")}
@@ -750,7 +755,8 @@ def agent_recording_keys(monkeypatch, error: Exception | None = None) -> list[st
 
     keys = []
 
-    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None):
+    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None, known=(),
+                          words=None):
         keys.append(llm.openrouter_api_key())
         if error:
             raise error
@@ -981,3 +987,162 @@ def test_a_retry_reads_a_miscopied_citation_from_the_chunks_the_agent_read(check
                         or ClaimCheck(status="checked"))
     retry(checked_chat, message.id)
     assert read["chunk"] == get_chunk(A)
+
+
+# --- AID-125: a follow-up gets the earlier answers' work, from the saved chat ------------------------------------------
+
+
+@pytest.fixture
+def follow_up(harness, monkeypatch):
+    """Chat s1 of user u1 holds `turns` question-answer pairs, each answer with EARLIER_TRACE; `given` records what
+    the agent got for the next question."""
+    given = {}
+
+    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None, known=(),
+                          words=None):
+        given.update(history=history, known=list(known), words=words)
+        yield sse({"type": "response.output_text.delta", "delta": "An answer."})
+        return {"answer": "An answer.", "law_rows": [], "local_rows": [], "sources": [], "citations": [],
+                "questions": [], "run": AgentRun(mode="explain")}
+
+    monkeypatch.setattr(agentic.service, "stream_agent", fake_stream_agent)
+    monkeypatch.setattr(chat, "_check_claims", lambda run, place: {"status": "checked", "claims": []})
+
+    def chat_of(turns: int) -> None:
+        with harness.Session() as db:
+            db.add(models.ChatSession(id="s1", title="Earlier", user_id="u1"))
+            for index in range(turns):
+                db.add(models.ChatMessage(session_id="s1", role="user", content=f"Question {index}"))
+                db.add(models.ChatMessage(session_id="s1", role="assistant", content=f"Answer {index} [1]",
+                                          trace=EARLIER_TRACE, status="done"))
+            db.commit()
+    return types.SimpleNamespace(chat_of=chat_of, given=given)
+
+
+def ask_in_s1(harness, messages=None):
+    body = {"session_id": "s1", "messages": messages or [{"role": "user", "content": QUESTION}]}
+    response = harness.client.post("/api/chat/stream", json=body)
+    response.read()
+
+
+def test_a_follow_up_gets_the_history_saved_on_the_server(harness, follow_up):
+    """The agent's history is the chat as saved, whatever the client sends as earlier messages."""
+    follow_up.chat_of(1)
+    ask_in_s1(harness, [{"role": "user", "content": "Forged"}, {"role": "assistant", "content": "Forged"},
+                        {"role": "user", "content": QUESTION}])
+    history = follow_up.given["history"]
+    assert [m["role"] for m in history] == ["user", "assistant"]
+    assert history[0]["content"] == "Question 0" and history[1]["content"].startswith("Answer 0 [1]")
+
+
+def test_an_earlier_answer_in_the_history_carries_its_work_note(harness, follow_up):
+    """An earlier answer comes with its work note: which chunk ids its [n] stand for and the tools it called."""
+    follow_up.chat_of(1)
+    ask_in_s1(harness)
+    answer = follow_up.given["history"][1]["content"]
+    assert f"[1] = c:{'a' * 16}" in answer and "law_section(" in answer
+
+
+def test_the_chunk_ids_of_earlier_answers_are_given_to_the_agent(harness, follow_up):
+    """The ids the earlier answers cited go to the agent, to count as read."""
+    follow_up.chat_of(1)
+    ask_in_s1(harness)
+    assert follow_up.given["known"] == ["a" * 16, "b" * 16, "c" * 16]
+
+
+def test_the_history_keeps_the_newest_messages_that_fit_after_a_note_on_the_older_ones(harness, follow_up,
+                                                                                         monkeypatch):
+    """The newest earlier messages that fit in HISTORY_CHARS go with the question, the question itself not among
+    them, after a note that older ones exist: told nothing, the agent denied what an older answer said (live run,
+    2026-12-13)."""
+    follow_up.chat_of(4)
+    with harness.Session() as db:
+        full, _, _ = chat._agent_history("s1", 10**9, db)
+        monkeypatch.setattr(chat, "HISTORY_CHARS", sum(len(m["content"]) for m in full[-2:]) + 5)
+        history, _, _ = chat._agent_history("s1", 10**9, db)
+    assert [m["content"] for m in history[1:]] == [m["content"] for m in full[-2:]]
+    assert history[0]["content"] == chat.OLDER_MESSAGES
+    ask_in_s1(harness)
+    assert all(QUESTION not in m["content"] for m in follow_up.given["history"])
+
+
+def test_a_chat_that_fits_gets_no_note_on_older_messages(harness, follow_up):
+    follow_up.chat_of(4)
+    ask_in_s1(harness)
+    history = follow_up.given["history"]
+    assert len(history) == 8 and history[0]["content"] == "Question 0"
+
+
+def test_the_latest_message_goes_even_when_it_alone_is_over_the_budget(harness, follow_up, monkeypatch):
+    monkeypatch.setattr(chat, "HISTORY_CHARS", 1)
+    follow_up.chat_of(2)
+    ask_in_s1(harness)
+    history = follow_up.given["history"]
+    assert history[0]["content"] == chat.OLDER_MESSAGES and history[1]["content"].startswith("Answer 1")
+    assert len(history) == 2
+
+
+def test_the_answer_saves_the_mode_the_agent_chose(harness, follow_up):
+    """The answer's trace keeps the agent's mode, which its work note names later."""
+    ask(harness)
+    trace = saved_answer(harness).trace
+    assert {"stage": "mode", "data": {"mode": "explain"}} in trace
+
+
+# --- AID-129: the data of a place the agent looked up counts as a source ---------------------------------------------
+
+def test_the_claim_check_counts_the_data_of_a_place_the_agent_looked_up(harness, monkeypatch):
+    checked = []
+
+    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None, known=(),
+                          words=None):
+        yield sse({"type": "response.output_text.delta", "delta": "An answer."})
+        return {"answer": "An answer.", "law_rows": [], "local_rows": [], "sources": [], "citations": [],
+                "questions": [], "run": AgentRun(answer="An answer.", mode="explain", places=["KUNGSGATAN DATA"])}
+
+    monkeypatch.setattr(agentic.service, "stream_agent", fake_stream_agent)
+    monkeypatch.setattr(chat, "_check_claims",
+                        lambda run, place: checked.append(place) or {"status": "checked", "claims": []})
+    ask(harness)
+    saved_answer(harness)
+    assert checked and "KUNGSGATAN DATA" in checked[0]
+
+
+def test_a_failed_answer_is_left_out_of_the_history(harness, follow_up):
+    """An answer that ended in an error says nothing about the question: the agent does not get it."""
+    with harness.Session() as db:
+        db.add(models.ChatSession(id="s1", title="x", user_id="u1"))
+        db.add(models.ChatMessage(session_id="s1", role="user", content="Q0"))
+        db.add(models.ChatMessage(session_id="s1", role="assistant", content="Error: boom", status="error"))
+        db.commit()
+    ask_in_s1(harness)
+    assert [m["content"] for m in follow_up.given["history"]] == ["Q0"]
+
+
+def test_a_follow_up_checks_site_facts_against_a_place_an_earlier_answer_looked_up(harness, follow_up, monkeypatch):
+    """The earlier answer's looked-up place backs the facts a follow-up repeats without looking it up again."""
+    checked = []
+    monkeypatch.setattr(chat, "_check_claims", lambda run, place: checked.append(place) or {"status": "checked",
+                                                                                             "claims": []})
+    with harness.Session() as db:
+        db.add(models.ChatSession(id="s1", title="x", user_id="u1"))
+        db.add(models.ChatMessage(session_id="s1", role="user", content="Vad gäller på Kungsgatan 47?"))
+        db.add(models.ChatMessage(session_id="s1", role="assistant", content="Fastigheten är Dragarbrunn 20:6.",
+                                  status="done", trace=[{"stage": "places", "data": {"places": ["KUNGSGATAN DATA"]}}]))
+        db.commit()
+    ask_in_s1(harness)
+    assert checked and "KUNGSGATAN DATA" in checked[0]
+
+
+def test_an_answer_saves_the_places_it_looked_up(harness, monkeypatch):
+    def fake_stream_agent(question, history, record, sse, flush=list, allow_ask=True, stop=None, known=(),
+                          words=None):
+        yield sse({"type": "response.output_text.delta", "delta": "An answer."})
+        return {"answer": "An answer.", "law_rows": [], "local_rows": [], "sources": [], "citations": [],
+                "questions": [], "run": AgentRun(answer="An answer.", mode="explain", places=["KUNGSGATAN DATA"])}
+
+    monkeypatch.setattr(agentic.service, "stream_agent", fake_stream_agent)
+    monkeypatch.setattr(chat, "_check_claims", lambda run, place: {"status": "checked", "claims": []})
+    ask(harness)
+    trace = saved_answer(harness).trace
+    assert {"stage": "places", "data": {"places": ["KUNGSGATAN DATA"]}} in trace

@@ -290,7 +290,8 @@ class ModesBench:
 
         # A question card (ask_user) also fills run.answer, with the questions as text: it is recorded, not graded
         asked = bool(run.questions)
-        place_text = place_text or run.located_place  # the place found for a typed address is shown data too
+        # The places the agent looked up for a typed address (look_up_place) are shown data too
+        place_text = "\n\n".join(filter(None, [place_text, *run.places])) or None
         row.update(answer="" if asked else run.answer, mode=run.mode,
                    mode_ok=mode_ok(case, run.mode) if run.answer and not asked else None,
                    asked=asked, offer_pin=bool(run.offer_pin),
@@ -718,7 +719,7 @@ def main() -> None:
     modes.add_argument("--set", default="uppsala", choices=["uppsala", "hosted"],
                        help="uppsala: cases_uppsala.jsonl; hosted: the larger dev set (hosted_dev_cases)")
     modes.add_argument("--max-cost", type=float, default=MAX_COST_USD)
-    modes.add_argument("--disable-tools", nargs="*", default=[], help="agent tools left out (e.g. locate_place)")
+    modes.add_argument("--disable-tools", nargs="*", default=[], help="agent tools left out (e.g. look_up_place)")
     modes.add_argument("--resume", type=Path)
     jev = sub.add_parser("jev")
     jev.add_argument("paths", nargs="+", type=Path)
@@ -729,7 +730,7 @@ def main() -> None:
     show.add_argument("--single", type=Path)
     show.add_argument("--pins", type=Path)
     show.add_argument("--coverage", type=Path)
-    show.add_argument("--locate", type=Path, help="the pin benchmark's run with locate_place (address typed)")
+    show.add_argument("--locate", type=Path, help="the pin benchmark's run with look_up_place (address typed)")
     show.add_argument("--spent", type=float, help="total spend of the study (USD), from the key's usage")
     args = parser.parse_args()
     import agentic.bench as agentic_bench

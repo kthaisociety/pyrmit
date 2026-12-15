@@ -323,9 +323,9 @@ def test_the_pinned_places_data_counts_as_a_source(jev):
 
 
 def test_the_place_found_for_a_typed_address_counts_as_a_source(jev):
-    """Without a pin, the place card locate_place returned backs the answer's facts about the site, as a pin's does."""
+    """Without a pin, the place look_up_place found backs the answer's facts about the site, as a pin's data does."""
     jev(supported={HOUSE: 0.9}, needs_source={FEE: 0.9}, place_backs={FEE: 0.9})
-    run = AgentRun(answer=f"{HOUSE} [c:{A}]. {FEE}.", located_place="Located from the address ...: fee 12 000 kr")
+    run = AgentRun(answer=f"{HOUSE} [c:{A}]. {FEE}.", places=["Looked up from the address ...: fee 12 000 kr"])
     assert bench.claim_support(run, ClaimTools())["claims_uncited"] == 0
 
 

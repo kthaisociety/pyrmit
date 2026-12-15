@@ -16,24 +16,22 @@ export default function PlaceChip({ place, onOpen, onClear }: PlaceChipProps) {
   const { t } = useLanguage();
   const label = place.label ?? pointLabel(place);
   return (
-    <div className="inline-flex max-w-full items-center rounded-full bg-white/80 pl-1 pr-1 text-[13px] shadow-[0_2px_12px_rgba(0,0,0,0.08)] ring-1 ring-black/5 backdrop-blur-xl [font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif] dark:bg-zinc-800/80 dark:ring-white/10">
+    <div className="ui-chip inline-flex h-8 max-w-full items-center rounded-full bg-brand-tint pl-1 pr-1.5 text-[13px] font-medium text-brand-ink transition-[background-color,box-shadow] duration-200 hover:bg-[#dbe6f5] hover:shadow-[0_0_0_3px_rgb(44_90_160/0.08)] dark:hover:bg-[#223758]">
       <button
         type="button"
         onClick={onOpen}
-        className="flex min-w-0 items-center gap-1.5 rounded-full py-1 pl-1.5 pr-2 font-medium text-zinc-800 transition-transform duration-100 active:scale-[0.97] dark:text-zinc-100"
+        className="flex min-w-0 items-center gap-[7px] rounded-full py-1 pl-2 pr-1.5"
       >
-        <span className="grid size-5 shrink-0 place-items-center rounded-full bg-[#ff375f] text-white" aria-hidden>
-          <MapPin size={11} strokeWidth={2.75} />
-        </span>
+        <MapPin size={14} strokeWidth={2.25} className="shrink-0" aria-hidden />
         <span className="truncate">{label}</span>
       </button>
       <button
         type="button"
         onClick={onClear}
         aria-label={t('place.clearPin')}
-        className="grid size-6 shrink-0 place-items-center rounded-full text-zinc-500 transition-transform duration-100 hover:bg-zinc-200/70 active:scale-90 dark:hover:bg-zinc-700"
+        className="grid size-5 shrink-0 place-items-center rounded-full transition-colors duration-150 hover:bg-brand/15 dark:hover:bg-white/15"
       >
-        <X size={13} strokeWidth={2.5} />
+        <X size={12} strokeWidth={2.5} />
       </button>
     </div>
   );

@@ -269,7 +269,7 @@ function PinPlace({ study }: { study: UppsalaStudy }) {
     { key: 'address', label: CONDITION_LABEL.address, s: pins.conditions.address, claims: pins.claims.address?.supported },
   ];
   if (study.locate?.conditions.address) {
-    rows.push({ key: 'locate', label: 'Address typed, looked up with locate_place', s: study.locate.conditions.address, claims: study.locate.claims.address?.supported });
+    rows.push({ key: 'locate', label: 'Address typed, looked up by the agent', s: study.locate.conditions.address, claims: study.locate.claims.address?.supported });
   }
   return (
     <table className="w-full text-left text-sm">
