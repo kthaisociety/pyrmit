@@ -129,6 +129,19 @@ button:enabled:active:not(.w-full), [role="button"]:active { scale: .96; }
 .ui-pill:hover { border-color: var(--line3); background: var(--mist); box-shadow: var(--shadow); }
 .ui-icon-button { color: var(--ink3); transition: background .15s ease, color .15s ease; }
 .ui-icon-button:hover { background: var(--mist2); color: var(--ink); }
+/* The settings page (components/Settings.tsx and its sections): a card of the page, a text field with the message
+   box's focus ring, and the brand button of a form's main action */
+.ui-card { background: var(--paper); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); }
+.ui-field {
+  background: var(--paper); color: var(--ink); border: 1px solid var(--line2); outline: none;
+  transition: border-color .25s ease, box-shadow .35s ease;
+}
+.ui-field::placeholder { color: var(--ink3); }
+.ui-field:enabled:hover { border-color: var(--line3); }
+.ui-field:focus { border-color: color-mix(in srgb, var(--brand-ink) 40%, var(--paper)); box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand-ink) 14%, transparent); }
+.ui-primary { background: var(--brand); color: #fff; transition: background .2s ease, box-shadow .25s ease; }
+.ui-primary:enabled:hover { background: var(--brand-dark); box-shadow: 0 4px 12px color-mix(in srgb, var(--brand) 30%, transparent); }
+.ui-primary:disabled { background: var(--mist2); color: var(--ink3); cursor: not-allowed; }
 /* The toast rises in when it gets its text and is gone at once when the text is taken away */
 .ui-toast {
   background: var(--ink); color: var(--paper); pointer-events: none; opacity: 0; transform: translate(-50%, 18px) scale(.94);

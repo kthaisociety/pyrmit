@@ -1,0 +1,169 @@
+{
+ "kommun": "0380",
+ "plan_layer": {
+  "source": "Uppsala kommun",
+  "fetched": "2026-10-25",
+  "complete": true,
+  "count": 1377
+ },
+ "plans": {
+  "plans": 1377,
+  "with_documents": 1234,
+  "with_plankarta": 1225,
+  "with_planbeskrivning": 1194,
+  "readable": 1234,
+  "documents": 2497,
+  "documents_readable": 2497,
+  "documents_ocr": 2067,
+  "by_decade": {
+   "before 1970": {
+    "plans": 333,
+    "with_documents": 323,
+    "readable": 323
+   },
+   "1970s": {
+    "plans": 119,
+    "with_documents": 118,
+    "readable": 118
+   },
+   "1980s": {
+    "plans": 133,
+    "with_documents": 131,
+    "readable": 131
+   },
+   "1990s": {
+    "plans": 218,
+    "with_documents": 212,
+    "readable": 212
+   },
+   "2000s": {
+    "plans": 309,
+    "with_documents": 300,
+    "readable": 300
+   },
+   "2010s": {
+    "plans": 180,
+    "with_documents": 135,
+    "readable": 135
+   },
+   "2020s": {
+    "plans": 85,
+    "with_documents": 15,
+    "readable": 15
+   }
+  },
+  "levels": {
+   "link": 1213,
+   "akt": 21
+  }
+ },
+ "documents": {
+  "total": 6658,
+  "chunks": 93298,
+  "by_type": {
+   "detaljplan": 5725,
+   "other": 612,
+   "avlopp": 155,
+   "oversiktsplan": 95,
+   "bygglov": 54,
+   "taxa": 13,
+   "strandskydd": 4
+  },
+  "chunks_by_type": {
+   "detaljplan": 60449,
+   "other": 19158,
+   "oversiktsplan": 8190,
+   "avlopp": 3938,
+   "taxa": 1255,
+   "bygglov": 281,
+   "strandskydd": 27
+  },
+  "scanned_read_by_ocr": 2188
+ },
+ "guidance": [
+  {
+   "topic": "Bygglov: how to apply",
+   "documents": 3,
+   "examples": [
+    "Ansökan bygglov",
+    "Bygglovhjälpen - Uppsala kommun",
+    "Därför behövs bygglov - Uppsala kommun"
+   ]
+  },
+  {
+   "topic": "Förhandsbesked",
+   "documents": 2,
+   "examples": [
+    "Begäran om förhandsbesked för lokaliseringsprövning utanför planlagt område",
+    "Förhandsbesked - Uppsala kommun"
+   ]
+  },
+  {
+   "topic": "Fees (bygglov taxa)",
+   "documents": 3,
+   "examples": [
+    "Avgifter för bygglov och anmälan - Uppsala kommun",
+    "Taxebestämmelser för plan- och byggnadsnämndens verksamhet",
+    "Taxebestämmelser för plan- och byggnadsnämndens verksamhet - Uppsala kommun"
+   ]
+  },
+  {
+   "topic": "Strandskydd and dispens",
+   "documents": 5,
+   "examples": [
+    "Ansökan om strandskyddsdispens",
+    "Kartor över områden med utvidgat strandskydd (PDF, 7 MB)",
+    "Klagomål strandskydd - Uppsala kommun"
+   ]
+  },
+  {
+   "topic": "Enskilt avlopp",
+   "documents": 10,
+   "examples": [
+    "Ansökan - anmälan enskilt avlopp",
+    "Checklista för ditt enskilda avlopp",
+    "Enskilt avlopp – frågeformulär om infiltrationer och markbäddar - Uppsala kommun"
+   ]
+  },
+  {
+   "topic": "Attefall / komplementbyggnad",
+   "documents": 2,
+   "examples": [
+    "Exempel på kontrollplan enligt Plan- och bygglagen Komplementbyggnad",
+    "Nybyggnad av komplementbyggnad (PDF, 289 KB)"
+   ]
+  },
+  {
+   "topic": "Detaljplan process / planbesked",
+   "documents": 0,
+   "examples": []
+  },
+  {
+   "topic": "Översiktsplan",
+   "documents": 39,
+   "examples": [
+    "Fördjupad översiktsplan Funbo - Uppsala kommun",
+    "Fördjupad översiktsplan Storvreta - Uppsala kommun",
+    "Fördjupad översiktsplan Storvreta 2012"
+   ]
+  },
+  {
+   "topic": "Nybyggnadskarta / maps",
+   "documents": 10,
+   "examples": [
+    "Beställning av nybyggnadskarta",
+    "Microsoft Word - Rapport_tecken i din nybyggnadskarta",
+    "Nybyggnadskarta - Uppsala kommun"
+   ]
+  },
+  {
+   "topic": "Kontrollplan examples",
+   "documents": 20,
+   "examples": [
+    "Exempel på kontrollplan enligt Plan- och bygglagen Anläggande av parkering",
+    "Exempel på kontrollplan enligt Plan- och bygglagen Avlopp eller vattenförsörjning",
+    "Exempel på kontrollplan enligt Plan- och bygglagen Byggbodar"
+   ]
+  }
+ ]
+}

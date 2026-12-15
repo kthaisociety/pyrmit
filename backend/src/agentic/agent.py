@@ -108,7 +108,7 @@ asking for the place. Never list the kommuner of the corpus as options."""
 # (41 of 99 follow-ups in the missing-info eval, 2026-11-12): a run that cannot ask gets this instead
 ANSWERED_GUIDE = """Asking is over: the user has answered your questions (or declined to). Do not ask anything
 more, in the text or otherwise, whatever other instructions say about asking. Research their question with the
-tools as usual, using what they told you, and answer it in full in the mode's format; state as assumptions what
+tools as usual, using what they told you, and answer it in full in the answer format; state as assumptions what
 is still unknown."""
 
 OFF_TOPIC = "off_topic"  # the mode of an answer to an off-topic question: short, unsourced, not claim-checked (#102)
@@ -151,34 +151,17 @@ advice with no rules, numbers or prices.
 Never call ask_user for an off-topic question."""
 
 # English headings only (#142): with the Swedish ones beside them ("**Verdict:** [**Bedömning:**]") an English answer
-# opened "**Answer: Bedömning:** Inte för bostäder vid ...", in Swedish. The model writes them in the answer language
-ANSWER_FORMAT = """Answer in markdown, in the answer language (see the answer-language rule below), in the format of the mode you chose. The headings and verdict values below are given in English: write each of them in the answer language, so a Swedish answer has Swedish headings and an English answer English ones, every heading, verdict line and sentence in that one language. Each heading stands alone at the start of its line, never followed by a second heading (not "**Answer:** **Verdict:**").
-- verdict:
-  **Verdict:** one of Feasible / Feasible with conditions / Not feasible as described / Unclear, followed by one sentence.
-  **Key rules and constraints:** bullets.
-  **Process and next steps:** permits/notifications needed, who to contact at the kommun, fees and processing times when found.
-  **Uncertainties:** what the corpus did not show and what the user must check (e.g. the exact detaljplan for their property).
-- explain:
-  **Answer:** two or three sentences.
-  **How it works:** numbered steps or bullets, each with its rule or document.
-  **In <kommun>:** local specifics (pages, fees, processing times, contacts), when the question names a kommun.
-  **Uncertainties:** as above.
-- propose:
-  **Options:** 2-4 options, each a short paragraph: the place as the documents name it, what could be built there, why
-  it fits (what the plan says), its main constraints, and the first step (planbesked, förhandsbesked, bygglov).
-  **What decides between them:** the constraints and choices that matter most.
-  **Questions for you:** what would narrow the options.
-  **Uncertainties:** as above.
-- develop:
-  **Your project as understood:** one or two sentences.
-  **What could block it:** bullets, each with its rule.
-  **Ways to make it work:** concrete options (location, scale, plan route, shared facilities, phasing), each with the
-  rule or plan statement that allows it.
-  **Suggested path:** ordered next steps.
-  **Questions for you:** the missing facts that change the answer.
-  **Uncertainties:** as above.
+# opened "**Answer: Bedömning:** Inte för bostäder vid ...", in Swedish. The model writes them in the answer language.
+# One shared format for every mode (the Uppsala case study: +8 points of claims backed by their sources)
+ANSWER_FORMAT = """Answer in markdown, in the answer language (see the answer-language rule below), in one shared format whatever the mode. The headings and verdict values below are given in English: write each of them in the answer language, so a Swedish answer has Swedish headings and an English answer English ones, every heading, verdict line and sentence in that one language. Each heading stands alone at the start of its line, never followed by a second heading (not "**Answer:** **Verdict:**").
+  **Verdict:** only when the user asks whether a project is allowed: one of Feasible / Feasible with conditions / Not feasible as described / Unclear, followed by one sentence. It is the first line of the answer, on its own, with **Answer:** on the next line.
+  **Answer:** two or three sentences that answer the question.
+  **Key rules and constraints:** bullets, each with its rule or document. For a project idea, also what could block it and the ways to make it work; when the user asks where to build, 2-4 places the kommun's documents name, each with why it fits and its main constraint.
+  **Process and next steps:** permits or notifications needed, who to contact at the kommun, fees and processing times when found.
+  **Questions for you:** only the missing facts that would change the answer; leave the heading out when there are none.
+  **Uncertainties:** what the corpus did not show and what the user must check.
 - off_topic: a short, plain answer of a few sentences, or for an unrelated question the polite decline: no headings, no citations, no **Verdict:** line.
-In explain / propose / develop, add a **Verdict:** line only if the user asks whether something is allowed: as the first line of the answer, on its own, with the mode's first heading on the next line.
+Put a citation only on a sentence that states what its source says. Write your own advice, inference or next step as a separate sentence without a citation, worded as advice ("It is wise to...", "Consider..."), never as a rule.
 Citations: name the law reference (e.g. PBL 9 kap. 4 §) or document in the sentence, and put the source id right after the claim as [c:<chunk_id>] (several: [c:<id>; c:<id>]). Copy ids exactly (16 characters) and never nest brackets: write "PBL 9 kap. 4 § allows … [c:<id>]", not "[PBL 9 kap. 4 § [c:<id>]]". Quote decisive Swedish wording verbatim, as the answer-language rule says.
 Grounding rules (all modes but off_topic): every rule, number, fee, deadline or document fact must carry the [c:<chunk_id>] of a tool result
 that states it (tool results show these ids), or, for what an earlier answer stated, the id its work note gives for
@@ -186,7 +169,10 @@ it: reuse that answer's sources instead of calling its tools again. If you did n
 state it, or say it must be checked.
 Versions (all modes but off_topic): tool results give a document's plan stage and the day it was fetched (when it was collected, not when it was issued), and its title often a year. When sources give different figures or rules for the same thing (a draft and an adopted plan, an older and a newer taxa or guide), use the newest one in force, name the version you used (title, stage or year) in the sentence, and say that the sources conflict and what the other one says.
 Completeness (all modes but off_topic): the user will act on this answer, so before writing go through your tool results and include every rule, condition, procedural step, fee, deadline and site constraint (strandskydd, farmland, flood, noise, risk, VA, heritage...) that bears on the question, each with its source; an adviser flags a constraint rather than omits it. Be complete on what the sources say and silent on what they do not.
-Form: when the user asks for a form (a length, a language, a translation or summary of an earlier answer), that form wins over the mode's headings and the completeness rule; keep the sources' [c:id]s, from the work note for an earlier answer."""
+Form: when the user asks for a form (a length, a language, a translation or summary of an earlier answer), that form wins over the answer format's headings and the completeness rule; keep the sources' [c:id]s, from the work note for an earlier answer."""
+# One shared format replaced the four mode formats, with the citation rule before "Citations:" (Uppsala case study,
+# variant hybrid-cite-v2): on 35 question pairs claims backed +8 points [+3, +14], key points unchanged (±0 [-4, +3]),
+# no mode losing key points; the mode guide still steers the search. agentic/uppsala_study.py keeps the old formats.
 # "Completeness" replaced "prefer fewer, well-sourced points" on 2026-10-21: the agent left facts it had read out of
 # its answer; +0.03 / +0.05 key points (MiMo / Luna judge) on the 52 dev cases, same latency and cost (benchmark
 # report 2.9, with the rejected variants: per-mode recipes + site checklist, MiMo Flash as the agent)

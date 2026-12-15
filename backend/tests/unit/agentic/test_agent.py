@@ -153,8 +153,8 @@ def test_a_heading_is_never_followed_by_a_second_one():
     assert "Each heading stands alone at the start of its line, never followed by a second heading" in rules
 
 
-def test_a_verdict_line_in_another_mode_stands_on_its_own_line():
-    assert "as the first line of the answer, on its own, with the mode's first heading on the next line" in flat(
+def test_a_verdict_line_stands_on_its_own_line():
+    assert "It is the first line of the answer, on its own, with **Answer:** on the next line" in flat(
         agent.ANSWER_FORMAT)
 
 
@@ -426,9 +426,9 @@ def test_the_method_finds_the_place_of_a_named_address_with_look_up_place():
     assert "look_up_place for a named address or property" in flat(agent.TOOLS_GUIDE)
 
 
-def test_a_requested_form_wins_over_the_modes_headings():
+def test_a_requested_form_wins_over_the_answer_formats_headings():
     """"Write that in English, five sentences" keeps the mode but gets the form asked for."""
-    assert "that form wins over the mode's headings" in flat(agent.ANSWER_FORMAT)
+    assert "that form wins over the answer format's headings" in flat(agent.ANSWER_FORMAT)
 
 
 def test_the_fetch_day_is_not_the_issue_date():
