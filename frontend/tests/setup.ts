@@ -8,6 +8,13 @@ import { server } from './mocks/server';
 // fetch, and a component can catch that, so we also record each one and fail the test below.
 const unhandled: string[] = [];
 
+// jsdom has no ResizeObserver: nothing is ever resized in a test, so one that never reports stands in for it
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+
 beforeAll(() => {
   server.listen({ onUnhandledFrame: 'error' });
   server.events.on('request:unhandled', ({ request }) => {

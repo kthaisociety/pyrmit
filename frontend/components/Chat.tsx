@@ -1,39 +1,18 @@
 'use client';
 
-import { useState, useEffect, FormEvent, ReactNode, UIEvent, useRef } from 'react';
-import Image from 'next/image';
+import { useState, useEffect, useLayoutEffect, CSSProperties, FormEvent, UIEvent, useRef } from 'react';
 import {
-  BookOpen,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  ClipboardList,
-  Copy,
-  Download,
-  FileSearch,
-  FileText,
-  Image as ImageIcon,
-  Layers,
-  List,
-  Loader2,
-  Map as MapIcon,
-  MapPin,
-  Microscope,
-  RefreshCw,
-  Regex,
-  Scale,
-  Search,
-  Sparkles,
-  Square,
-  ThumbsDown,
-  ThumbsUp,
-  Wrench,
+  ArrowUp, Check, ChevronDown, ClipboardList, Copy, Download, FileText, Loader2, MapPin, Microscope, RefreshCw, Square,
+  ThumbsDown, ThumbsUp,
 } from 'lucide-react';
 import { authFetch } from '@/lib/auth';
 import { answerMarkdown, conversationMarkdown, downloadMarkdown, parseAssistantContent } from '@/lib/chatMarkdown';
-import { fill, type LanguageState, useLanguage } from '@/lib/i18n';
+import { fill, type Translate, useLanguage } from '@/lib/i18n';
+import type { MessageKey } from '@/lib/messages';
 import ChunkCard from '@/components/ChunkCard';
 import PipelineTrace, { type PipelineEvent, type RetrievedChunk } from '@/components/PipelineTrace';
+import StartScreen from '@/components/StartScreen';
+import WorkLog, { plural, stepsFromTrace, type Step } from '@/components/WorkLog';
 import QuestionCard, { getQuestionCard } from '@/components/QuestionCard';
 import SourceViewer, { type Citation } from '@/components/SourceViewer';
 import CitedMarkdown, { type ClaimFlag } from '@/components/CitedMarkdown';
@@ -50,23 +29,14 @@ interface Message {
   steps?: Step[];
   pipeline?: PipelineEvent[];
   trace?: PipelineEvent[] | null; // saved pipeline events, from the history endpoint
-  // Assistant messages from the history: "streaming" | "done" | "error", "stopping" then "stopped" once stopped
+  // Assistant messages: "streaming" | "stopping" | "stopped" | "done" | "error"
   status?: string | null;
-  rating?: 1 | -1 | null; // the user's thumbs up or down on an answer (AID-79)
+  rating?: 1 | -1 | null; // the user's thumbs up or down (AID-79)
   // An answer this page is receiving over its own stream (#137): "writing" until its text is finished, then
   // "checking" while its claims are checked; unset once the stream has ended. Never sent by the server.
   live?: 'writing' | 'checking';
-}
-
-interface Step {
-  type: 'thinking' | 'tool_call' | 'tool_result';
-  label?: string;   // thinking
-  name?: string;    // tool_call / tool_result
-  input?: string;   // tool_call
-  result?: string;  // tool_result
-  chunks?: number;  // tool_result (agent): passages returned
-  ms?: number;      // tool_result (agent): duration
-  done: boolean;
+  startedAt?: number; // when the question was sent from this page
+  workMs?: number; // from then until the answer's text started
 }
 
 interface StreamEvent {
@@ -92,23 +62,15 @@ function isGenerating(status: string | null | undefined): boolean {
   return status === 'streaming' || status === 'stopping';
 }
 
+const FIELD_MAX_PX = 200; // the message box's text grows to about eight lines, then scrolls
 const STREAM_STALL_MS = 45_000; // no bytes for this long (keep-alives every 10 s) = dead connection
 const FOLLOW_THRESHOLD_PX = 80; // this close to the end of the conversation counts as at the bottom
 
 interface ChatProps {
   sessionId: string | null;
   onSessionCreated: (newSessionId: string) => void;
-  user: { name: string } | null;
+  onAsked?: () => void; // a question was sent in a chat of the history: that chat was last written in now
 }
-
-type Translate = LanguageState['t'];
-
-const EXAMPLE_PROMPTS = [
-  'chat.example.apartments',
-  'chat.example.height',
-  'chat.example.detaljplan',
-  'chat.example.setback',
-] as const;
 
 function extractSseEvents(rawBuffer: string): { events: StreamEvent[]; remainder: string } {
   const normalized = rawBuffer.replace(/\r\n/g, '\n');
@@ -202,255 +164,7 @@ function startedChecking(steps: Step[] | undefined): boolean {
   return (steps ?? []).some((step) => step.type === 'thinking' && step.label === CHECKING_LABEL);
 }
 
-// One row of the live process timeline: a status step ("Understanding your question") or a tool call
-interface ProcessItem {
-  kind: 'thinking' | 'tool';
-  name: string; // tool name, or the status label
-  input?: string;
-  result?: string;
-  chunks?: number;
-  ms?: number;
-  done: boolean;
-}
-
-// Steps of an answer still generating in the background (the chat was reopened mid-run): the saved trace
-// holds the tool calls made so far
-function stepsFromTrace(pipeline: PipelineEvent[]): Step[] {
-  return pipeline
-    .filter((event) => event.stage === 'call' && event.data.kind === 'tool')
-    .flatMap((event) => {
-      const call = event.data as { name?: string; tool?: string; input?: string; output?: string; matches?: number; duration_ms?: number };
-      const name = call.tool ?? call.name?.split('(')[0] ?? 'tool';
-      return [
-        { type: 'tool_call', name, input: call.input, done: true },
-        { type: 'tool_result', name, result: call.output ?? '', chunks: call.matches, ms: call.duration_ms, done: true },
-      ] satisfies Step[];
-    });
-}
-
-function getProcessItems(steps: Step[]): ProcessItem[] {
-  const items: ProcessItem[] = [];
-
-  for (const step of steps) {
-    if (step.type === 'thinking') {
-      const label = step.label?.trim();
-      if (label) items.push({ kind: 'thinking', name: label, done: step.done });
-      continue;
-    }
-
-    if (step.type === 'tool_call') {
-      items.push({ kind: 'tool', name: step.name || 'tool', input: step.input, done: step.done });
-      continue;
-    }
-
-    // Results of parallel calls arrive in call order: the oldest call of that tool without a result
-    const result = { result: step.result ?? '', chunks: step.chunks, ms: step.ms, done: true };
-    const call = items.find((item) => item.kind === 'tool' && item.name === step.name && item.result === undefined);
-    if (call) {
-      Object.assign(call, result);
-    } else {
-      items.push({ kind: 'tool', name: step.name || 'tool', ...result });
-    }
-  }
-
-  return items;
-}
-
-const TOOL_INFO: Record<string, { label: Parameters<Translate>[0]; icon: typeof Search }> = {
-  find_kommun: { label: 'chat.tool.kommun', icon: MapPin },
-  search: { label: 'chat.tool.search', icon: Search },
-  grep: { label: 'chat.tool.grep', icon: Regex },
-  list_documents: { label: 'chat.tool.documents', icon: List },
-  read: { label: 'chat.tool.read', icon: BookOpen },
-  law_section: { label: 'chat.tool.law', icon: Scale },
-  plans: { label: 'chat.tool.plans', icon: Layers },
-  plan_rules: { label: 'chat.tool.planRules', icon: FileText },
-  view_map_area: { label: 'chat.tool.map', icon: MapIcon },
-  view_pdf_page: { label: 'chat.tool.pdfPage', icon: ImageIcon },
-  embed_query: { label: 'chat.tool.embed', icon: Sparkles },
-  retrieve_local_corpus: { label: 'chat.tool.retrieve', icon: Search },
-  retrieve_law_chunks: { label: 'chat.tool.laws', icon: Scale },
-  retrieve_document_chunks: { label: 'chat.tool.documents', icon: FileText },
-  law_agent: { label: 'chat.tool.lawAgent', icon: Scale },
-  document_agent: { label: 'chat.tool.documentAgent', icon: FileText },
-};
-
-function toolInfo(name: string, t: Translate) {
-  const info = TOOL_INFO[name];
-  if (info) return { label: t(info.label), icon: info.icon };
-  return {
-    label: name.replace(/_/g, ' ').replace(/^\w/, (char) => char.toUpperCase()),
-    icon: Wrench,
-  };
-}
-
-// What the call asked for, in one line: the agent sends its arguments as JSON, the RAG pipeline as plain text
-function describeToolCall(name: string, t: Translate, input?: string): { text: string; tags: string[] } {
-  let args: Record<string, unknown> | null = null;
-  try {
-    const parsed = JSON.parse(input ?? '');
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) args = parsed;
-  } catch {
-    // plain text input
-  }
-  if (!args) {
-    return { text: input ?? '', tags: [] };
-  }
-
-  const values = args;
-  const arg = (key: string) => (values[key] === undefined || values[key] === null ? '' : String(values[key]).trim());
-  const quoted = (key: string) => (arg(key) ? `“${arg(key)}”` : '');
-  const tags = (...items: string[]) => items.filter(Boolean);
-  const scope = arg('scope') && arg('scope') !== 'all' ? arg('scope') : '';
-
-  switch (name) {
-    case 'find_kommun':
-      return { text: arg('place'), tags: [] };
-    case 'search':
-      return { text: quoted('query'), tags: tags(arg('kommun'), scope) };
-    case 'grep':
-      return { text: `/${arg('pattern')}/`, tags: tags(arg('kommun'), scope) };
-    case 'list_documents':
-      return { text: arg('kommun'), tags: tags(arg('doc_type'), quoted('title_contains')) };
-    case 'read':
-      return {
-        text: arg('chunk_id') || arg('doc_id'),
-        tags: tags(!arg('chunk_id') && Number(arg('start')) > 0 ? fill(t('chat.call.from'), { start: arg('start') }) : ''),
-      };
-    case 'law_section':
-      return { text: `${arg('law')} ${arg('section')}`, tags: [] };
-    case 'plans':
-      return { text: arg('kommun'), tags: tags(quoted('query'), arg('status')) };
-    case 'plan_rules':
-      return { text: arg('plan_id'), tags: tags(arg('topic')) };
-    case 'view_map_area':
-      return {
-        text: fill(t('chat.call.around'), { place: quoted('around') }),
-        tags: tags(arg('doc_id'), arg('page') && fill(t('chat.call.page'), { page: arg('page') })),
-      };
-    case 'view_pdf_page':
-      return { text: arg('doc_id'), tags: tags(fill(t('chat.call.page'), { page: arg('page') || '1' })) };
-    default:
-      return { text: Object.values(values).map(String).join(' · '), tags: [] };
-  }
-}
-
-// The document a read / plan_rules call opened, from the first line of its result ("<title> (<kommun>, ...")
-function resultTitle(item: ProcessItem): string | null {
-  const first = (item.result ?? '').split('\n')[0];
-  const pattern = item.name === 'read' ? / \([^()]*\d+ chunks.*$/ : item.name === 'plan_rules' ? / \([^()]*\), status .*$/ : null;
-  return pattern && pattern.test(first) ? first.replace(pattern, '') : null;
-}
-
-function formatDuration(ms: number): string {
-  return ms < 100 ? '<0.1 s' : `${(ms / 1000).toFixed(1)} s`;
-}
-
-const TOOL_ERROR =/^(Unknown|No kommun|No section|No plan registry|Invalid regex|Bad arguments|Only crawled|PDF file missing)|is not printed as text/;
-
-// "{count} …" in the current language: `one` for exactly 1, `other` for any other count
-function plural(t: Translate, count: number, one: Parameters<Translate>[0], other: Parameters<Translate>[0]): string {
-  return fill(t(count === 1 ? one : other), { count: String(count) });
-}
-
-// What the call returned, in a few words (the agent's result text is cut at 300 characters)
-function summarizeToolCall(item: ProcessItem, t: Translate): { text: string; error: boolean } {
-  const result = item.result ?? '';
-  const first = result.split('\n')[0].trim();
-  if (TOOL_ERROR.test(first)) {
-    return { text: first.length > 60 ? `${first.slice(0, 60)}…` : first, error: true };
-  }
-
-  const count = (pattern: RegExp) => {
-    const match = result.match(pattern);
-    return match ? Number(match[1]) : null;
-  };
-  let n: number | null = null;
-  switch (item.name) {
-    case 'find_kommun': {
-      // One line per matching kommun ("Vallentuna (0115) – Stockholms län, ..."): the others are ambiguities
-      const others = result.split('\n').filter((line) => / \(\d{4}\) – /.test(line)).length - 1;
-      return { text: first.split(' – ')[0] + (others > 0 ? ` +${others}` : ''), error: false };
-    }
-    case 'grep':
-      n = count(/^(\d+) matching chunks/);
-      if (n !== null) return { text: plural(t, n, 'chat.result.matches.one', 'chat.result.matches.other'), error: n === 0 };
-      break;
-    case 'list_documents':
-      n = count(/^(\d+) documents/);
-      if (n !== null) return { text: plural(t, n, 'chat.result.documents.one', 'chat.result.documents.other'), error: n === 0 };
-      break;
-    case 'plans':
-      n = count(/^(\d+) of \d+ plans/);
-      if (n !== null) return { text: plural(t, n, 'chat.result.plans.one', 'chat.result.plans.other'), error: n === 0 };
-      break;
-    case 'plan_rules':
-      n = count(/(\d+) provisions:/);
-      if (n !== null) return { text: plural(t, n, 'chat.result.rules.one', 'chat.result.rules.other'), error: false };
-      if (result.includes('No provisions extracted')) return { text: t('chat.result.noRules'), error: true };
-      break;
-    case 'view_map_area':
-    case 'view_pdf_page':
-      return { text: t('chat.result.image'), error: false };
-  }
-
-  if (item.chunks !== undefined) {
-    return item.chunks === 0
-      ? { text: t('chat.result.noResults'), error: true }
-      : { text: plural(t, item.chunks, 'chat.result.passages.one', 'chat.result.passages.other'), error: false };
-  }
-  return { text: first.length > 40 ? `${first.slice(0, 40)}…` : first, error: false };
-}
-
-function CollapsibleMetaSection({
-  title,
-  icon,
-  badge,
-  children,
-  defaultOpen = false,
-  forceOpen = false,
-}: {
-  title: string;
-  icon: ReactNode;
-  badge?: string;
-  children: ReactNode;
-  defaultOpen?: boolean;
-  forceOpen?: boolean;
-}) {
-  const [open, setOpen] = useState(defaultOpen || forceOpen);
-  const visibleOpen = forceOpen || open;
-
-  return (
-    <section className="overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50/70 dark:bg-zinc-900/40">
-      <button
-        onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-center gap-3 px-3 py-2 text-left transition-colors hover:bg-zinc-100 dark:hover:bg-zinc-800/60"
-      >
-        <div className="flex size-7 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-600 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300">
-          {icon}
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="text-[11px] font-semibold uppercase tracking-[0.2em] text-zinc-500 dark:text-zinc-400">
-            {title}
-          </div>
-        </div>
-        {badge && (
-          <span className="rounded-full border border-zinc-200 bg-white px-2 py-0.5 text-[10px] font-medium text-zinc-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300">
-            {badge}
-          </span>
-        )}
-        {visibleOpen ? <ChevronDown size={14} className="text-zinc-400" /> : <ChevronRight size={14} className="text-zinc-400" />}
-      </button>
-      {visibleOpen && (
-        <div className="border-t border-zinc-200 px-3 pb-3 pt-2 dark:border-zinc-700">
-          {children}
-        </div>
-      )}
-    </section>
-  );
-}
-
-const TABLE_LABELS: Record<string, Parameters<Translate>[0]> = {
+const TABLE_LABELS: Record<string, MessageKey> = {
   law: 'chat.table.law',
   document: 'chat.table.document',
 };
@@ -498,7 +212,7 @@ function SourceList({ sources, pipeline }: { sources: string[]; pipeline: Pipeli
               onClick={() => setSelected(active ? null : source)}
               className={`rounded-full border px-2.5 py-1 text-[11px] transition-colors ${
                 active
-                  ? 'border-blue-500 bg-blue-50 text-blue-700 dark:border-blue-500 dark:bg-blue-950/60 dark:text-blue-300'
+                  ? 'border-brand-ink bg-brand-tint text-brand-ink'
                   : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:border-zinc-500'
               }`}
             >
@@ -538,19 +252,20 @@ function SourceList({ sources, pipeline }: { sources: string[]; pipeline: Pipeli
 function CitationList({ citations, onOpen }: { citations: Citation[]; onOpen: (citation: Citation) => void }) {
   const { t } = useLanguage();
   return (
-    <div className="space-y-1.5 pt-1">
+    <div>
       {citations.map((citation) => (
         <button
           key={citation.n}
           onClick={() => onOpen(citation)}
-          className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800"
+          style={{ '--i': citation.n - 1 } as CSSProperties}
+          className="ui-fade flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-[13px] text-zinc-700 hover:bg-zinc-900/5 dark:text-zinc-200 dark:hover:bg-white/10"
         >
-          <span className="mt-px rounded bg-blue-100 px-1.5 font-semibold text-blue-700 dark:bg-blue-950 dark:text-blue-300">
+          <span className="grid h-5 min-w-5 place-items-center rounded-md bg-brand-tint px-1 text-[11px] font-semibold text-brand-ink">
             {citation.n}
           </span>
           <span className="min-w-0 flex-1">{citation.label}</span>
-          <span className="text-zinc-400">
-            {fill(t(citation.chunks.length > 1 ? 'chat.passages.other' : 'chat.passages.one'), { count: String(citation.chunks.length) })}
+          <span className="text-zinc-500 dark:text-zinc-400">
+            {plural(t, citation.chunks.length, 'chat.passages.one', 'chat.passages.other')}
           </span>
         </button>
       ))}
@@ -558,7 +273,7 @@ function CitationList({ citations, onOpen }: { citations: Citation[]; onOpen: (c
   );
 }
 
-// Inspection panels shown under a finished answer
+// Under a finished answer: its sources and the pipeline inspector as two pills. Opening one closes the other
 function AnswerDetails({ sources, pipeline, citations, onOpenCitation }: {
   sources: string[];
   pipeline: PipelineEvent[];
@@ -566,160 +281,65 @@ function AnswerDetails({ sources, pipeline, citations, onOpenCitation }: {
   onOpenCitation: (citation: Citation) => void;
 }) {
   const { t } = useLanguage();
+  const [open, setOpen] = useState<'sources' | 'pipeline' | null>(null);
   const chunkCount = pipeline
     .filter((event) => event.stage === 'retrieval')
     .reduce((total, event) => total + ((event.data.matches as unknown[] | undefined)?.length ?? 0), 0);
+  const sourceCount = citations.length > 0 ? citations.length : sources.length;
 
-  if (pipeline.length === 0 && sources.length === 0) {
+  if (pipeline.length === 0 && sourceCount === 0) {
     return null;
   }
 
-  return (
-    <div className="mt-4 space-y-3">
-      {pipeline.length > 0 && (
-        <CollapsibleMetaSection
-          badge={fill(t('chat.chunkCount'), { count: String(chunkCount) })}
-          icon={<Microscope size={14} />}
-          title={t('chat.inspectPipeline')}
-        >
-          <PipelineTrace events={pipeline} />
-        </CollapsibleMetaSection>
-      )}
+  const pill = (key: 'sources' | 'pipeline', icon: typeof FileText, title: string, badge: string) => {
+    const Icon = icon;
+    return (
+      <button
+        type="button"
+        aria-expanded={open === key}
+        onClick={() => setOpen(open === key ? null : key)}
+        className="ui-pill inline-flex h-[34px] items-center gap-2 rounded-[11px] px-3 text-[13px] font-medium"
+      >
+        <Icon size={15} className="text-zinc-500 dark:text-zinc-400" />
+        {title}
+        <span className="font-normal text-zinc-500 dark:text-zinc-400">{badge}</span>
+        <ChevronDown size={14} className={`text-zinc-400 transition-transform duration-300 ${open === key ? 'rotate-180' : ''}`} />
+      </button>
+    );
+  };
 
-      {citations.length > 0 ? (
-        <CollapsibleMetaSection badge={`${citations.length}`} icon={<FileSearch size={14} />} title={t('chat.sources')}>
-          <CitationList citations={citations} onOpen={onOpenCitation} />
-        </CollapsibleMetaSection>
-      ) : sources.length > 0 && (
-        <CollapsibleMetaSection
-          badge={`${sources.length}`}
-          icon={<FileSearch size={14} />}
-          title={t('chat.sources')}
-        >
-          <SourceList sources={sources} pipeline={pipeline} />
-        </CollapsibleMetaSection>
+  return (
+    <div className="mt-4">
+      <div className="flex flex-wrap gap-2">
+        {sourceCount > 0 && pill('sources', FileText, t('chat.sources'), String(sourceCount))}
+        {pipeline.length > 0
+          && pill('pipeline', Microscope, t('chat.inspectPipeline'), fill(t('chat.chunkCount'), { count: String(chunkCount) }))}
+      </div>
+      {open === 'sources' && (
+        <div className="ui-fade mt-2.5 rounded-[14px] border border-zinc-200 p-1 dark:border-zinc-700">
+          {citations.length > 0
+            ? <CitationList citations={citations} onOpen={onOpenCitation} />
+            : <div className="p-2"><SourceList sources={sources} pipeline={pipeline} /></div>}
+        </div>
+      )}
+      {open === 'pipeline' && (
+        <div className="ui-fade mt-2.5 rounded-[14px] border border-zinc-200 p-3 dark:border-zinc-700">
+          <PipelineTrace events={pipeline} />
+        </div>
       )}
     </div>
   );
 }
 
-// Live progress shown while the answer is being generated: one compact line per step, the last few visible
-const VISIBLE_STEPS = 3;
-
-function ProcessRow({ item, done }: { item: ProcessItem; done: boolean }) {
-  const { t } = useLanguage();
-  const [open, setOpen] = useState(false);
-
-  if (item.kind === 'thinking') {
-    return (
-      <li className="flex items-center gap-2 px-1.5 py-1 text-xs text-zinc-500 dark:text-zinc-400">
-        {done ? <Check size={12} className="shrink-0 text-emerald-500" /> : <Loader2 size={12} className="shrink-0 animate-spin text-blue-500" />}
-        <span className={done ? '' : 'text-zinc-700 dark:text-zinc-200'}>{item.name}</span>
-      </li>
-    );
-  }
-
-  const { label, icon: Icon } = toolInfo(item.name, t);
-  const call = describeToolCall(item.name, t, item.input);
-  const title = resultTitle(item);
-  const summary = item.done && item.result !== undefined ? summarizeToolCall(item, t) : null;
-
-  return (
-    <li>
-      <button
-        onClick={() => setOpen((o) => !o)}
-        disabled={!item.result}
-        title={item.input}
-        className="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs transition-colors enabled:hover:bg-white disabled:cursor-default dark:enabled:hover:bg-zinc-800/70"
-      >
-        {done ? <Check size={12} className="shrink-0 text-emerald-500" /> : <Loader2 size={12} className="shrink-0 animate-spin text-amber-500" />}
-        <Icon size={12} className="shrink-0 text-zinc-400" />
-        <span className="shrink-0 font-medium text-zinc-700 dark:text-zinc-200">{label}</span>
-        <span className="min-w-0 truncate text-zinc-500 dark:text-zinc-400">{title ?? call.text}</span>
-        {call.tags.map((tag) => (
-          <span
-            key={tag}
-            className="hidden max-w-[9rem] shrink-0 truncate rounded bg-zinc-200/70 px-1.5 text-[10px] text-zinc-500 sm:inline dark:bg-zinc-700/60 dark:text-zinc-300"
-          >
-            {tag}
-          </span>
-        ))}
-        <span className="ml-auto flex shrink-0 items-center gap-1.5 pl-2 text-[11px] tabular-nums text-zinc-400">
-          {summary && (
-            <span className={summary.error ? 'text-amber-600 dark:text-amber-400' : ''}>{summary.text}</span>
-          )}
-          {item.ms !== undefined && <span>· {formatDuration(item.ms)}</span>}
-        </span>
-      </button>
-      {open && item.result && (
-        <pre className="mb-1 ml-9 mr-1.5 max-h-40 overflow-auto whitespace-pre-wrap rounded-md border border-zinc-200 bg-white px-2 py-1.5 text-[11px] leading-relaxed text-zinc-600 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300">
-          {item.result}
-        </pre>
-      )}
-    </li>
-  );
-}
-
-// What happens before the answer arrives: the last VISIBLE_STEPS steps, all of them on demand
-// (the finished answer has "Inspect pipeline" instead)
-function LiveProgress({ steps }: { steps: Step[] }) {
-  const { t } = useLanguage();
-  const [expanded, setExpanded] = useState(false);
-  const items = getProcessItems(steps);
-  const toolCount = items.filter((item) => item.kind === 'tool').length;
-
-  if (items.length === 0) {
-    return null;
-  }
-
-  const hidden = expanded ? 0 : Math.max(0, items.length - VISIBLE_STEPS);
-
-  return (
-    // Fixed width: the bubble would otherwise resize with every new line
-    <section className="mb-4 w-[40rem] max-w-full rounded-xl border border-zinc-200 bg-zinc-50/70 dark:border-zinc-700 dark:bg-zinc-900/40">
-      <div className="flex items-center gap-2 px-3 py-1.5">
-        <Loader2 size={12} className="animate-spin text-zinc-400" />
-        <span className="text-[11px] font-semibold uppercase tracking-[0.2em] text-zinc-500 dark:text-zinc-400">{t('chat.process')}</span>
-        {toolCount > 0 && (
-          <span className="rounded-full border border-zinc-200 bg-white px-2 py-0.5 text-[10px] font-medium text-zinc-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300">
-            {plural(t, toolCount, 'chat.toolCalls.one', 'chat.toolCalls.other')}
-          </span>
-        )}
-        {items.length > VISIBLE_STEPS && (
-          <button
-            onClick={() => setExpanded((e) => !e)}
-            className="ml-auto flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-zinc-500 hover:bg-zinc-100 hover:text-zinc-700 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
-          >
-            {expanded ? t('chat.showLess') : fill(t('chat.showAll'), { count: String(items.length) })}
-            {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-          </button>
-        )}
-      </div>
-      <ol className={`border-t border-zinc-200 px-1.5 py-1 dark:border-zinc-700 ${expanded ? 'max-h-80 overflow-y-auto' : ''}`}>
-        {hidden > 0 && (
-          <li>
-            <button
-              onClick={() => setExpanded(true)}
-              className="w-full px-1.5 py-0.5 text-left text-[11px] text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300"
-            >
-              {fill(t(hidden > 1 ? 'chat.earlierSteps.other' : 'chat.earlierSteps.one'), { count: String(hidden) })}
-            </button>
-          </li>
-        )}
-        {items.slice(hidden).map((item, offset) => {
-          const index = hidden + offset;
-          // A status step is over once anything follows it
-          const done = item.kind === 'thinking' ? item.done || index < items.length - 1 : item.done;
-          return <ProcessRow key={index} item={item} done={done} />;
-        })}
-      </ol>
-    </section>
-  );
+// What the source panel shows: a numbered source, or the sources of a flagged claim with the claim on top
+interface OpenSource {
+  citation: Citation;
+  claim?: ClaimFlag;
 }
 
 type CopyKind = 'answer' | 'sources';
 
-const ACTION_BUTTON = 'rounded-lg p-1.5 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-600 disabled:opacity-40 dark:hover:bg-zinc-700 dark:hover:text-zinc-300';
+const ACTION_BUTTON = 'ui-icon-button grid size-8 place-items-center rounded-[9px] disabled:opacity-40';
 
 // The row under a finished answer (AID-79): copy (with or without its sources), rate, regenerate, export the chat
 function AnswerActions({ hasSources, copied, onCopy, rating, onRate, onRegenerate, retry, onShare }: {
@@ -735,56 +355,53 @@ function AnswerActions({ hasSources, copied, onCopy, rating, onRate, onRegenerat
   const { t } = useLanguage();
   const rate = (value: 1 | -1) => onRate?.(rating === value ? null : value);
   return (
-    <div role="toolbar" aria-label={t('chat.answerActions')} className="mt-3 flex flex-wrap items-center gap-0.5">
+    <div role="toolbar" aria-label={t('chat.answerActions')} className="-ml-[7px] mt-3 flex flex-wrap items-center gap-0.5">
       <button type="button" onClick={() => onCopy('answer')} className={ACTION_BUTTON} title={t('chat.copy')}
               aria-label={t('chat.copy')}>
-        {copied === 'answer' ? <Check size={14} className="text-green-500" /> : <Copy size={14} />}
+        {copied === 'answer' ? <Check size={16} className="text-ok" /> : <Copy size={16} />}
       </button>
       {hasSources && (
         <button type="button" onClick={() => onCopy('sources')} className={ACTION_BUTTON}
                 title={t('chat.copyWithSources')} aria-label={t('chat.copyWithSources')}>
-          {copied === 'sources' ? <Check size={14} className="text-green-500" /> : <ClipboardList size={14} />}
+          {copied === 'sources' ? <Check size={16} className="text-ok" /> : <ClipboardList size={16} />}
         </button>
       )}
       {onRate && (
         <>
           <button type="button" onClick={() => rate(1)} aria-pressed={rating === 1} title={t('chat.rateUp')}
-                  aria-label={t('chat.rateUp')}
-                  className={`${ACTION_BUTTON} ${rating === 1 ? 'text-green-600 dark:text-green-400' : ''}`}>
-            <ThumbsUp size={14} fill={rating === 1 ? 'currentColor' : 'none'} />
+                  aria-label={t('chat.rateUp')} className={`${ACTION_BUTTON} ${rating === 1 ? '!text-ok' : ''}`}>
+            <ThumbsUp size={16} fill={rating === 1 ? 'currentColor' : 'none'} />
           </button>
           <button type="button" onClick={() => rate(-1)} aria-pressed={rating === -1} title={t('chat.rateDown')}
-                  aria-label={t('chat.rateDown')}
-                  className={`${ACTION_BUTTON} ${rating === -1 ? 'text-red-600 dark:text-red-400' : ''}`}>
-            <ThumbsDown size={14} fill={rating === -1 ? 'currentColor' : 'none'} />
+                  aria-label={t('chat.rateDown')} className={`${ACTION_BUTTON} ${rating === -1 ? '!text-danger' : ''}`}>
+            <ThumbsDown size={16} fill={rating === -1 ? 'currentColor' : 'none'} />
           </button>
         </>
       )}
       {onRegenerate && (
         retry ? (
           <button type="button" onClick={onRegenerate}
-                  className="ml-1 flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-700">
-            <RefreshCw size={12} />
+                  className="ml-1 flex h-8 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium text-zinc-700 hover:bg-zinc-900/5 dark:text-zinc-200 dark:hover:bg-white/10">
+            <RefreshCw size={14} aria-hidden />
             {t('chat.retry')}
           </button>
         ) : (
           <button type="button" onClick={onRegenerate} className={ACTION_BUTTON} title={t('chat.regenerate')}
                   aria-label={t('chat.regenerate')}>
-            <RefreshCw size={14} />
+            <RefreshCw size={16} />
           </button>
         )
       )}
       <button type="button" onClick={onShare} className={ACTION_BUTTON} title={t('chat.share')}
               aria-label={t('chat.share')}>
-        <Download size={14} />
+        <Download size={16} />
       </button>
     </div>
   );
 }
 
-function AssistantBubble({
+function Answer({
   message,
-  isStreaming,
   onCopy,
   copied,
   onRate,
@@ -794,9 +411,11 @@ function AssistantBubble({
   onPin,
   awaitingPin,
   reply,
+  onOpenSource,
+  openClaim,
+  onRechecked,
 }: {
   message: Message;
-  isStreaming: boolean;
   onCopy: (text: string, kind: CopyKind) => void;
   copied: CopyKind | null;
   onRate?: (rating: 1 | -1 | null) => void;
@@ -806,27 +425,28 @@ function AssistantBubble({
   onPin?: () => void;
   awaitingPin?: boolean;
   reply?: string; // the user's reply to this message's question card, once given
+  onOpenSource: (source: OpenSource) => void; // a citation number or a flag was clicked
+  openClaim?: ClaimFlag; // the flagged claim of this answer whose sources are open
+  onRechecked: (check: ClaimCheck) => void; // the claim check run again from the retry button gave a result (#139)
 }) {
   const { t } = useLanguage();
   const { body, sources } = parseAssistantContent(message.content);
   const hasBody = Boolean(body.trim());
   const citations = getCitations(message.pipeline ?? []);
   const card = cardOf(message);
-  // The source panel: opened by a citation number, or by a flag, then with the flagged claim on top
-  const [openSource, setOpenSource] = useState<{ citation: Citation; claim?: ClaimFlag } | null>(null);
-  const setOpenCitation = (citation: Citation) => setOpenSource({ citation });
-  const openFlag = (flag: ClaimFlag) =>
-    setOpenSource({ citation: claimSources(flag, citations, t('claim.panelTitle')), claim: flag });
+  const receiving = message.live !== undefined; // this page is still getting the answer, its text or its check
   // Answer still being generated on the server (the user left and came back): refreshed by polling
-  const inBackground = !isStreaming && isGenerating(message.status);
-  // Agent answers saved mid-run: their trace already holds the tool calls made so far
-  const steps = inBackground ? stepsFromTrace(message.pipeline ?? []) : message.steps ?? [];
-  const showProgress = (isStreaming || inBackground) && !hasBody && steps.length > 0;
-  // A check run again from the retry button (#139): its result stands in for the failed one until the chat is
-  // loaded again, which brings the saved result
-  const [retried, setRetried] = useState<ClaimCheck | null>(null);
+  const inBackground = !receiving && isGenerating(message.status);
+  // The steps received on this page, else those the saved trace holds (an answer reopened, mid-run or finished)
+  const steps = message.steps?.length ? message.steps : stepsFromTrace(message.pipeline ?? []);
+  const working = (receiving || inBackground) && !hasBody;
+  // Written on this page (not loaded from the history): its numbers and flags pop in
+  const fresh = message.id === undefined;
   const [retrying, setRetrying] = useState(false);
-  const claimCheck = retried ?? getClaimCheck(message.pipeline ?? []);
+  const claimCheck = getClaimCheck(message.pipeline ?? []);
+  const openCitation = (citation: Citation) => onOpenSource({ citation });
+  const openFlag = (flag: ClaimFlag) =>
+    onOpenSource({ citation: claimSources(flag, citations, t('claim.panelTitle')), claim: flag });
   const canRetry = claimCheck?.status === 'failed' && Boolean(claimCheck.retry) && claimCheck.message_id != null;
   const retryCheck = async () => {
     if (!canRetry) return;
@@ -834,7 +454,7 @@ function AssistantBubble({
     try {
       const response = await authFetch(`/api/chat/messages/${claimCheck.message_id}/claim-check`, { method: 'POST' });
       // A retry the server refused or dropped is no result: the answer stays as it was, to be retried again
-      if (response.ok) setRetried((await response.json()) as ClaimCheck);
+      if (response.ok) onRechecked((await response.json()) as ClaimCheck);
     } catch (error) {
       console.error('Could not run the claim check again', error);
     } finally {
@@ -842,17 +462,13 @@ function AssistantBubble({
     }
   };
   const checking = retrying
-    || (hasBody && !claimCheck && (inBackground || (isStreaming && startedChecking(message.steps))));
+    || (hasBody && !claimCheck && (inBackground || (receiving && startedChecking(message.steps))));
   // A question card replaces the text of its questions once the answer is done (the text is the same questions)
-  const showCard = card !== null && !isStreaming && !inBackground;
+  const showCard = card !== null && !receiving && !inBackground;
 
   return (
-    <div className="relative max-w-[85%] rounded-2xl border border-zinc-200 bg-white px-5 py-3 shadow-sm dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100">
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <p className="text-xs font-bold uppercase tracking-wider opacity-70">Pyrmit</p>
-      </div>
-
-      {showProgress && <LiveProgress steps={steps} />}
+    <div className={`min-w-0 ${fresh ? 'ui-fresh' : ''}`}>
+      <WorkLog steps={steps} running={working} startedAt={message.startedAt} workMs={message.workMs} />
       {!checking && inBackground && hasBody && (
         <div className="mb-2 flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
           <Loader2 size={12} className="animate-spin" />
@@ -863,15 +479,13 @@ function AssistantBubble({
       {showCard ? (
         <QuestionCard questions={card.questions} offerPin={card.offerPin} onAnswer={onAnswer} onPin={onPin}
                       awaitingPin={awaitingPin} reply={reply} />
-      ) : hasBody ? (
-        <div className="text-sm leading-relaxed prose prose-sm dark:prose-invert max-w-none">
-          <div className="prose prose-sm max-w-none dark:prose-invert">
-            <CitedMarkdown body={body} citations={citations} onOpen={setOpenCitation} flags={claimFlags(claimCheck)}
-                           onOpenFlag={openFlag} />
-          </div>
+      ) : hasBody && (
+        <div className="prose max-w-none text-[15px] leading-[1.65] dark:prose-invert">
+          <CitedMarkdown body={body} citations={citations} onOpen={openCitation} flags={claimFlags(claimCheck)}
+                         onOpenFlag={openFlag} openFlag={openClaim} writing={message.live === 'writing'} />
           {checking && (
-            // Discreet and pulsing, no spinner: the check runs beside whatever the reader does next (#137)
-            <p role="status" className="mt-2 animate-pulse text-xs text-zinc-400 dark:text-zinc-500">
+            // Discreet, no spinner: the check runs beside whatever the reader does next (#137)
+            <p role="status" className="ui-shimmer mt-2 w-fit text-[13px]">
               {t('chat.checkingClaims')}
             </p>
           )}
@@ -887,27 +501,21 @@ function AssistantBubble({
             </p>
           )}
         </div>
-      ) : (isStreaming || inBackground) && !showProgress && (
-        // Before the first step arrives (the progress panel shows the rest)
-        <div className="flex items-center gap-2 text-sm text-zinc-500 dark:text-zinc-400">
-          <Loader2 size={14} className="animate-spin" />
-          {inBackground ? t('chat.stillGenerating') : t('chat.starting')}
-        </div>
       )}
 
       {message.status === 'stopped' && (
-        <p className="mt-2 text-xs italic text-zinc-500 dark:text-zinc-400">{t('chat.stopped')}</p>
+        <p className="mt-2 text-[13px] text-zinc-500 dark:text-zinc-400">{t('chat.stopped')}</p>
       )}
 
-      {!isStreaming && !inBackground && (
+      {!receiving && !inBackground && (
         <AnswerDetails
           sources={sources}
           pipeline={message.pipeline ?? []}
           citations={citations}
-          onOpenCitation={setOpenCitation}
+          onOpenCitation={openCitation}
         />
       )}
-      {!isStreaming && !inBackground && (message.content || onRegenerate) && (
+      {message.live !== 'writing' && !inBackground && (message.content || onRegenerate) && (
         <AnswerActions
           hasSources={sources.length > 0 || citations.length > 0}
           copied={copied}
@@ -918,10 +526,6 @@ function AssistantBubble({
           retry={message.status === 'error'}
           onShare={onShare}
         />
-      )}
-      {openSource && (
-        <SourceViewer citation={openSource.citation} claim={openSource.claim} onClose={() => setOpenSource(null)}
-                      supporting={supportingSentences(claimCheck)} />
       )}
     </div>
   );
@@ -943,7 +547,7 @@ function PinConfirmBar({ place, canConfirm, onConfirm }: {
   const { t } = useLanguage();
   return (
     <div role="group" aria-label={t('chat.pinBar')} className="space-y-2">
-      <p className="truncate text-[12px] text-zinc-500 dark:text-zinc-400">
+      <p className="truncate text-[13px] text-zinc-500 dark:text-zinc-400">
         {place ? (
           <>
             {t('chat.pinBar')}:{' '}
@@ -955,7 +559,7 @@ function PinConfirmBar({ place, canConfirm, onConfirm }: {
         type="button"
         onClick={onConfirm}
         disabled={!canConfirm}
-        className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-blue-500 text-[15px] font-semibold text-white transition duration-100 hover:bg-blue-600 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-zinc-200 disabled:text-zinc-400 dark:disabled:bg-zinc-700 dark:disabled:text-zinc-500"
+        className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-brand text-[15px] font-semibold text-white transition-colors hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-40"
       >
         <Check size={17} strokeWidth={2.5} aria-hidden />
         {t('chat.confirmPin')}
@@ -964,7 +568,7 @@ function PinConfirmBar({ place, canConfirm, onConfirm }: {
   );
 }
 
-export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
+export default function Chat({ sessionId, onSessionCreated, onAsked }: ChatProps) {
   const { t } = useLanguage();
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
@@ -973,6 +577,23 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
   // The answer whose stop was asked: its Stop button waits for the answer to end (AID-79)
   const [stoppingId, setStoppingId] = useState<number | null>(null);
   const [mapOpen, setMapOpen] = useState(false);
+  // The message box glides from the start screen to the bottom when a question is sent from it; it never glides
+  // back (a new chat shows the start screen at once)
+  const [glide, setGlide] = useState(false);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const slotRef = useRef<HTMLDivElement>(null); // where the message box sits on the start screen
+  const composerRef = useRef<HTMLDivElement>(null);
+  const fieldRef = useRef<HTMLTextAreaElement>(null);
+  // The source panel, one for the whole chat: what it shows, and the answer (its place in `messages`) it belongs to
+  const [source, setSource] = useState<(OpenSource & { index: number }) | null>(null);
+  // Underlined in the panel: the sentences that back the claims of that answer, as its claim check stands now
+  const supporting = source ? supportingSentences(getClaimCheck(messages[source.index]?.pipeline ?? [])) : {};
+  // The source panel takes the map's place while it is open (globals.css), so the map shows only without it
+  const mapShown = mapOpen && !source;
+  const openMap = () => {
+    setSource(null);
+    setMapOpen(true);
+  };
   // The chat's pinned place: the pin and, once looked up, its label (kept apart so a label never moves the pin)
   const [pin, setPin] = useState<Pin | null>(null);
   const [pinLabel, setPinLabel] = useState<string | null>(null);
@@ -1064,12 +685,14 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
       createdSessionIdRef.current = null;
       return;
     }
+    setSource(null); // the panel showed a source of the chat that was open
     if (sessionId) {
       loadHistory(sessionId, true);
     } else {
       setMessages([]);
       setPin(null); // a new chat has no place yet
       setPinLabel(null);
+      setGlide(false); // the start screen is shown at once, and so is a chat opened from it
     }
      
   }, [sessionId]);
@@ -1090,6 +713,15 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
     return () => clearTimeout(timer);
      
   }, [messages, receiving, sessionId, hasBackgroundAnswer]);
+
+  // A claim check run again gave a result: it takes the failed one's place in its answer, as on the server
+  const replaceClaimCheck = (index: number, check: ClaimCheck) => {
+    setMessages((prev) => prev.map((msg, i) => (i !== index ? msg : {
+      ...msg,
+      pipeline: (msg.pipeline ?? []).map((event) => (
+        event.stage === 'claim_check' ? { ...event, data: check as unknown as PipelineEvent['data'] } : event)),
+    })));
+  };
 
   const handleCopy = async (text: string, index: number, kind: CopyKind) => {
     try {
@@ -1190,7 +822,8 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
 
     followLatest();
     const newHistory = again ? messages.slice(0, -1) : [...messages, { role: 'user', content: trimmedInput }];
-    const placeholder: Message = { role: 'assistant', content: '', steps: [], live: 'writing' };
+    const placeholder: Message = { role: 'assistant', content: '', steps: [], live: 'writing', startedAt: Date.now() };
+    setGlide(messages.length === 0);
     // Where this answer sits in the conversation: its stream writes there, also once a later answer follows it
     const at = newHistory.length;
     setMessages([...newHistory, placeholder]);
@@ -1245,6 +878,8 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
         throw new Error(typeof detail === 'string' ? detail : `Request failed: ${res.status}`);
       }
       if (!res.body) throw new Error('No response body');
+      // The server notes the chat as written in when it takes the question (a new chat is announced below)
+      if (sessionId) onAsked?.();
 
       setLoading(false);
 
@@ -1314,24 +949,19 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
             break;
 
           case 'response.output_text.delta':
-            if (event.delta) {
+          case 'token': {
+            // The answer's text: with its first piece the steps are over and the time worked is set
+            const text = event.delta ?? event.token;
+            if (text) {
               updateLast((msg) => ({
                 ...msg,
                 steps: (msg.steps ?? []).map((s) => ({ ...s, done: true })),
-                content: msg.content + event.delta,
+                workMs: msg.workMs ?? (msg.startedAt ? Date.now() - msg.startedAt : undefined),
+                content: msg.content + text,
               }));
             }
             break;
-
-          case 'token':
-            if (event.token) {
-              updateLast((msg) => ({
-                ...msg,
-                steps: (msg.steps ?? []).map((s) => ({ ...s, done: true })),
-                content: msg.content + event.token,
-              }));
-            }
-            break;
+          }
 
           case 'response.completed':
             updateLast((msg) => ({
@@ -1423,54 +1053,61 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
     }
   };
   const lastIdx = messages.length - 1;
+  // The start screen: a new chat with nothing asked yet (a chat being opened from the history is not one)
+  const empty = messages.length === 0 && !sessionId;
+
+  // The message box grows with the question, line by line, up to FIELD_MAX_PX; past that it scrolls
+  useLayoutEffect(() => {
+    const field = fieldRef.current;
+    if (!field) return;
+    field.style.height = 'auto';
+    field.style.height = `${Math.min(field.scrollHeight, FIELD_MAX_PX)}px`;
+  }, [input]);
+
+  // On the start screen the message box sits under the suggestions: the room kept for it there (the slot) is as
+  // tall as the box, and the box is lifted from the bottom to it
+  useLayoutEffect(() => {
+    const stage = stageRef.current;
+    const composer = composerRef.current;
+    if (!empty || !stage || !composer) return;
+    const liftComposer = () => {
+      const slot = slotRef.current;
+      if (!slot) return;
+      slot.style.height = `${composer.offsetHeight}px`;
+      const lift = slot.getBoundingClientRect().top - (stage.getBoundingClientRect().bottom - composer.offsetHeight);
+      // Never below its place at the bottom: on a window too low for the start screen the box stays in view
+      composer.style.setProperty('--lift', `${Math.min(0, lift)}px`);
+    };
+    liftComposer();
+    const observer = new ResizeObserver(liftComposer);
+    observer.observe(stage);
+    observer.observe(composer); // a long question makes the box taller
+    // The headline's font arrives after the first paint and can wrap it differently
+    void document.fonts?.ready.then(liftComposer);
+    return () => observer.disconnect();
+    // pin: the place chip above the box makes it taller
+  }, [empty, pin]);
 
   return (
     <div className="flex h-full w-full">
-    <div className="flex flex-col h-full flex-1 min-w-0 relative">
+    <div ref={stageRef} className="relative flex h-full min-w-0 flex-1 flex-col">
       <div role="region" aria-label={t('chat.conversation')} onScroll={onConversationScroll} className="flex-1 overflow-y-auto">
-        <div className="max-w-3xl mx-auto p-4 space-y-6 pb-32 pt-10">
-          {messages.length === 0 && (
-            <div className="flex flex-col items-center justify-center text-center p-8 mt-20">
-              <div className="opacity-50 flex flex-col items-center mb-6">
-                <div className="w-24 h-24 relative rounded-full overflow-hidden mb-4 shadow-sm">
-                  <Image src="/pyrmit_middle.jpg" alt={t('chat.logoAlt')} fill sizes="96px" className="object-cover" />
-                </div>
-                <h2 className="text-2xl font-bold mb-2">Pyrmit Agent</h2>
-                <p className="max-w-md">{t('chat.intro')}</p>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full max-w-lg">
-                {EXAMPLE_PROMPTS.map((prompt, i) => (
-                  <button
-                    key={i}
-                    onClick={() => setInput(t(prompt))}
-                    className="text-left px-4 py-3 text-sm rounded-xl border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
-                  >
-                    {t(prompt)}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
+        {/* pb-48: the last message ends above the message box, its place chip and the line under it */}
+        <div className="mx-auto max-w-3xl px-6 pb-48 pt-11">
           {messages.map((msg, i) => (
             <div
               key={msg.id ?? `${msg.role}-${msg.created_at ?? i}`}
-              className={`group flex items-start gap-3 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+              className={msg.role === 'user' ? 'mb-6 flex justify-end' : 'mb-8'}
             >
-              {msg.role !== 'user' && (
-                <div className="w-8 h-8 relative rounded-full overflow-hidden flex-shrink-0 mt-1 border border-zinc-200 dark:border-zinc-700">
-                  <Image src="/pyrmit_middle.jpg" alt="Pyrmit" fill sizes="36px" className="object-cover" />
-                </div>
-              )}
-
+              {/* Who speaks, for a screen reader: on the page the side and the colour say it */}
+              <h3 className="sr-only">{msg.role === 'user' ? t('chat.you') : 'Pyrmit'}</h3>
               {msg.role === 'user' ? (
-                <div className="relative max-w-[85%] rounded-2xl px-5 py-3 shadow-sm bg-blue-600 text-white">
-                  <div className="text-sm leading-relaxed whitespace-pre-wrap">{msg.content}</div>
+                <div className={`max-w-[78%] whitespace-pre-wrap rounded-[21px_21px_6px_21px] bg-brand px-[17px] py-[11px] text-[15px] leading-normal text-white ${msg.id === undefined ? 'ui-bubble' : ''}`}>
+                  {msg.content}
                 </div>
               ) : (
-                <AssistantBubble
+                <Answer
                   copied={copied?.index === i ? copied.kind : null}
-                  isStreaming={msg.live !== undefined}
                   message={msg}
                   onCopy={(text, kind) => handleCopy(text, i, kind)}
                   onRate={msg.id !== undefined && msg.status !== 'error'
@@ -1481,15 +1118,14 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
                   onShare={exportConversation}
                   onAnswer={i === lastIdx && !loading ? (answer) => void send(answer, true) : undefined}
                   reply={messages[i + 1]?.role === 'user' ? messages[i + 1].content : undefined}
-                  onPin={() => { setMapOpen(true); setAwaitingPin({ placed: false }); }}
+                  onPin={() => { openMap(); setAwaitingPin({ placed: false }); }}
                   awaitingPin={awaitingPin !== null && i === lastIdx}
+                  // A copy of the citation: clicking the same number again is a new opening for the panel, which
+                  // then calls off a close on its way
+                  onOpenSource={(opened) => setSource({ ...opened, citation: { ...opened.citation }, index: i })}
+                  openClaim={source?.index === i ? source.claim : undefined}
+                  onRechecked={(check) => replaceClaimCheck(i, check)}
                 />
-              )}
-
-              {msg.role === 'user' && (
-                <div className="w-8 h-8 rounded-full bg-blue-100 dark:bg-blue-900 flex items-center justify-center text-blue-600 dark:text-blue-300 font-bold text-xs flex-shrink-0 mt-1">
-                  {user?.name?.charAt(0).toUpperCase() || 'U'}
-                </div>
               )}
             </div>
           ))}
@@ -1498,31 +1134,54 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
         </div>
       </div>
 
-      {/* Input */}
-      <div className="absolute bottom-0 left-0 w-full bg-gradient-to-t from-white via-white to-transparent dark:from-zinc-900 dark:via-zinc-900 pt-10 pb-6 px-4">
-        <div className="max-w-3xl mx-auto">
+      {empty && <StartScreen onAsk={(question) => void send(question)} slotRef={slotRef} />}
+
+      {/* Says "Copied" for two seconds; empty the rest of the time, so a screen reader hears it when it comes.
+          bottom-[150px]: clear of the message box with a place chip above it */}
+      <div role="status"
+           className="ui-toast absolute bottom-[150px] left-1/2 z-40 flex h-[38px] items-center gap-2 rounded-full pl-3 pr-4 text-[13px] font-medium">
+        {copied !== null && <><Check size={15} className="text-ok" aria-hidden />{t('chat.copied')}</>}
+      </div>
+
+      <div
+        ref={composerRef}
+        style={{
+          transform: empty ? 'translateY(var(--lift, 0px))' : undefined,
+          transition: glide && !empty ? 'transform .75s var(--spring)' : undefined,
+        }}
+        className={`pointer-events-none absolute bottom-0 left-0 w-full px-6 pb-5 pt-7 ${empty ? '' : 'bg-gradient-to-t from-white from-[78%] to-transparent dark:from-zinc-900'}`}
+      >
+        <div className="pointer-events-auto mx-auto max-w-3xl">
           {pin && (
-            <div className="mb-2">
-              <PlaceChip place={{ ...pin, label: pinLabel }} onOpen={() => setMapOpen(true)}
+            <div className="mb-2.5">
+              <PlaceChip place={{ ...pin, label: pinLabel }} onOpen={openMap}
                          onClear={clearPin} />
             </div>
           )}
-          <form onSubmit={sendMessage} aria-busy={busy} className="relative shadow-lg rounded-xl">
+          {/* py-2: with the 40 px buttons a one-line box is 58 px high; a longer question grows it upwards */}
+          <form onSubmit={sendMessage} aria-busy={busy} className="ui-composer flex min-h-[58px] items-end gap-1.5 rounded-[29px] px-[9px] py-2">
             <button
               type="button"
-              onClick={() => (mapOpen ? closeMap() : setMapOpen(true))}
-              aria-label={mapOpen ? t('chat.hideMap') : t('chat.openMap')}
-              aria-pressed={mapOpen}
-              className={`absolute left-2 top-2 bottom-2 px-2.5 rounded-lg transition-transform duration-100 active:scale-95 flex items-center justify-center ${mapOpen ? 'bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-300' : 'text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-700'}`}
+              onClick={() => (mapShown ? closeMap() : openMap())}
+              aria-label={mapShown ? t('chat.hideMap') : t('chat.openMap')}
+              aria-pressed={mapShown}
+              className={`grid size-10 shrink-0 place-items-center rounded-full transition-colors ${mapShown || pin ? 'bg-brand-tint text-brand-ink' : 'text-zinc-500 hover:bg-zinc-900/5 hover:text-zinc-800 dark:hover:bg-white/10 dark:hover:text-zinc-100'}`}
             >
-              <MapPin size={18} />
+              <MapPin size={19} />
             </button>
-            <input
-              type="text"
+            {/* Enter sends, Shift+Enter starts a new line */}
+            <textarea
+              ref={fieldRef}
+              rows={1}
               value={input}
               onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
+                e.preventDefault();
+                e.currentTarget.form?.requestSubmit();
+              }}
               placeholder={t('chat.placeholder')}
-              className="w-full p-4 pl-14 pr-24 rounded-xl border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+              className="min-w-0 flex-1 resize-none bg-transparent px-1.5 py-2 text-[15.5px] leading-6 text-zinc-900 outline-none placeholder:text-zinc-400 dark:text-zinc-100"
             />
             {generating ? (
               // While an answer is generated: Stop in place of Send (the answer's id comes with its first event)
@@ -1530,30 +1189,38 @@ export default function Chat({ sessionId, onSessionCreated, user }: ChatProps) {
                 type="button"
                 onClick={() => generating.id !== undefined && void stopAnswer(generating.id)}
                 disabled={generating.id === undefined || stoppingId === generating.id}
-                className="absolute right-2 top-2 bottom-2 px-4 bg-zinc-800 text-white font-medium rounded-lg hover:bg-zinc-900 disabled:bg-zinc-400 dark:bg-zinc-200 dark:text-zinc-900 dark:hover:bg-white dark:disabled:bg-zinc-600 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2"
+                aria-label={t('chat.stop')}
+                title={t('chat.stop')}
+                className="grid size-10 shrink-0 place-items-center rounded-full bg-zinc-900 text-white transition-colors hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
               >
                 {stoppingId === generating.id
-                  ? <Loader2 size={14} className="animate-spin" />
-                  : <Square size={12} fill="currentColor" />}
-                {t('chat.stop')}
+                  ? <Loader2 size={17} className="animate-spin" />
+                  : <Square size={13} fill="currentColor" />}
               </button>
             ) : (
               <button
                 type="submit"
                 disabled={busy || !input.trim()}
-                className="absolute right-2 top-2 bottom-2 px-4 bg-blue-600 text-white font-medium rounded-lg hover:bg-blue-700 disabled:bg-zinc-300 dark:disabled:bg-zinc-700 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2"
+                aria-label={t('chat.send')}
+                data-busy={busy}
+                className="ui-send grid size-10 shrink-0 place-items-center rounded-full disabled:cursor-not-allowed"
               >
-                {busy && <Loader2 size={14} className="animate-spin" />}
-                {t('chat.send')}
+                {busy ? <Loader2 size={17} className="animate-spin" /> : <ArrowUp size={19} strokeWidth={2.4} />}
               </button>
             )}
           </form>
-          <p className="text-center text-xs text-zinc-400 dark:text-zinc-500 mt-3">
+          <p className="mt-2.5 text-center text-xs text-zinc-400 dark:text-zinc-500">
             {t('chat.disclaimer')}
           </p>
         </div>
       </div>
     </div>
+    {/* The source panel opens here, beside the chat; while it is docked the map, right after it, gives it its
+        place (globals.css) */}
+    {source && (
+      <SourceViewer citation={source.citation} claim={source.claim} supporting={supporting}
+                    onClose={() => setSource(null)} dock />
+    )}
     {mapOpen && (
       <PlacePanel pin={pin} onPinChange={movePin} onClose={closeMap}
                   onProfile={(profile) => setPinLabel(placeLabel(profile))}
