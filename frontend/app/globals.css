@@ -3,32 +3,188 @@
 @tailwind utilities;
 
 :root {
-  --foreground-rgb: 0, 0, 0;
-  --background-start-rgb: 214, 219, 220;
-  --background-end-rgb: 255, 255, 255;
+  --ink: #15181d; --ink2: #4b5058; --ink3: #8b9099;
+  --line: #e8eaed; --line2: #dcdfe4; --line3: #cfd3da; --mist: #f6f7f8; --mist2: #eef0f2; --paper: #fff;
+  --brand: #2c5aa0; --brand-dark: #234a86; --brand-tint: #e7eef8; --brand-ink: #2c5aa0;
+  --danger: #c5362c; --danger-tint: #fdebe9; --ok: #1d8a4e; --ok-tint: #e4f4ea; --warn: #96540a; --warn-tint: #fdf0dc;
+  --spring: cubic-bezier(.22, 1, .36, 1); --out: cubic-bezier(.2, .7, .2, 1); --back: cubic-bezier(.34, 1.56, .64, 1);
+  --shadow: 0 1px 2px rgba(20, 24, 30, .05), 0 4px 14px rgba(20, 24, 30, .05);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --foreground-rgb: 255, 255, 255;
-    --background-start-rgb: 0, 0, 0;
-    --background-end-rgb: 0, 0, 0;
+    --ink: #f4f4f5; --ink2: #c4c7cd;
+    --line: #2f3238; --line2: #3a3d44; --line3: #4a4e57; --mist: #1f2125; --mist2: #2a2c31; --paper: #18181b;
+    --brand-tint: #1c2d4a; --brand-ink: #a9c4ee;
+    --danger: #f0857c; --danger-tint: #3a1b18; --ok: #5fc58a; --ok-tint: #14301f; --warn: #e0a04a; --warn-tint: #3a2a10;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 4px 14px rgba(0, 0, 0, .3);
   }
 }
 
 body {
-  color: rgb(var(--foreground-rgb));
-  background: linear-gradient(
-      to bottom,
-      transparent,
-      rgb(var(--background-end-rgb))
-    )
-    rgb(var(--background-start-rgb));
+  color: var(--ink);
+  background: var(--paper);
+  -webkit-font-smoothing: antialiased;
 }
 
-/* The map panel slides in from the side it closes to (components/place/PlacePanel.tsx) */
+/* ---- The chat's look. Motion answers an action and never slows an everyday one ---- */
+@keyframes ui-rise { from { opacity: 0; transform: translateY(14px); filter: blur(4px); } }
+@keyframes ui-fade { from { opacity: 0; } }
+@keyframes ui-pop { 0% { transform: scale(.8); } 60% { transform: scale(1.12); } 100% { transform: scale(1); } }
+@keyframes ui-spin { to { transform: rotate(360deg); } }
+/* --rise / --step: how long one element takes and how far apart they start */
+.ui-rise {
+  animation: ui-rise var(--rise, .7s) var(--spring) both;
+  animation-delay: calc(var(--i, 0) * var(--step, 60ms) + var(--d, 0ms));
+}
+.ui-fade { animation: ui-fade .16s ease both; animation-delay: calc(var(--i, 0) * 18ms); }
+
+/* Every button gives a little when pressed: the one press effect of the page (scale composes with any transform
+   a button already has, so no button sets a press of its own). Not a button as wide as its row: a list row that
+   shrank would jump by several pixels at each end */
+button:enabled:active:not(.w-full), [role="button"]:active { scale: .96; }
+
+/* The start screen: a faint dot pattern behind the headline, the frog hops when hovered */
+.ui-hero::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .5;
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--ink) 22%, transparent) 1px, transparent 1.5px);
+  background-size: 20px 20px;
+  -webkit-mask-image: radial-gradient(ellipse 46% 42% at 50% 40%, #000 0%, transparent 72%);
+  mask-image: radial-gradient(ellipse 46% 42% at 50% 40%, #000 0%, transparent 72%);
+}
+@keyframes ui-hop {
+  25% { transform: translateY(2px) scale(1.06, .92); } 55% { transform: translateY(-9px) scale(.96, 1.05); }
+  80% { transform: translateY(0) scale(1.03, .97); }
+}
+.ui-frog img { transform-origin: 50% 100%; }
+.ui-frog:hover img { animation: ui-hop .6s var(--out); }
+/* Suggestion cards: they lift, and a light follows the pointer (--mx / --my set by the card) */
+.ui-suggestion {
+  position: relative; overflow: hidden; border: 1px solid var(--line); background: var(--paper); color: var(--ink2);
+  transition: border-color .2s ease, color .2s ease, transform .35s var(--spring), box-shadow .25s ease;
+}
+.ui-suggestion::before {
+  content: ""; position: absolute; inset: 0; opacity: 0; transition: opacity .25s ease;
+  background: radial-gradient(220px circle at var(--mx, 50%) var(--my, 50%), color-mix(in srgb, var(--brand) 9%, transparent), transparent 70%);
+}
+.ui-suggestion:hover { border-color: var(--line3); color: var(--ink); transform: translateY(-2px); box-shadow: var(--shadow); }
+.ui-suggestion:hover::before { opacity: 1; }
+
+/* The message box: a ring while typing, a send button that turns blue with a small bounce */
+.ui-composer {
+  background: var(--paper); border: 1px solid var(--line2); box-shadow: var(--shadow);
+  transition: border-color .25s ease, box-shadow .35s ease;
+}
+.ui-composer:hover { border-color: var(--line3); }
+.ui-composer:has(textarea:focus) { border-color: color-mix(in srgb, var(--brand-ink) 40%, var(--paper)); box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand-ink) 14%, transparent), var(--shadow); }
+.ui-send {
+  background: var(--mist2); color: var(--ink3);
+  transition: background .25s ease, color .25s ease, transform .25s var(--back), box-shadow .25s ease;
+}
+.ui-send:enabled { background: var(--brand); color: #fff; box-shadow: 0 2px 8px color-mix(in srgb, var(--brand) 35%, transparent); animation: ui-pop .4s var(--back); }
+.ui-send:enabled:hover { background: var(--brand-dark); transform: translateY(-1px) scale(1.05); box-shadow: 0 6px 16px color-mix(in srgb, var(--brand) 40%, transparent); }
+.ui-send[data-busy="true"] { background: var(--ink); color: var(--paper); border-radius: 14px; }
+@keyframes ui-chip-in { from { opacity: 0; transform: scale(.7) translateY(8px); } }
+.ui-chip { animation: ui-chip-in .5s var(--back) both; }
+
+/* The conversation */
+@keyframes ui-bubble-in { from { opacity: 0; transform: translateY(18px) scale(.94); } }
+.ui-bubble { animation: ui-bubble-in .55s var(--spring) both; transform-origin: 100% 100%; }
+.ui-shimmer {
+  background: linear-gradient(90deg, var(--ink) 0%, var(--ink) 35%, #aab2c0 50%, var(--ink) 65%, var(--ink) 100%) 0 0 / 250% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent; animation: ui-shimmer 1.5s linear infinite;
+}
+@keyframes ui-shimmer { from { background-position: 120% 0; } to { background-position: -130% 0; } }
+@keyframes ui-step-in { from { opacity: 0; transform: translateY(8px); } }
+.ui-step { animation: ui-step-in .4s var(--spring) both; }
+.ui-ring { border: 1.7px solid var(--brand-tint); border-top-color: var(--brand-ink); border-radius: 50%; animation: ui-spin .75s linear infinite; }
+.ui-check path { stroke-dasharray: 22; stroke-dashoffset: 22; animation: ui-draw .35s ease .05s forwards; }
+@keyframes ui-draw { to { stroke-dashoffset: 0; } }
+/* The answer as it is written: each new word fades in out of a soft blur */
+@keyframes ui-word { from { opacity: 0; filter: blur(3px); } }
+.ui-word { animation: ui-word .45s var(--out) both; }
+@keyframes ui-cite-in { from { opacity: 0; transform: scale(.4); } }
+.ui-cite {
+  background: var(--brand-tint); color: var(--brand-ink);
+  transition: background .15s ease, color .15s ease, transform .2s var(--back);
+}
+.ui-fresh .ui-cite { animation: ui-cite-in .45s var(--back) both; }
+.ui-cite:enabled:hover { background: var(--brand); color: #fff; transform: translateY(-1px) scale(1.08); }
+/* A flagged claim: a red tint that sweeps in while its flag is hovered or its sources are open */
+.ui-claim {
+  background: linear-gradient(var(--danger-tint), var(--danger-tint)) no-repeat 0 0 / 0% 100%; color: inherit; border-radius: 3px;
+  transition: background-size .45s var(--out);
+}
+.ui-claim[data-tinted="true"] { background-size: 100% 100%; }
+/* translateY(2px): the flag's own place on the line (its translate-y-[2px]), which a transform set here replaces */
+@keyframes ui-flag-in { 0% { opacity: 0; transform: translateY(2px) scale(.2) rotate(-30deg); } 60% { transform: translateY(2px) scale(1.2) rotate(8deg); } }
+.ui-fresh .ui-flag { animation: ui-flag-in .6s var(--back) both; }
+.ui-flag { color: var(--danger); transition: background .15s ease, transform .2s var(--back); }
+.ui-flag:hover { background: var(--danger-tint); transform: translateY(2px) scale(1.12) rotate(-6deg); }
+/* Pills and icon buttons under an answer */
+.ui-pill {
+  border: 1px solid var(--line); background: var(--paper);
+  transition: border-color .18s ease, background .18s ease, box-shadow .25s ease;
+}
+.ui-pill:hover { border-color: var(--line3); background: var(--mist); box-shadow: var(--shadow); }
+.ui-icon-button { color: var(--ink3); transition: background .15s ease, color .15s ease; }
+.ui-icon-button:hover { background: var(--mist2); color: var(--ink); }
+/* The toast rises in when it gets its text and is gone at once when the text is taken away */
+.ui-toast {
+  background: var(--ink); color: var(--paper); pointer-events: none; opacity: 0; transform: translate(-50%, 18px) scale(.94);
+  transition: transform .5s var(--spring), opacity .25s ease;
+}
+.ui-toast:not(:empty) { opacity: 1; transform: translate(-50%, 0) scale(1); }
+.ui-toast:empty { transition: none; }
+
+/* The sidebar: the pen of "New chat" tilts under the pointer; folded to its rail, the frog gives way to the Open
+   sidebar button while the rail is hovered */
+.ui-side { transition: width .5s var(--spring); }
+.ui-side .ui-label { transition: opacity .2s ease; }
+.ui-side[data-rail="true"] .ui-label { opacity: 0; pointer-events: none; }
+.ui-side .ui-logo { transition: opacity .2s ease, transform .5s var(--spring); }
+.ui-side .ui-toggle { transition: left .5s var(--spring), opacity .2s ease; }
+.ui-side[data-rail="true"] .ui-toggle { left: 14px; opacity: 0; }
+.ui-side[data-rail="true"]:hover .ui-toggle, .ui-side[data-rail="true"] .ui-toggle:focus-visible { opacity: 1; }
+.ui-side[data-rail="true"]:hover .ui-logo, .ui-side[data-rail="true"]:has(.ui-toggle:focus-visible) .ui-logo { opacity: 0; transform: scale(.8); }
+.ui-newchat svg { transition: transform .3s var(--back); }
+.ui-newchat:hover svg { transform: rotate(-8deg) scale(1.06); }
+@keyframes ui-hist-in { from { opacity: 0; transform: translateY(-6px); } }
+.ui-hist-new { animation: ui-hist-in .55s var(--spring) both; }
+@keyframes ui-typed { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+.ui-hist-new .ui-title { animation: ui-typed .7s steps(22) .35s both; }
+
+/* The map panel and the source panel */
+@keyframes ui-pin-drop { 0% { opacity: 0; transform: translateY(-26px) scale(.9); } 70% { opacity: 1; transform: translateY(0) scale(1.03, .94); } }
+@keyframes ui-ripple { from { opacity: .8; transform: scale(.3); } to { opacity: 0; transform: scale(5); } }
+.ui-pin-drop { animation: ui-pin-drop .32s cubic-bezier(.3, 1.4, .5, 1) both; transform-origin: 50% 100%; }
+.ui-pin-ripple { animation: ui-ripple .5s var(--out) .14s both; }
+@keyframes ui-sheet-up { from { transform: translateY(calc(100% + 30px)); } }
+.ui-sheet-up { animation: ui-sheet-up .3s var(--out) both; }
+.ui-skeleton {
+  border-radius: 6px; animation: ui-skeleton 1.1s linear infinite;
+  background: linear-gradient(90deg, rgba(128, 134, 145, .12) 25%, rgba(128, 134, 145, .24) 50%, rgba(128, 134, 145, .12) 75%) 0 0 / 200% 100%;
+}
+@keyframes ui-skeleton { from { background-position: 200% 0; } to { background-position: 0 0; } }
+.ui-row-lift { transition: transform .3s var(--spring), box-shadow .25s ease; }
+.ui-row-lift:hover { transform: translateY(-1px); box-shadow: 0 0 0 1px var(--line), var(--shadow); }
+.ui-close svg { transition: transform .35s var(--spring); }
+.ui-close:hover svg { transform: rotate(90deg); }
+.ui-link svg { transition: transform .3s var(--spring); }
+.ui-link:hover svg { transform: translate(2px, -2px); }
+
+/* Reduced motion: every animation and transition of the page ends at once, a looping one after one pass. The
+   spinners go on turning: they are how the page says that something is under way */
+@media (prefers-reduced-motion: reduce) {
+  *:not(.ui-ring, .animate-spin), *::before, *::after {
+    animation-duration: .01ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
+
+/* The map panel slides in from the right edge, where it sits (components/place/PlacePanel.tsx) */
 @keyframes slide-in-right {
-  from { transform: translateX(24px); opacity: 0; }
+  from { transform: translateX(40px); opacity: 0; }
   to { transform: none; opacity: 1; }
 }
 
@@ -42,7 +198,7 @@ body {
   from { background-color: rgb(0 0 0 / 0); }
 }
 .source-backdrop { animation: source-backdrop-in 180ms ease-out; }
-.source-panel { animation: source-panel-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.source-panel { --rise: .3s; --step: 25ms; animation: source-panel-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 /* Closing: the same glide back out, kept at its end state until the panel is taken away */
 /* (own keyframes: reversing the finished glide in would not play again) */
 @keyframes source-panel-out {
@@ -53,9 +209,20 @@ body {
 }
 .source-backdrop.closing { animation: source-backdrop-out 180ms ease-in forwards; }
 .source-backdrop.closing .source-panel { animation: source-panel-out 180ms ease-in forwards; }
-@media (prefers-reduced-motion: reduce) {
-  .source-backdrop, .source-panel { animation: none; }
-}
+/* Docked beside the chat (components/Chat.tsx renders it there): no backdrop. The dock opens and closes by its
+   width, so the chat gives and takes the room in one motion; the panel inside keeps its width, so its text is
+   never wrapped again on the way. 440 px: as wide as the map panel (components/place/PlacePanel.tsx) */
+.source-dock { flex-shrink: 0; width: 440px; overflow: hidden; animation: source-dock-in 200ms var(--out); }
+.source-dock .source-panel { width: 440px; animation: none; }
+@keyframes source-dock-in { from { width: 0; opacity: 0; } }
+@keyframes source-dock-out { to { width: 0; opacity: 0; } }
+.source-dock.closing { animation: source-dock-out 180ms var(--out) forwards; }
+/* With the map open the dock takes the map's place, the map panel coming right after it: the two are as wide, so
+   the dock is there at once and only fades, and the chat does not move */
+.source-dock + .place-map { display: none; }
+.source-dock:has(+ .place-map) { animation: ui-fade 180ms ease-out; }
+@keyframes source-dock-fade-out { to { opacity: 0; } }
+.source-dock.closing:has(+ .place-map) { animation: source-dock-fade-out 160ms ease-in forwards; }
 
 /* Map panel controls as floating glass, like Apple Maps (components/place/PlacePanel.tsx) */
 .place-map .maplibregl-ctrl-top-right { top: 3rem; }

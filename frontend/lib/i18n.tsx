@@ -20,6 +20,8 @@ export interface LanguageState {
   t: (key: MessageKey) => string;
 }
 
+export type Translate = LanguageState['t'];
+
 /**
  * Provides the page language to everything inside it, and the shared glossary to every Term.
  *

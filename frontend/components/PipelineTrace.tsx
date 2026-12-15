@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import ChunkCard from '@/components/ChunkCard';
 import { authFetch } from '@/lib/auth';
+import { fill, useLanguage } from '@/lib/i18n';
 
 export interface RetrievedChunk {
   source: string;
@@ -40,7 +41,7 @@ interface CallRecord {
 }
 
 /** Agent tools that look at an image (plankarta crop, PDF page); the image is re-rendered from the call's arguments. */
-const IMAGE_TOOLS = new Set(['view_map_area', 'view_pdf_page']);
+export const IMAGE_TOOLS = new Set(['view_map_area', 'view_pdf_page']);
 
 function hasImage(call: CallRecord): boolean {
   // Traces saved before `tool` / `image` were recorded: take the tool from the name and try
@@ -48,7 +49,8 @@ function hasImage(call: CallRecord): boolean {
   return call.kind === 'tool' && IMAGE_TOOLS.has(tool) && call.image !== false && typeof call.input === 'string';
 }
 
-function ToolImage({ call }: { call: CallRecord }) {
+// compact: a thumbnail without caption, under the step of the chat that looked at the image
+export function ToolImage({ call, compact = false }: { call: CallRecord; compact?: boolean }) {
   const tool = call.tool ?? call.name.split('(')[0];
   const input = typeof call.input === 'string' ? call.input : '{}';
   const [url, setUrl] = useState<string | null>(null);
@@ -68,10 +70,12 @@ function ToolImage({ call }: { call: CallRecord }) {
     return () => { cancelled = true; if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [tool, input]);
 
+  const { t } = useLanguage();
   let caption = tool;
   try {
     const args = JSON.parse(input) as Record<string, unknown>;
-    caption = [args.around ? `around ${String(args.around)}` : '', `page ${String(args.page ?? 1)}`, String(args.doc_id ?? '')]
+    caption = [args.around ? fill(t('chat.call.around'), { place: String(args.around) }) : '',
+               fill(t('chat.call.page'), { page: String(args.page ?? 1) }), String(args.doc_id ?? '')]
       .filter(Boolean).join(' · ');
   } catch { /* keep the tool name */ }
 
@@ -79,16 +83,16 @@ function ToolImage({ call }: { call: CallRecord }) {
   return (
     <figure className="space-y-1">
       {url ? (
-        <a href={url} target="_blank" rel="noreferrer" title="Open full size">
+        <a href={url} target="_blank" rel="noreferrer" title={t('chat.openFullSize')}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={url} alt={caption} className="max-h-96 rounded-lg border border-zinc-200 dark:border-zinc-700" />
+          <img src={url} alt={caption} className={`rounded-lg border border-zinc-200 dark:border-zinc-700 ${compact ? 'ui-fade h-[88px]' : 'max-h-96'}`} />
         </a>
-      ) : (
+      ) : compact ? <div className="ui-skeleton h-[88px] w-36" /> : (
         <div className="flex h-24 w-40 items-center justify-center rounded-lg border border-dashed border-zinc-300 text-[11px] text-zinc-400 dark:border-zinc-700">
-          Rendering image…
+          {t('chat.renderingImage')}
         </div>
       )}
-      <figcaption className="font-mono text-[10px] text-zinc-500">{tool} · {caption}</figcaption>
+      {!compact && <figcaption className="font-mono text-[10px] text-zinc-500">{tool} · {caption}</figcaption>}
     </figure>
   );
 }
