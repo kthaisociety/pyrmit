@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import StartScreen from '@/components/StartScreen';
 import { LanguageProvider } from '@/lib/i18n';
 
-const NEW_DISTRICT = 'How is Uppsala planning the new Södra staden district around Bergsbrunna, and where can a developer get involved?';
+const NEW_DISTRICT = 'How is Uppsala planning the new southeastern districts around Bergsbrunna and its future station, and where can a developer get involved?';
 const PINNED = 'We want to build an eco-district of about 500 homes here in Ulleråker. What do the plans and the water protection allow?';
 
 describe('StartScreen', () => {

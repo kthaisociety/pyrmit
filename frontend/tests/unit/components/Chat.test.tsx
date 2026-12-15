@@ -184,7 +184,7 @@ describe('the pinned place in the chat', () => {
 
 const INPUT_PLACEHOLDER = 'Ask about building permits...';
 const HEADLINE = { level: 1, name: 'What would you like to build?' };
-const SUGGESTION = 'How is Uppsala planning the new Södra staden district around Bergsbrunna, and where can a developer get involved?';
+const SUGGESTION = 'How is Uppsala planning the new southeastern districts around Bergsbrunna and its future station, and where can a developer get involved?';
 
 describe('a new chat after a conversation', () => {
   it('shows the start screen again, without the conversation', async () => {

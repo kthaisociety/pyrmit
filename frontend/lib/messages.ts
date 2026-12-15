@@ -97,7 +97,7 @@ export const en = {
   'settings.role': 'Role',
 
   'chat.example.ecoDistrict': 'We want to build an eco-district of about 500 homes here in Ulleråker. What do the plans and the water protection allow?',
-  'chat.example.newDistrict': 'How is Uppsala planning the new Södra staden district around Bergsbrunna, and where can a developer get involved?',
+  'chat.example.newDistrict': 'How is Uppsala planning the new southeastern districts around Bergsbrunna and its future station, and where can a developer get involved?',
   'chat.example.landAllocation': 'How does a developer get land for a block in Östra Sala backe, and what sustainability requirements come with it?',
   'chat.example.transformIndustrial': 'Can the Boländerna industrial area in Uppsala become a mixed district with housing? What is the kommun planning?',
   'chat.pinOnMap': 'Pin it on the map',
@@ -393,7 +393,7 @@ export const sv: Record<MessageKey, string> = {
   'settings.role': 'Roll',
 
   'chat.example.ecoDistrict': 'Vi vill bygga ett ekokvarter med cirka 500 bostäder här i Ulleråker. Vad tillåter planerna och vattenskyddet?',
-  'chat.example.newDistrict': 'Hur planerar Uppsala den nya stadsdelen Södra staden kring Bergsbrunna, och var kan en byggherre komma in?',
+  'chat.example.newDistrict': 'Hur planerar Uppsala de nya sydöstra stadsdelarna kring Bergsbrunna och den framtida stationen, och var kan en byggherre komma in?',
   'chat.example.landAllocation': 'Hur får en byggherre mark för ett kvarter i Östra Sala backe, och vilka hållbarhetskrav följer med?',
   'chat.example.transformIndustrial': 'Kan industriområdet Boländerna i Uppsala bli en blandad stadsdel med bostäder? Vad planerar kommunen?',
   'chat.pinOnMap': 'Markera på kartan',
