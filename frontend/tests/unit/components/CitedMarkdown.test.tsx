@@ -104,4 +104,18 @@ describe('CitedMarkdown', () => {
 
     expect(screen.getByRole('button', { name: '2' })).toBeDisabled();
   });
+
+  it('counts the red flags it shows, one per sentence not backed', () => {
+    /** A claim judged sentence by sentence gets a flag on each sentence its sources do not back: the line under the
+     *  answer counts those flags, not the claims (it said "3 claims" under 4 flags). */
+    const body = 'The fee is 12 000 kr. A permit takes ten weeks. A shed needs no permit [1].';
+    const flags: ClaimFlag[] = [
+      { text: 'The fee is 12 000 kr. A permit takes ten weeks.', verdict: 'unsupported',
+        unbacked: ['The fee is 12 000 kr.', 'A permit takes ten weeks.'], chunk_ids: [] },
+      { text: 'A shed needs no permit', verdict: 'uncited' },
+    ];
+    render(<CitedMarkdown body={body} citations={CITATIONS} onOpen={vi.fn()} flags={flags} />, { wrapper: LanguageProvider });
+
+    expect(screen.getByText('3 claims could not be confirmed by the sources.')).toBeInTheDocument();
+  });
 });

@@ -17,7 +17,12 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 from agentic.tools import TOOL_SCHEMAS, CorpusTools, image_message, run_tool
-from answer_language import LANGUAGE_RULE
+from answer_language import (
+    LANGUAGE_NAMES,
+    LANGUAGE_RULE,
+    guess_language,
+    named_language_reminder,
+)
 from glossary import glossary_prompt
 from llm import get_openai_client, resolve_model_name
 from localrag.gazetteer import kommun_label
@@ -381,8 +386,14 @@ def run_agent(question: str, tools: CorpusTools, history: list[dict] | None = No
     explore_effort = explore_effort or effort
     emit = on_event or (lambda event: None)
     run = AgentRun(seen_chunks=list(known or []))
-    answer_reminder = language_reminder(ANSWER_LANGUAGE_REMINDER, words or question)
-    ask_reminder = language_reminder(ASK_LANGUAGE_REMINDER, words or question)
+    # The language of the user's own words when they settle it, named in the reminders: told only to judge it, the
+    # model still answered 1 English question in 16 in Swedish (an English question about a förhandsbesked, Uppsala
+    # study 2026-12-15) and 3 in 10 short English questions about a pinned place (2026-12-10; 0 in 10 named)
+    language = guess_language(words or question.rsplit("\n\n", 1)[-1])
+    ask_general = (f"(If you ask the user instead of answering, write the questions and options in "
+                   f"{LANGUAGE_NAMES[language]}.)" if language else ASK_LANGUAGE_REMINDER)
+    answer_reminder = language_reminder(named_language_reminder(language, ANSWER_LANGUAGE_REMINDER), words or question)
+    ask_reminder = language_reminder(ask_general, words or question)
     started = time.perf_counter()
     conversation: list = list(history or []) + [{"role": "user", "content": question}]
     pool = ThreadPoolExecutor(max_workers=6)

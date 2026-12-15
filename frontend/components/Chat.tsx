@@ -132,7 +132,7 @@ function getClaimCheck(pipeline: PipelineEvent[]): ClaimCheck | null {
 
 function claimFlags(check: ClaimCheck | null): ClaimFlag[] {
   return (check?.claims ?? [])
-    .filter((claim) => claim.verdict !== 'supported')
+    .filter((claim) => claim.verdict === 'unsupported' || claim.verdict === 'uncited') // a skipped hedge is never flagged
     .map((claim) => ({ text: claim.text, verdict: claim.verdict as ClaimFlag['verdict'],
                        unbacked: claim.unbacked ?? [], chunk_ids: claim.chunk_ids ?? [] }));
 }

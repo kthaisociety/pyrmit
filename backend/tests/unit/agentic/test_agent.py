@@ -190,12 +190,36 @@ class ReadyClient:
         return SimpleNamespace(output=[ready], output_text="", usage=usage)
 
 
-def test_the_final_answer_turn_repeats_the_language_rule(monkeypatch):
-    """Asked for the final answer, the model is reminded to write it in the user's language, not the sources'."""
+PLACE_BLOCK = ("Pinned place: Uppsala Stora Slässbo 1:25, Stora Slässbo 22, Järlåsa. Kommun: Uppsala (0380). Utanför "
+               "detaljplan. Riksintresse: Stoppområde för höga objekt (totalförsvaret), MB 3 kap. 9 §.")
+
+
+def final_reminder(monkeypatch, question: str, words: str | None = None) -> str:
     client = ReadyClient()
     monkeypatch.setattr(agent, "get_openai_client", lambda: client)
-    agent.run_agent("Do I need a permit for a shed?", tools=None, model="test/model")
-    assert any(agent.ANSWER_LANGUAGE_REMINDER in str(item.get("output", "")) for item in client.final_input)
+    agent.run_agent(question, tools=None, model="test/model", words=words)
+    return " ".join(str(item.get("output", "")) for item in client.final_input)
+
+
+def test_the_final_answer_turn_names_the_language_of_the_users_own_words(monkeypatch):
+    """Asked for the final answer, the model is told the language the user wrote in, not left to tell it from the
+    place block before the question (3 of 10 short English questions answered in Swedish, 2026-12-10)."""
+    output = final_reminder(monkeypatch, f"{PLACE_BLOCK}\n\nCan I build a guest cottage here?")
+    assert "The user wrote in English: write it in English" in output
+
+
+def test_an_english_question_with_swedish_terms_is_named_english(monkeypatch):
+    """The Uppsala study's English question about a förhandsbesked was answered in Swedish (2026-12-15)."""
+    words = "What is a förhandsbesked in Uppsala kommun, when do people usually apply for one?"
+    assert "The user wrote in English" in final_reminder(monkeypatch, f"{PLACE_BLOCK}\n\n{words}", words)
+
+
+def test_a_swedish_question_is_named_swedish(monkeypatch):
+    assert "The user wrote in Swedish" in final_reminder(monkeypatch, "Kan jag bygga en gäststuga här på tomten?")
+
+
+def test_a_reply_too_short_to_tell_keeps_the_general_language_rule(monkeypatch):
+    assert agent.ANSWER_LANGUAGE_REMINDER in final_reminder(monkeypatch, "ja")
 
 
 # --- off-topic questions (#102) ---------------------------------------------------------------------------------------

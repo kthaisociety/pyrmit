@@ -133,13 +133,15 @@ const canMark = (text: string) => text.length > 0 && !/[[\]]/.test(text);
 // Each flag's texts found in the body -> links to #flag-<its index>, rendered as a FlaggedText: the sentences that
 // lack backing when the check named them and the answer holds them, else the whole claim. `missing`: the flags
 // with no text found in the body.
-function markFlags(body: string, flags: ClaimFlag[]): { marked: string; missing: ClaimFlag[] } {
+function markFlags(body: string, flags: ClaimFlag[]): { marked: string; missing: ClaimFlag[]; shown: number } {
   let marked = body;
   const missing: ClaimFlag[] = [];
+  let shown = 0; // red flags on the page: one per marked sentence (a claim may have several), one per listed claim
   const mark = (text: string, index: number): boolean => {
     const at = canMark(text) ? marked.indexOf(text) : -1;
     if (at < 0) return false;
     marked = `${marked.slice(0, at)}[${text}](#flag-${index})${marked.slice(at + text.length)}`;
+    shown += 1;
     return true;
   };
   flags.forEach((flag, index) => {
@@ -147,7 +149,7 @@ function markFlags(body: string, flags: ClaimFlag[]): { marked: string; missing:
     const found = sentences.filter((sentence) => mark(sentence, index)).length > 0 || mark(flag.text.trim(), index);
     if (!found) missing.push(flag);
   });
-  return { marked, missing };
+  return { marked, missing, shown: shown + missing.length };
 }
 
 // What a link of the answer's markdown needs to become a citation chip or a flagged text
@@ -202,7 +204,8 @@ const WRITING_PLUGINS = [tagClaimFlags, fadeInWords];
 // benchmark view. Each flag's text is left unmarked and followed by a red flag (#138) whose hover text says that
 // the sources may not back the claim, or that it cites none, in the page language; hovering the flag tints the text
 // it is about, a click hands the flag to onOpenFlag. A flag whose text is not in the answer is listed below it with
-// its flag. When any claim is flagged, one line under the answer counts them.
+// its flag. When any claim is flagged, one line under the answer counts the flags shown (a claim judged sentence by
+// sentence has one per sentence its sources do not back).
 // openFlag: the flag whose sources are open (its text stays tinted); writing: the answer's text is still coming,
 // so its new words fade in.
 export default function CitedMarkdown({ body, citations, onOpen, flags = [], onOpenFlag, openFlag, writing = false }: {
@@ -214,7 +217,7 @@ export default function CitedMarkdown({ body, citations, onOpen, flags = [], onO
   openFlag?: ClaimFlag;
   writing?: boolean;
 }) {
-  const { marked, missing } = markFlags(citations.length > 0 ? linkCitations(body) : body, flags);
+  const { marked, missing, shown } = markFlags(citations.length > 0 ? linkCitations(body) : body, flags);
   const { t } = useLanguage();
   return (
     <>
@@ -233,10 +236,12 @@ export default function CitedMarkdown({ body, citations, onOpen, flags = [], onO
         ))}
       </ul>
     )}
-    {flags.length > 0 && (
+    {/* Counts the red flags the reader sees: a claim of several sentences gets one flag per sentence not backed,
+        so counting claims said "3 claims" under 4 flags */}
+    {shown > 0 && (
       <p className="mt-3 flex items-center gap-1.5 text-[13px] text-danger">
         <Flag size={12} fill="currentColor" aria-hidden className="shrink-0" />
-        {flags.length === 1 ? t('claim.countOne') : fill(t('claim.countMany'), { n: String(flags.length) })}
+        {shown === 1 ? t('claim.countOne') : fill(t('claim.countMany'), { n: String(shown) })}
       </p>
     )}
     </>

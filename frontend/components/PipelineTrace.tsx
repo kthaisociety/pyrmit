@@ -144,6 +144,68 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+// The claim check of an agent answer (the "claim_check" event): its verdict per claim, the decision model, its time
+interface CheckedClaim {
+  text: string;
+  verdict: 'supported' | 'unsupported' | 'uncited' | 'skipped';
+  chunk_ids?: string[];
+  unbacked?: string[];
+  level?: string | null;
+}
+interface ClaimCheckData {
+  status: 'checked' | 'failed';
+  claims?: CheckedClaim[];
+  model?: string;
+  ms?: number;
+}
+
+const VERDICT_STYLES: Record<CheckedClaim['verdict'], { label: string; className: string }> = {
+  supported: { label: 'Backed', className: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300' },
+  unsupported: { label: 'Not backed', className: 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300' },
+  uncited: { label: 'No source', className: 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300' },
+  skipped: { label: 'Not judged', className: 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300' },
+};
+
+/** "8 claims · 5 backed · 2 not backed · 1 without a source", or why the check did not run. */
+function checkSummary(check: ClaimCheckData): string {
+  if (check.status !== 'checked') return 'could not run';
+  const claims = check.claims ?? [];
+  const count = (verdict: CheckedClaim['verdict']) => claims.filter((claim) => claim.verdict === verdict).length;
+  return [
+    `${claims.length} claim${claims.length === 1 ? '' : 's'}`,
+    `${count('supported')} backed`,
+    count('unsupported') ? `${count('unsupported')} not backed` : '',
+    count('uncited') ? `${count('uncited')} without a source` : '',
+    check.ms !== undefined ? formatMs(check.ms) : '',
+  ].filter(Boolean).join(' · ');
+}
+
+function ClaimList({ claims }: { claims: CheckedClaim[] }) {
+  return (
+    <ol className="space-y-1.5">
+      {claims.map((claim, i) => {
+        const style = VERDICT_STYLES[claim.verdict] ?? VERDICT_STYLES.skipped;
+        return (
+          <li key={`${i}-${claim.text.slice(0, 20)}`} className="rounded-lg border border-zinc-200 px-2.5 py-1.5 text-xs dark:border-zinc-700">
+            <div className="flex items-start gap-2">
+              <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${style.className}`}>{style.label}</span>
+              <span className="min-w-0 break-words text-zinc-800 dark:text-zinc-100">{claim.text}</span>
+            </div>
+            {claim.verdict === 'unsupported' && (claim.unbacked ?? []).length > 0 && (
+              <div className="mt-1 pl-1 text-[11px] text-red-600 dark:text-red-400">
+                Not backed: {(claim.unbacked ?? []).join(' · ')}
+              </div>
+            )}
+            {(claim.chunk_ids ?? []).length > 0 && (
+              <div className="mt-1 pl-1 font-mono text-[10px] text-zinc-500">{(claim.chunk_ids ?? []).join(', ')}</div>
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 function Missing() {
   return <span className="italic text-red-500">not found</span>;
 }
@@ -326,6 +388,8 @@ export default function PipelineTrace({ events }: { events: PipelineEvent[] }) {
   const agentOutputs = events.filter((e) => e.stage === 'agent_output').map((e) => e.data);
   const verdict = events.find((e) => e.stage === 'verdict')?.data;
   const place = events.find((e) => e.stage === 'place')?.data as PlaceEventData | undefined;
+  // The last check: a retry after a failed one (#139) is appended to the trace
+  const claimCheck = events.filter((e) => e.stage === 'claim_check').at(-1)?.data as ClaimCheckData | undefined;
 
   const feasibility = intent?.route === 'feasibility';
   const agentRoute = intent?.route === 'agent';
@@ -471,6 +535,16 @@ export default function PipelineTrace({ events }: { events: PipelineEvent[] }) {
             .join(', ')}
           calls={callsBy('answer')}
         />
+      )}
+
+      {claimCheck && (
+        <Step index={++index} title="Check claims" summary={checkSummary(claimCheck)} calls={[]}>
+          {claimCheck.model && <Row label="Decision model">{claimCheck.model}</Row>}
+          {claimCheck.ms !== undefined && <Row label="Time">{formatMs(claimCheck.ms)}</Row>}
+          {claimCheck.status === 'checked'
+            ? <ClaimList claims={claimCheck.claims ?? []} />
+            : <Row label="Status">The check could not run: the answer shows a retry button.</Row>}
+        </Step>
       )}
 
       {callsBy('other').length > 0 && (
