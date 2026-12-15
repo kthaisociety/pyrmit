@@ -1,6 +1,7 @@
 """
 Benchmark browser and runner for the app's "Benchmark" view:
 
+- GET  /api/benchmark/uppsala              the Uppsala case study (agentic/uppsala_study.py, data/agentic/uppsala-study.json)
 - GET  /api/benchmark/sets                 the case sets (14 case studies, MÖD rulings, plankarta cases)
 - GET  /api/benchmark/cases?set=&q=        cases of a set (paginated, text filter)
 - GET  /api/benchmark/case?set=&id=        one case + the results of every benchmark run that included it
@@ -37,6 +38,7 @@ SETS = {
     "plans": ("cases_plans.jsonl", "Plankarta", "Questions about a specific property: the answer is only on the plan map (reference read by the vision model)"),
     "tasks": ("cases_tasks.jsonl", "Explain / propose / develop", "Hand-written cases beyond the verdict: explain a procedure, propose where a project could go, develop a project idea"),
     "generated": ("cases_generated.jsonl", "Generated tasks", "Explain / propose / develop cases drafted from corpus documents by another model family, evidence checked verbatim"),
+    "uppsala": ("cases_uppsala.jsonl", "Uppsala", "The Uppsala case study: three questions per mode, four of them asked with and without a map pin"),
 }
 RESULT_FILE = re.compile(r"bench-(\d{8}-\d{6})-(?P<systems>[a-z-]+?)-(?P<answer>low|medium|high)"
                          r"(?:-explore-(?P<explore>low|medium|high|same))?(?P<tag>-cases_[a-z]+)?(?:-no-(?P<off>[a-z_-]+?))?(?:-x-(?P<label>[\w.-]+))?\.json$")
@@ -98,6 +100,17 @@ def summary(_user: models.User = Depends(require_staff)) -> dict:
     from agentic.bench_summary import summary as build
 
     return build()
+
+
+@router.get("/benchmark/uppsala")
+def uppsala(_user: models.User = Depends(require_staff)) -> dict:
+    """The Uppsala case study (agentic/uppsala_study.py): the versioned data/agentic/uppsala-study.json; 404 before
+    its `summary` command has run."""
+    from agentic.uppsala_study import STUDY_PATH
+
+    if not STUDY_PATH.exists():
+        raise HTTPException(status_code=404, detail="The Uppsala case study has not been built")
+    return json.loads(STUDY_PATH.read_text(encoding="utf-8"))
 
 
 @router.get("/benchmark/sets")

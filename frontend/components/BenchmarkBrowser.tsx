@@ -6,6 +6,7 @@ import { authFetch } from '@/lib/auth';
 import CitedMarkdown from '@/components/CitedMarkdown';
 import SourceViewer, { type Citation } from '@/components/SourceViewer';
 import BenchmarkOverview from '@/components/BenchmarkOverview';
+import BenchmarkUppsala from '@/components/BenchmarkUppsala';
 
 // Benchmark view: browse the case sets used to evaluate the agent (backend/routers/benchmark.py), see how past
 // benchmark runs answered each case, and run the agent on a case now (graded by the same LLM judge).
@@ -50,6 +51,8 @@ function evidenceText(e: Evidence): string {
   const where = e.law ? `${e.law}${e.section ? ` ${e.section}` : ''}` : e.kommun_code ? `kommun ${e.kommun_code}${e.title ? ` – ${e.title}` : ''}` : e.title ?? '';
   return e.contains ? `${where}: “${e.contains}”` : where;
 }
+
+const TAB_LABELS = { approaches: 'Approaches tested', uppsala: 'Uppsala case study', cases: 'Case by case' } as const;
 
 const TASK_LABELS: Record<string, string> = {
   verdict: 'Verdict', explain: 'Explain', propose: 'Propose', develop: 'Develop',
@@ -201,7 +204,7 @@ function RunPanel({ set, caseId }: { set: string; caseId: string }) {
 }
 
 export default function BenchmarkBrowser({ onBack }: { onBack: () => void }) {
-  const [mode, setMode] = useState<'approaches' | 'cases'>('approaches');
+  const [mode, setMode] = useState<'approaches' | 'uppsala' | 'cases'>('approaches');
   const [sets, setSets] = useState<CaseSet[]>([]);
   const [current, setCurrent] = useState<string>('cases');
   const [query, setQuery] = useState('');
@@ -251,7 +254,7 @@ export default function BenchmarkBrowser({ onBack }: { onBack: () => void }) {
         </button>
         <h1 className="text-lg font-semibold">Benchmark</h1>
         <div className="ml-2 flex rounded-lg border border-zinc-200 p-0.5 text-sm dark:border-zinc-700" role="tablist">
-          {(['approaches', 'cases'] as const).map((key) => (
+          {(['approaches', 'uppsala', 'cases'] as const).map((key) => (
             <button
               key={key}
               role="tab"
@@ -259,7 +262,7 @@ export default function BenchmarkBrowser({ onBack }: { onBack: () => void }) {
               onClick={() => setMode(key)}
               className={`rounded-md px-3 py-1 ${mode === key ? 'bg-blue-600 font-medium text-white' : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'}`}
             >
-              {key === 'approaches' ? 'Approaches tested' : 'Case by case'}
+              {TAB_LABELS[key]}
             </button>
           ))}
         </div>
@@ -278,6 +281,10 @@ export default function BenchmarkBrowser({ onBack }: { onBack: () => void }) {
       {mode === 'approaches' ? (
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
           <BenchmarkOverview onShowCases={() => setMode('cases')} />
+        </div>
+      ) : mode === 'uppsala' ? (
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+          <BenchmarkUppsala />
         </div>
       ) : (<>
       {currentSet && <p className="px-6 pt-3 text-xs text-zinc-500">{currentSet.description}</p>}
