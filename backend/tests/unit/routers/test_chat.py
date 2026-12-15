@@ -1157,3 +1157,112 @@ def test_an_answer_saves_the_places_it_looked_up(harness, monkeypatch):
     ask(harness)
     trace = saved_answer(harness).trace
     assert {"stage": "places", "data": {"places": ["KUNGSGATAN DATA"]}} in trace
+
+
+# --- a new chat is named after its first answer (AID-122) --------------------------------------------------------------
+
+FIRST_TITLE = (QUESTION[:30] + "...") if len(QUESTION) > 30 else QUESTION
+
+
+@pytest.fixture
+def summary(monkeypatch):
+    """The small model's title, without the model: records what it was asked."""
+    asked = []
+
+    def fake(question, answer):
+        asked.append((question, answer))
+        return "Bygglov för garage"
+    monkeypatch.setattr(chat, "summary_title", fake)
+    return asked
+
+
+def stream(harness, **extra) -> list[dict]:
+    body = {"messages": [{"role": "user", "content": QUESTION}], **extra}
+    with harness.client.stream("POST", "/api/chat/stream", json=body) as response:
+        return [json.loads(line[len("data: "):]) for line in response.iter_lines() if line.startswith("data: ")]
+
+
+def chat_titles(harness) -> list[str]:
+    with harness.Session() as db:
+        return [session.title for session in db.query(models.ChatSession)]
+
+
+def test_a_new_chat_is_named_by_a_summary_after_its_first_answer(harness, summary):
+    stream(harness)
+    assert chat_titles(harness) == ["Bygglov för garage"]
+
+
+def test_the_summary_is_made_from_the_question_and_its_answer(harness, summary):
+    stream(harness)
+    question, answer = summary[0]
+    assert (question, answer.startswith("An answer.")) == (QUESTION, True)
+
+
+def test_the_stream_sends_the_new_title_so_the_sidebar_shows_it(harness, summary):
+    events = stream(harness)
+    session_id = next(event["session_id"] for event in events if event["type"] == "session_id")
+    assert {"type": "title", "session_id": session_id, "title": "Bygglov för garage"} in events
+
+
+def test_a_follow_up_does_not_rename_the_chat(harness, summary):
+    events = stream(harness)
+    session_id = next(event["session_id"] for event in events if event["type"] == "session_id")
+    stream(harness, session_id=session_id)
+    assert len(summary) == 1
+
+
+def test_a_chat_the_user_renamed_keeps_its_name(harness, monkeypatch):
+    """The user renames the chat while it is being named: their name wins, and no title is sent."""
+    def renamed_meanwhile(question, answer):
+        with harness.Session() as db:
+            db.query(models.ChatSession).update({"title": "Mitt garage"})
+            db.commit()
+        return "Bygglov för garage"
+    monkeypatch.setattr(chat, "summary_title", renamed_meanwhile)
+    events = stream(harness)
+    assert (chat_titles(harness), [e for e in events if e["type"] == "title"]) == (["Mitt garage"], [])
+
+
+@pytest.mark.parametrize("outcome", [RuntimeError("the model is down"), None, ""])
+def test_a_summary_that_fails_keeps_the_first_question_title(harness, monkeypatch, outcome):
+    def summary(question, answer):
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+    monkeypatch.setattr(chat, "summary_title", summary)
+    events = stream(harness)
+    assert (chat_titles(harness), [e for e in events if e["type"] == "title"]) == ([FIRST_TITLE], [])
+    assert saved_answer(harness).status == "done"
+
+
+class TitleModel:
+    """A fake client of the small model: records the call, answers `text`."""
+    def __init__(self, text):
+        self.text, self.calls = text, []
+        self.responses = self
+
+    def with_options(self, **options):
+        return self
+
+    def create(self, **kwargs):
+        self.calls.append(kwargs)
+        return types.SimpleNamespace(output_text=self.text, output=[])
+
+
+def test_the_summary_title_asks_the_small_model_for_a_few_words_in_the_questions_language(monkeypatch):
+    model = TitleModel("Bygglov för garage")
+    monkeypatch.setattr(chat, "get_openai_client", lambda: model)
+    monkeypatch.setenv("TITLE_MODEL", "small/model")
+    assert chat.summary_title("Behöver jag bygglov för ett garage?", "Nej, oftast inte.") == "Bygglov för garage"
+    call = model.calls[0]
+    assert call["model"].endswith("small/model")
+    assert "Behöver jag bygglov för ett garage?" in call["input"] and "Nej, oftast inte." in call["input"]
+    assert "3 to 5 words" in call["instructions"] and "language of the question" in call["instructions"]
+
+
+@pytest.mark.parametrize("text, title", [('"Bygglov för garage."\n', "Bygglov för garage"),
+                                         ("Title: Garage  i\n Uppsala", "Garage i Uppsala"),
+                                         ("x" * 200, "x" * 60)])
+def test_the_summary_title_is_one_clean_line(monkeypatch, text, title):
+    monkeypatch.setattr(chat, "get_openai_client", lambda: TitleModel(text))
+    assert chat.summary_title("Q?", "A.") == title

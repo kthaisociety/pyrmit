@@ -60,6 +60,49 @@ GENERATING = ("streaming", "stopping")
 # in another worker process reaches it through the message's "stopping" status, read at each save.
 _stop_flags: dict[int, threading.Event] = {}
 
+# A new chat's title (AID-122): first the start of its first question, then, after the first answer, a few words a
+# small, cheap model writes in the question's language. TITLE_MODEL picks the model; a call that fails or answers
+# nothing keeps the first title, and a chat the user renamed meanwhile keeps its name
+DEFAULT_TITLE_MODEL = "xiaomi/mimo-v2.6-flash"
+TITLE_TIMEOUT_S = 10.0  # the answer's stream stays open until the title is in
+TITLE_MAX_CHARS = 60
+TITLE_ANSWER_CHARS = 2000  # of the answer shown to the model
+TITLE_PROMPT = ("Name this chat for a list of chats: a title of 3 to 5 words saying what it is about, in the language "
+                "of the question. Reply with the title only, without quotes or a full stop.")
+
+
+def first_title(question: str) -> str:
+    """A new chat's title until it is named: the start of its first question."""
+    return (question[:30] + "...") if len(question) > 30 else question
+
+
+def summary_title(question: str, answer: str) -> str | None:
+    """A few words naming the chat, from its first question and answer (AID-122); None when the model gives none."""
+    client = get_openai_client().with_options(timeout=TITLE_TIMEOUT_S, max_retries=0)
+    response = client.responses.create(
+        model=resolve_model_name(os.getenv("TITLE_MODEL") or DEFAULT_TITLE_MODEL), instructions=TITLE_PROMPT,
+        input=f"Question: {question}\n\nAnswer: {answer[:TITLE_ANSWER_CHARS]}", reasoning={"effort": "low"})
+    title = re.sub(r"^(title|titel)\s*:\s*", "", " ".join(get_response_output_text(response).split()), flags=re.IGNORECASE)
+    return title.strip().strip("\"'“”«»").rstrip(".").strip()[:TITLE_MAX_CHARS] or None
+
+
+def _name_chat(db: Session, session_id: str, question: str, answer: str) -> str | None:
+    """Replace a new chat's first title by its summary title; the title given, or None when the chat keeps its title
+    (the model failed, or the user renamed the chat meanwhile). Never fails the answer."""
+    try:
+        title = summary_title(question, answer)
+        if not title:
+            return None
+        named = db.query(models.ChatSession).filter(
+            models.ChatSession.id == session_id, models.ChatSession.title == first_title(question)).update(
+            {"title": title}, synchronize_session=False)
+        db.commit()
+        return title if named else None
+    except Exception:
+        logger.warning("Could not name chat %s", session_id, exc_info=True)
+        db.rollback()
+        return None
+
 
 def get_place_profile():
     """The place-profile builder of a pinned question: lat, lon -> place.profile.build_profile (overridden in
@@ -276,8 +319,7 @@ def _chat(request: schemas.ChatRequest, db: Session, user: models.User):
         if not request.session_id:
             # Create new session with title from first message
             first_msg_content = request.messages[-1].content
-            title = (first_msg_content[:30] + '...') if len(first_msg_content) > 30 else first_msg_content
-            new_session = models.ChatSession(id=session_id, title=title, user_id=user.id)
+            new_session = models.ChatSession(id=session_id, title=first_title(first_msg_content), user_id=user.id)
             db.add(new_session)
             db.commit()
             db.refresh(new_session)
@@ -480,8 +522,7 @@ def chat_stream(
     if is_new_session:
         session_id = str(uuid.uuid4())
         first_msg_content = request.messages[-1].content
-        title = (first_msg_content[:30] + "...") if len(first_msg_content) > 30 else first_msg_content
-        new_session = models.ChatSession(id=session_id, title=title, user_id=user.id)
+        new_session = models.ChatSession(id=session_id, title=first_title(first_msg_content), user_id=user.id)
         db.add(new_session)
         db.commit()
     else:
@@ -948,6 +989,10 @@ def chat_stream(
                 save(status if status != "streaming" else "error")
             except Exception:
                 logger.error("Could not save the assistant message", exc_info=True)
+            if is_new_session and status == "done":  # named after its first answer (AID-122)
+                title = _name_chat(worker_db, session_id, original_content, content)
+                if title:
+                    events.put(_sse({"type": "title", "session_id": session_id, "title": title}))
             worker_db.close()
             events.put(None)
 

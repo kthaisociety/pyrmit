@@ -934,6 +934,23 @@ function liveStream() {
 }
 
 describe('the history after a question', () => {
+  it('tells the page when the server has named a new chat', async () => {
+    /** After the first answer the server names the chat with a short summary (AID-122): the page refreshes the
+     *  history, so the sidebar shows the new title without a reload. */
+    const onTitled = vi.fn();
+    server.use(http.post('*/api/chat/stream', () => sse(
+      { type: 'session_id', session_id: 's1' },
+      { type: 'response.output_text.delta', delta: 'Yes.' },
+      { type: 'done', session_id: 's1' },
+      { type: 'title', session_id: 's1', title: 'Bygglov för garage' },
+    )));
+    render(createElement(Chat, { sessionId: null, onSessionCreated: () => undefined, onTitled }), { wrapper: LanguageProvider });
+
+    await ask();
+
+    await waitFor(() => expect(onTitled).toHaveBeenCalledTimes(1));
+  });
+
   it('tells the page when a question is sent in a chat of the history', async () => {
     /** The server notes the chat as written in when it takes the question: the page refreshes the history, where
      *  the chat now belongs under today, without waiting for the answer. */
