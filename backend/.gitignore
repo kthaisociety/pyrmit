@@ -166,3 +166,5 @@ src/benchmark/data/
 /data/*
 !/data/agentic/
 !/data/eval/
+# Saved agent trajectories hold users' chats (AGENT_TRAJECTORY_DIR, AID-124): never versioned.
+/data/agentic/trajectories/

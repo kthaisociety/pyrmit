@@ -161,7 +161,7 @@ Note: `docker-compose.yml` still defines a local `db` pgvector container (seeded
 | GET    | `/api/place/coverage`              | Every kommun with a snapshot, pilot or plan-layer (code, name, bbox, fetch date); the map no longer reads it, it opens straight on central Uppsala (`PlacePanel.FIRST_VIEW`, set before its first frame) |
 | GET    | `/api/place/review/coverage`       | Every registry kommun and snapshot as a GeoJSON outline: covered, polygons, matched, fetch date, why not (review mode) |
 | GET    | `/api/place/review/plans?bbox=`    | The plan polygons in a box of at most 2° by 1°, at most 4,000, with their match level and `truncated`; 422 for a wider or malformed box (ADR-0008) |
-| GET    | `/api/place/search?q=`             | Address / place search for the map (the pilot kommun's address register, else Nominatim at 1 request/s); 503 when Nominatim is down |
+| GET    | `/api/place/search?q=`             | Property / address / place search for the map (the pilot kommun's property register for a designation such as "Kvarngärdet 10:2", its address register for a street and number, else Nominatim at 1 request/s); 503 when Nominatim is down |
 | GET    | `/api/glossary`                    | The shared glossary, {term: English explanation}, for the page's tooltips; no sign-in (still behind the access gate, ADR-0014) |
 
 ---
@@ -254,6 +254,7 @@ Backend (`backend/.env`), names as read by the code:
 - `LOCAL_RAG_STORE` (disk | neon | memory, PCR-0005), `CORPUS_DATABASE_URL` (the hosted corpus, Neon branch `demo`), `CORPUS_DATA_DIR` (corpus folder relative to `backend/`, default `data`)
 - `CORPUS_UPLOAD_DIR` (the uploads volume of the Corpus panel, default `data/uploads/corpus`), `CORPUS_UPLOAD_PART_MB` (default 50), `CORPUS_DB_DISK_GB` (the corpus database's disk, default 40: a restore checks its free space against it, Postgres can't tell) -- `corpus_admin.py`, #114
 - `CHAT_MODE` (rag | agent) + `AGENT_MODEL`, `AGENT_EFFORT` (final answer, medium), `AGENT_EXPLORE_EFFORT` (tool turns, medium), `AGENT_MAX_STEPS` (10)
+- `AGENT_TRAJECTORY_DIR` -- unset by default; when set (relative to `backend/`, e.g. `data/agentic/trajectories`) the chat saves each agent answer's whole loop as `<dir>/<chat id>/<message id>.json` (a chat = one folder): every model call with the input it was sent and its output (reasoning summary asked for), every tool result whole, the images beside it in `<dir>/<chat id>/<message id>/` (`agentic/trajectory.py`, AID-124)
 - `DECISION_MODEL` (default `typesafe/jev-1.14`, through OpenRouter's System One endpoint with `OPENROUTER_API_KEY` / `OPENROUTER_KEY`), `CLAIM_CHECK_TIMEOUT_S` (20) -- the live claim check of agent answers (`agentic/claim_check.py`)
 - `PDF_CACHE_DIR` (default `data/cache/pdf`) -- crawled PDFs downloaded from their URL when the crawl folder lacks them
 - `HF_HUB_DISABLE_XET=1` -- Hugging Face downloads can hang on Windows without it
@@ -277,7 +278,7 @@ Frontend (`frontend/.env`):
 ### Backend (Python / FastAPI)
 
 - `backend/src/main.py` -- FastAPI app entry, CORS, router registration
-- `backend/src/answer_language.py` -- the answer-language rule every answer prompt carries, and `split_language` for the rewrite's `LANG:` line (PCR-0006, ADR-0011)
+- `backend/src/answer_language.py` -- the answer-language rule every answer prompt carries, and `split_language` for the rewrite's `LANG:` line (PCR-0006, ADR-0011). The agent's answer and ask reminders (`agent.language_reminder`) quote the user's own words (`run_agent(words=)`, the chat's question without the place context in front of it)
 - `backend/src/glossary.py` -- Swedish domain terms an English text keeps in Swedish, with their English explanation; `explained` adds them in parentheses to the place card's English texts
 - `backend/src/routers/glossary.py` -- `GET /api/glossary`
 - `backend/src/llm.py` -- chat client and model name resolution (OpenAI, AI Gateway, OpenRouter), Responses API helpers, timeout and retry (PCR-0003)
@@ -314,7 +315,7 @@ Frontend (`frontend/.env`):
 - `reports/` -- the benchmark, technical, hosting and place-evaluation reports (generated into `../pyrmit_doc/` by `agentic.report`, `agentic.report_technical`, `place.report`: copy them here after regenerating) and the hand-written architecture report and status deck (HTML, printed to PDF with headless Chrome)
 - `backend/src/place/` -- `sources.py` (layers, attribute mapping, pilot kommuner), `fetch.py` (snapshot CLI), `registry.py` (`plan_sources.json`, built from the survey in `docs/research/`), `plan_layers.py`, `plan_links.py`, `review.py` (review mode, ADR-0008), `store.py` (`PlaceStore`, STRtree per layer), `live.py`, `profile.py` (`build_profile`), `permits.py`, `context.py` (the place as text for the agent), `geocode.py`, `check_sources.py` / `check_search.py` / `bench_answers.py` / `bench.py` / `report.py` (the evaluation, see Place Lookup)
 - `backend/src/localrag/` -- `analyzer.py` (Swedish BM25 tokens), `gazetteer.py`, `index.py` (VectorStore), `store.py` (disk store), `retriever.py` (`LocalRetriever`), `service.py` (chat integration), `eval.py` + `questions.jsonl`, `rewrite_queries.py`, `models.toml`, `pg_store.py` (the hosted corpus: loader + `PgStore` / `PgRetriever`, in Postgres schema `corpus`, #114). Never `pip install` a package that depends on torch without the CUDA index
-- `backend/src/agentic/` -- `tools.py` (CorpusTools + tool schemas), `agent.py` (tool loop), `service.py` (chat integration, `CitationNumberer`), `claim_check.py` (live claim check of a chat answer by the decision model Jev: `check_claims`, its settings `CheckOptions`, `stretches` = an answer cut into the stretches judged), `claim_audit.py` (the claim-support eval: recheck, audit, report), `claim_referee.py` + `referee_questions.json` (#125: the claim check graded against a referee model on a locked Uppsala question set, tuning / validation split by case: run, referee, report, recheck; #126: prompts, labels, tune; #128: second, cases, measure; #129: improve), `run.py` (CLI), `bench.py` + `cases*.jsonl`, `cases_from_caselaw.py`, `cases_from_corpus.py`, `cases_from_plans.py`, `rejudge.py`, `grounding.py`, `health.py`, `replay.py`, `coverage.py`, `report.py` / `report_technical.py` (PDF reports), `bench_summary.py` (the Benchmark tab's studies from the result files, #116)
+- `backend/src/agentic/` -- `tools.py` (CorpusTools + tool schemas), `agent.py` (tool loop; `record=True` keeps the whole loop in `AgentRun.transcript`), `trajectory.py` (saves it per answer, `AGENT_TRAJECTORY_DIR`), `service.py` (chat integration, `CitationNumberer`), `claim_check.py` (live claim check of a chat answer by the decision model Jev: `check_claims`, its settings `CheckOptions`, `stretches` = an answer cut into the stretches judged), `claim_audit.py` (the claim-support eval: recheck, audit, report), `claim_referee.py` + `referee_questions.json` (#125: the claim check graded against a referee model on a locked Uppsala question set, tuning / validation split by case: run, referee, report, recheck; #126: prompts, labels, tune; #128: second, cases, measure; #129: improve), `run.py` (CLI), `bench.py` + `cases*.jsonl`, `cases_from_caselaw.py`, `cases_from_corpus.py`, `cases_from_plans.py`, `rejudge.py`, `grounding.py`, `health.py`, `replay.py`, `coverage.py`, `report.py` / `report_technical.py` (PDF reports), `bench_summary.py` (the Benchmark tab's studies from the result files, #116)
 - `backend/src/corpus/` -- the offline corpus steps (see Offline Corpus): `common.py` (paths: `BACKEND_DIR` = `backend/`, `DATA_ROOT` from `CORPUS_DATA_DIR`), `municipalities.py`, `laws.py`, `crawl.py`, `ocr.py` + `ocr_engines.py` (run in `backend/.venv-ocr`), `extract.py`, `pdf_filter.py`, `chunk.py`, `plans.py`, `check.py`, `snapshot.py`, `caselaw.py` (MÖD rulings for the case benchmark, not searchable), `pdf_files.py` (where the serving code reads crawled PDFs and OCR outputs: crawl folder, else a cache filled from the PDF's URL)
 - `backend/src/db/database.py` -- SQLAlchemy engine + `get_db` session factory
 - `backend/src/db/push_db.py` -- `PushDB` class: psycopg2 inserts into chunk tables
@@ -814,14 +815,19 @@ dense + BM25 "stem"), `grep`, `list_documents`, `read`, `law_section` ("PBL", "9
 reading order, whole or by heading, from the corpus only: ADR-0010; `PIN_GUIDE` says when), `view_map_area` (zoomed crop of a text-layer
 plankarta around a printed label such as a property number "5:125", plus the codes printed in that area with their
 meaning from the registry; search/word coordinates are unrotated, rendering uses `rect * page.rotation_matrix`),
-`view_pdf_page` (whole page image sent to the model), plus `answer_ready(mode)`: the agent classifies the question
+`view_pdf_page` (whole page image sent to the model), `look_up_place` (an address or property the question names,
+AID-129, ADR-0028: the map's search `place.geocode.search_places` and `place.profile.build_profile` of the match,
+written out by `place.context.place_context(named=...)` as for a pin; matches in several kommuner are listed with their
+kommun; a property designation goes to the pilot kommun's property register first (Nominatim knows none: it gave the district), and one only matched as an area is not_found (`PROPERTY_NUMBER`); a town, district or street (`AREA_KINDS`) gets no site data; the text also comes back as `ToolResult.place`,
+collected in `AgentRun.places`, saved as the `places` pipeline event and counted as a source by the claim check of that
+answer and of the chat's later answers, beside the pin's data), plus `answer_ready(mode)`: the agent classifies the question
 (`MODES`: verdict / explain / propose / develop, described in `MODES_GUIDE`) and the final answer uses that mode's format
 from `ANSWER_FORMAT` (a **Verdict:** line only for feasibility questions; propose = options named in the kommun's plans;
-develop = obstacles, ways to make it work, questions for the user); `AgentRun.mode` records it. Latency is almost all model turns, so: exploration turns run at
+develop = obstacles, ways to make it work, questions for the user); `AgentRun.mode` records it. TOOLS_GUIDE's method opens with a plan made before the first tool call (the mode, the facts the answer needs, where each one is; a result may add a call) and drops a search line after two searches for the same fact that give nothing usable, saying in the answer that the fact is missing; a follow-up keeps the mode its work note gives, and a form the user asks for (shorter, translated) wins over the mode's headings (`ANSWER_FORMAT` Form rule) (AID-130). Latency is almost all model turns, so: exploration turns run at
 `AGENT_EXPLORE_EFFORT` (default medium, chosen on the benchmark; low = fast mode), the tool calls of one turn run in parallel, the model calls `answer_ready` when
 it has enough, and only the final answer runs at `AGENT_EFFORT` (default medium), **streamed** (`answer_delta`
 events); `AGENT_MAX_STEPS` (default 10) forces the answer. `CorpusTools.warm_up()` loads the query embedding model
-up front (else the first search takes ~30 s). Tool outputs tag chunks as `[c:<chunk_id>]`; the answer must cite them.
+up front (else the first search takes ~30 s). Tool outputs tag chunks as `[c:<chunk_id>]`; the answer must cite them. A municipal chunk's line (search, grep) and read's first line also give its document's version, `stage <plan_stage>` and `fetched <day>` when the corpus has them (`CorpusTools._version`, AID-127), and `ANSWER_FORMAT`'s Versions rule says to use the newest source in force, name the version used and say when sources conflict.
 In the chat, `agentic/service.py` runs it in a thread: tool calls stream as `tool_call`/`tool_result` SSE events,
 each model turn and tool call is recorded for the inspector ("Explore (agent)" step), and the answer streams as
 `response.output_text.delta` with citations numbered on the fly (`CitationNumberer`: one number per source label,
@@ -858,7 +864,7 @@ The answer format asks for the law reference in the sentence and `[c:id]` right 
 `read` also takes the id as printed (`c:<id>`, `[c:<id>]`, `doc pdf:...` / `doc:pdf:...`), a doc_id passed as chunk_id, without its `pdf:` / `page:`
 prefix or reduced to its hash (`doc_ids_ending`) (before 2026-10-22, 1,845 benchmark reads failed on the `c:` prefix, 88 % never retried); `law_section` takes
 abbreviations (MPF, MBF, LRL...), names without diacritics and '9:4' / '4a §' / '18 c § punkt 1', and points to the
-SFS 2025:974 renumbering when a PBL 9 kap. number is missing; `grep` needs a kommun or scope='law' (a regex over every
+SFS 2025:974 renumbering when a PBL 9 kap. number is missing, and ends with the sections of the same law the section refers to ("Refers to") and those that refer to it ("Referred to by": numbers, ranges like "4–6 §§", lists, "1--24 §§", "N kap. M §" from other chapters, and "detta kapitel" for every section of its chapter, those naming the section listed first; a run of references joined by a list word, stycke or punkt is one chain that keeps its chapter, and a chain followed by another law's name or "samma lag" is left out), from a per-law index built once (`CorpusTools._law_index`, AID-126), so the agent follows a rule's exceptions (the prompt's method asks it to before concluding); `grep` needs a kommun or scope='law' (a regex over every
 kommun took 12-28 s) and filters on the index; an image (`view_map_area` / `view_pdf_page`) goes with the next model
 call only, then is replaced by a note (`send_images_once` in `agent.py`; the agent is told to write down what it reads); `find_kommun` lists
 the kommun named outright first ("Kårsta, Vallentuna": Örebro also has a Kårsta). Document filters (2026-10-24; dev
@@ -869,9 +875,9 @@ out), 2.1 fewer tool calls, first token +3 s, 5 % of greps empty vs 1 %; kept; n
 a string, commas, "översiktsplan") and `title_contains`, applied before ranking (`DiskStore.pool_rowids` in SQL with a
 kommun; without one a cached row mask, `local_mask`, ~2 s the first time; FTS joined on chunks; `LocalRetriever` masks);
 a document filter leaves the statutes out of grep; `grep(output='documents')` groups the matches per document (most
-first); `list_documents` pages by `offset` (max 100). `view_map_area` on a page without text layer looks the label up
+first); `list_documents` pages by `offset` (max 100). `view_map_area` on a page without text layer, or with less than `SCAN_TEXT` (200) characters of it (a stamp or title on an old scan hid its OCR, AID-128), looks the label up
 in the OCR words (`_ocr_words`, `_label_key`: "5.125" / "5,125" read for "5:125", several words in a row) and lists the
-codes the OCR read in the area; not OCRed yet -> no_data. Disk-store queries on kommun
+codes the OCR read in the area; not OCRed yet -> no_data. On a one-page map that does not print the label (not_found) and on a scan not OCRed yet (no_data) it returns the whole page as the image with its error (`_whole_page`, shared with `view_pdf_page`), which saves the view_pdf_page turn that followed; `PIN_GUIDE` puts the pinned plan's `read_plan` in the first turn with the other calls and skips it when an earlier answer's work note shows it read. Disk-store queries on kommun
 chunks filter `kind IN LOCAL_KINDS` (page, pdf) so SQLite uses the (kind, kommun_code) index (`kind != 'law'` scanned
 the table, ~0.7 s per query). Descriptions and behaviour (#153): each
 description in `TOOL_SCHEMAS` says what the tool needs, what it gives back and what can be cited from it, where it
@@ -902,9 +908,10 @@ reference in italics) that open
 `#page=N&zoom=scale,left,top&navpanes=0`, passage highlighted; web pages and statutes opened in a new tab with a
 `#:~:text=` fragment that Chrome scrolls to and highlights; scanned PDFs: page from the OCR text, no highlight).
 The page is found by searching the chunk's 6-word phrases in the PDF (chunks store no page numbers).
-The agent branch runs before the rewrite step and returns early. With a map pin (`request.place`, #37) the worker builds
+The agent branch runs before the rewrite step and returns early. Its history is built on the server from the saved chat (`chat._agent_history`, AID-125): the newest messages before the question that fit in `HISTORY_CHARS` (40k characters, ~10k tokens, work notes included; the latest always; failed answers left out; when older ones are left out, `OLDER_MESSAGES` comes first so the agent says it cannot see them instead of denying them), each earlier answer in the form the agent wrote it, its `[n]` back to `[c:<id>]` from its `citations` event and the appended source list dropped (`service.cited_text`: shown as saved, a translation of it copied "[1]", which the server does not number: no chip, no sources, no claim check), followed by its work note (`service.work_note`, from its trace: mode (the `mode` pipeline event), pinned place, tool calls, `c:<id> = label (shown as [n])`), and the ids those notes name go to the agent as `known` (seen from the start), so a follow-up can cite an earlier answer's sources without calling its tools again; the client's `messages` only give the question. With a map pin (`request.place`, #37) the worker builds
 the place profile (`get_place_profile` dependency), puts `place.context.place_context` before the question ("do not ask
-where", "ask which place" when another is named) and emits a `place` pipeline event `{pin, profile}` (profile without
+where"; a different place the question names is looked up with `look_up_place` and answered for, asking only when it
+finds several or none, AID-129; `NO_PIN_HINT` says the same without a pin) and emits a `place` pipeline event `{pin, profile}` (profile without
 geometries); without a pin the question gets `NO_PIN_HINT`. The chat session's place is the latest `place` event of its
 answers' traces (ADR-0004: no new columns on the shared tables); `Chat.tsx` restores the `PlaceChip` from it
 (`placeFromHistory`) and keeps the pin and its label in separate state, so a label update never refetches the profile.
@@ -1131,8 +1138,9 @@ rerunning `agentic.rejudge` continues. A run that sits a long time before its fi
    section_status ok / unavailable / not_covered so "none" never hides "not checked"; place.permits.likely_permits by
    fixed rules (bygglov by detaljplan status, dispens per protected area with the register's dispens authority,
    Natura 2000 tillstånd, KML tillstånd per Fornlämning, riksintressen as considerations). No model calls (ADR-0003)
-3. The map's search (GET /api/place/search -> place.geocode.search_places): a street and number goes first to the pilot
-   kommun's own address register (Uppsala's layer 11, 56k belägenhetsadresser; "Kungsgatan 47" also finds 47A-E, the
+3. The map's search (GET /api/place/search -> place.geocode.search_places): a property designation ("Kvarngärdet 10:2",
+   with or without the kommun) goes first to the pilot kommun's property register (layer 51, `register_properties`: a
+   point inside the property), a street and number to the pilot kommun's own address register (Uppsala's layer 11, 56k belägenhetsadresser; "Kungsgatan 47" also finds 47A-E, the
    typed post town picks among equal names), anything else or no register hit to Nominatim (1 request/s)
 ```
 
@@ -1147,8 +1155,9 @@ plus the hand-written `place/report_findings.md`):
 - `python -m place.bench_answers run --repeats 3 --workers 4` (paid, ~$0.008 per answer incl. the MiMo judge): the chat
   agent on `place/cases_answers.jsonl` (15 Uppsala places, references locked before the run) under the conditions pin /
   address / vague / conflict, the question built by `place.context.question_with_place` as in the chat; `rejudge
-  <file> --judge-model openai/gpt-6-luna` adds the second judge -> `place-answers-*.json`. The address condition counts
-  "asks to pin it" without scoring it (the no-pin hint tells the agent to)
+  <file> --judge-model openai/gpt-6-luna` adds the second judge -> `place-answers-*.json`. Since AID-129 a named place is
+  looked up (`look_up_place`): asking is expected only in the vague condition, and the conflict judge expects an
+  answer for the named place
 
 Gotchas: Uppsala's streets are properties too (Dragarbrunn 1:2, Kronåsen 1:2), so a pin on a street gets that property and
 every plan it crosses; ~5 % of Uppsala's register address points inside plans lie on such a street property.
