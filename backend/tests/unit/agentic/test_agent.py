@@ -309,3 +309,168 @@ def test_buying_a_house_is_not_called_off_topic():
 def test_the_off_topic_part_of_a_mixed_question_states_no_rules():
     """That part is unsourced, so it is worded as general advice with no rules, numbers or prices."""
     assert "general advice with no rules, numbers or prices" in OFF_TOPIC
+
+
+# --- AID-125: earlier answers' work, carried into a follow-up -------------------------------------------------------
+
+def test_the_ids_of_earlier_answers_count_as_seen_evidence(monkeypatch):
+    """Chunk ids an earlier answer cited (its work note) start the run's seen chunks, beside what it reads now."""
+    monkeypatch.setattr(agent, "get_openai_client", lambda: OffTopicClient())
+    run = agent.run_agent("Och på engelska?", tools=None, model="test/model", known=["e" * 16])
+    assert run.seen_chunks == ["e" * 16]
+
+
+def test_the_grounding_rule_accepts_the_ids_of_a_work_note():
+    """The agent may cite again, from an earlier answer's work note, what that answer stated from a source."""
+    assert "work note" in flat(agent.ANSWER_FORMAT)
+
+
+# --- AID-126: follow a rule's exceptions and references --------------------------------------------------------------
+
+def test_the_method_says_to_read_what_a_rule_refers_to_and_what_overrides_it():
+    """Before concluding on a statute rule, the agent reads the sections law_section lists around it."""
+    method = flat(agent.TOOLS_GUIDE)
+    assert "Referred to by" in method and "exception" in method
+
+
+# --- AID-127: sources that conflict or are outdated ------------------------------------------------------------------
+
+def test_the_answer_format_says_how_to_weigh_versions_of_a_source():
+    """Between versions the newest in force wins, the answer names the one used and says when sources conflict."""
+    rules = flat(agent.ANSWER_FORMAT)
+    assert "newest" in rules and "in force" in rules and "conflict" in rules
+
+
+# --- AID-128: the pinned-place preamble ------------------------------------------------------------------------------
+
+def test_the_pin_guide_reads_the_plan_in_the_first_turn_with_the_other_calls():
+    """read_plan goes with the other first calls, not alone in a turn of its own."""
+    assert "same turn" in flat(agent.PIN_GUIDE)
+
+
+def test_the_pin_guide_skips_a_plan_an_earlier_answer_read():
+    """A plan an earlier answer's work note shows as read is not read again."""
+    assert "work note" in flat(agent.PIN_GUIDE)
+
+
+# --- AID-129: a place the question names ------------------------------------------------------------------------------
+
+class LookUpClient:
+    """A fake model: looks up a named place, then says it is ready."""
+
+    def __init__(self):
+        self.turns = [[FakeCall(name="look_up_place", arguments=json.dumps({"query": "Kungsgatan 47"}), call_id="1")],
+                      [FakeCall(name="answer_ready", arguments=json.dumps({"mode": "explain"}), call_id="2")]]
+        self.responses = SimpleNamespace(create=self.create)
+
+    def create(self, input, stream=False, tools=None, **kwargs):
+        usage = SimpleNamespace(input_tokens=1, output_tokens=1, output_tokens_details=None, cost=0)
+        if stream:
+            return iter([SimpleNamespace(type="response.output_text.delta", delta="Answer."),
+                         SimpleNamespace(type="response.completed", response=SimpleNamespace(usage=usage))])
+        return SimpleNamespace(output=self.turns.pop(0), output_text="", usage=usage)
+
+
+def test_the_data_of_a_place_looked_up_is_kept_with_the_run(monkeypatch):
+    """What look_up_place found goes with the run, for the claim check to count as a source."""
+    from agentic.tools import ToolResult
+
+    tools = CorpusTools.__new__(CorpusTools)
+    tools.corpus = _MemoryCorpus([])
+    monkeypatch.setattr(CorpusTools, "look_up_place", lambda self, query: ToolResult("PLACE DATA", place="PLACE DATA"),
+                        raising=False)
+    monkeypatch.setattr(agent, "get_openai_client", lambda: LookUpClient())
+    run = agent.run_agent("Vad gäller på Kungsgatan 47?", tools, model="test/model")
+    assert run.places == ["PLACE DATA"]
+
+
+def test_the_pin_guide_looks_up_a_named_place_before_asking():
+    """Without a pin, a question naming an address or property gets look_up_place, not a request for a pin."""
+    assert "look_up_place" in flat(agent.PIN_GUIDE)
+
+
+# --- AID-130: plan before searching, drop dead ends -------------------------------------------------------------------
+
+def test_the_method_starts_with_a_plan():
+    """Before the first tool call the agent settles the mode, the facts the answer needs and where each one is."""
+    guide = flat(agent.TOOLS_GUIDE)
+    assert "Plan before the first tool call" in guide
+    assert guide.index("Plan before the first tool call") < guide.index("Identify the kommun")
+
+
+def test_the_method_drops_a_search_line_after_two_empty_results():
+    """Two searches for the same fact that give nothing usable end that line: the answer says the fact is missing."""
+    guide = flat(agent.TOOLS_GUIDE)
+    assert "two searches" in guide and "nothing usable" in guide and "missing" in guide
+
+
+def test_a_follow_up_keeps_the_mode_of_the_answer_it_refers_to():
+    """The mode chosen in the plan holds; a follow-up keeps the mode its work note gives, unless it asks something new."""
+    assert "keeps the mode" in flat(agent.MODES_GUIDE) and "work note" in flat(agent.MODES_GUIDE)
+
+
+# --- review of the prompt (2026-12-13) ---------------------------------------------------------------------------------
+
+def test_the_named_place_rule_is_for_an_address_or_property_not_a_town():
+    """A town or district named in a general question is not looked up as one site."""
+    rule = next(line for line in agent.PIN_GUIDE.splitlines() if "look_up_place" in line)
+    assert "address or property designation" in rule and "place name" not in rule and "area" in rule
+
+
+def test_the_plan_does_not_forbid_a_call_a_result_shows_is_needed():
+    guide = flat(agent.TOOLS_GUIDE)
+    assert "and no others" not in guide and "add a call only when a result shows a fact you need" in guide
+
+
+def test_the_method_finds_the_place_of_a_named_address_with_look_up_place():
+    assert "look_up_place for a named address or property" in flat(agent.TOOLS_GUIDE)
+
+
+def test_a_requested_form_wins_over_the_modes_headings():
+    """"Write that in English, five sentences" keeps the mode but gets the form asked for."""
+    assert "that form wins over the mode's headings" in flat(agent.ANSWER_FORMAT)
+
+
+def test_the_fetch_day_is_not_the_issue_date():
+    assert "not when it was issued" in flat(agent.ANSWER_FORMAT)
+
+
+def test_a_kommun_question_waits_for_the_lookup():
+    """Which kommun a place name means is asked when a lookup lists several, not before any search."""
+    assert "lists several kommuner" in flat(agent.ASK_GUIDE)
+
+
+def test_the_plan_read_is_skipped_only_when_the_cited_passages_settle_the_question():
+    assert "otherwise call read_plan again" in flat(agent.PIN_GUIDE)
+
+
+def test_a_swedish_answer_translates_the_format_headings():
+    assert "in a Swedish answer the format's headings are translated too" in agent.ANSWER_LANGUAGE_REMINDER
+
+
+def test_the_final_answer_turn_quotes_the_users_own_words(monkeypatch):
+    """Behind a pinned place (Swedish names and statute text) the reminder quotes the question as the user wrote it,
+    not the context in front of it: an English question there was answered in Swedish (live run, 2026-12-13)."""
+    client = ReadyClient()
+    monkeypatch.setattr(agent, "get_openai_client", lambda: client)
+    agent.run_agent("[Pinned place: Uppsala Norby 114:1, detaljplan ...]\n\nCan I convert the garage?", tools=None,
+                    model="test/model", words="Can I convert the garage?")
+    outputs = " ".join(str(item.get("output", "")) for item in client.final_input)
+    assert 'in their own words: "Can I convert the garage?"' in outputs
+    assert "Pinned place" not in outputs
+
+
+def test_without_words_the_question_itself_is_quoted(monkeypatch):
+    client = ReadyClient()
+    monkeypatch.setattr(agent, "get_openai_client", lambda: client)
+    agent.run_agent("Do I need a permit for a shed?", tools=None, model="test/model")
+    assert any('own words: "Do I need a permit for a shed?"' in str(item.get("output", ""))
+               for item in client.final_input)
+
+
+def test_long_words_are_cut_at_a_word():
+    words = "ord " * 200
+    reminder = agent.language_reminder("Rule.", words)
+    quoted = reminder.split('own words: "', 1)[1]
+    assert quoted.endswith(' ..."') and len(quoted) <= agent.WORDS_SHOWN + 6
+    assert agent.language_reminder("Rule.", "  ") == "Rule."

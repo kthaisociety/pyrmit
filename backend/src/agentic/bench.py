@@ -457,7 +457,8 @@ def follow_up(case: dict, asked: AgentRun, tools, model: str, effort: str = "med
     history = [*(case.get("history") or []), {"role": "user", "content": missing_info_question(case)},
                {"role": "assistant", "content": asked.answer}]
     return run_agent(question_with_place(case["reply"], None, answered=True), tools, history=history, model=model,
-                     effort=effort, explore_effort=explore_effort, max_steps=max_steps, allow_ask=False)
+                     effort=effort, explore_effort=explore_effort, max_steps=max_steps, allow_ask=False,
+                     words=case["reply"])
 
 
 def missing_info_question(case: dict) -> str:

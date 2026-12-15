@@ -11,8 +11,10 @@ import time
 from collections.abc import Callable
 
 import httpx
+from shapely.geometry import shape
+from shapely.ops import unary_union
 
-from place.live import PlaceSourceUnavailable
+from place.live import PlaceSourceUnavailable, designation
 from place.profile import default_store
 from place.sources import NOMINATIM, PILOTS, USER_AGENT
 from place.store import PlaceStore
@@ -25,6 +27,9 @@ PLACE_KEYS = ("city", "town", "village", "hamlet", "suburb", "municipality")
 # "Kungsgatan 47A, Uppsala", "kungsgatan 47 a uppsala", "Björklinge-Gränby 59": street, number, letter, place
 HOUSE_ADDRESS = re.compile(r"^\s*(?P<street>\D*?\S)\s+(?P<number>\d+)\s*(?P<letter>[a-zåäöé](?![a-zåäöé]))?"
                            r"(?:(?:\s*,\s*|\s+)(?P<place>\D.*?))?\s*,?\s*$", re.IGNORECASE)
+
+# "Kvarngärdet 10:2", "Uppsala Kvarngärdet 10:2", "kvarngärdet 10:2, uppsala": trakt, block:unit, kommun
+PROPERTY = re.compile(r"^\s*(?P<trakt>[^\d,:]*?\S)\s+(?P<number>\d+:\d+)\s*(?:,\s*(?P<kommun>[^\d,:]*?))?\s*$")
 
 
 class Throttle:
@@ -115,6 +120,42 @@ def register_addresses(query: str, store: PlaceStore, client: httpx.Client) -> l
     return [{key: value for key, value in match.items() if key != "city"} for match in matches[:MAX_RESULTS]]
 
 
+def register_properties(query: str, store: PlaceStore, client: httpx.Client) -> list[dict]:
+    """The property `query` designates in the property registers of the pilot kommuner in `store`, as search matches
+    (kind "property", label e.g. "Uppsala Kvarngärdet 10:2", the point a point inside it). OpenStreetMap knows no
+    property designations: for "Kvarngärdet 10:2" Nominatim answered the district Kvarngärdet (live run, 2026-12-13).
+    The kommun's name may come before the trakt or after a comma; a register is skipped when another kommun is named
+    after the comma. [] when the query is no property designation. Raises PlaceSourceUnavailable when a register
+    does not answer."""
+    parsed = PROPERTY.match(query)
+    if not parsed:
+        return []
+    matches = []
+    for code in (kommun["code"] for kommun in store.kommuner()):
+        url, name = PILOTS.get(code, {}).get("properties"), PILOTS.get(code, {}).get("name", "")
+        named = (parsed["kommun"] or "").strip().lower().removesuffix(" kommun")
+        if not url or named and named != name.lower():
+            continue
+        trakt = parsed["trakt"].strip()
+        if trakt.lower().startswith(f"{name.lower()} "):
+            trakt = trakt[len(name):].strip()
+        fastighet = f"{trakt} {parsed['number']}".upper()
+        try:
+            response = client.get(f"{url}/query", params={"where": f"fastighet = '{fastighet.replace(chr(39), chr(39) * 2)}'",
+                                                          "outFields": "fastighet", "outSR": 4326, "f": "geojson"},
+                                  headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT_S)
+            response.raise_for_status()
+            data = response.json()
+            parts = [shape(feature["geometry"]) for feature in data["features"] if feature.get("geometry")]
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise PlaceSourceUnavailable(f"property register of {code}: {exc}") from exc
+        if parts:
+            point = unary_union(parts).representative_point()
+            matches.append({"label": designation(name, fastighet), "lat": point.y, "lon": point.x, "kind": "property",
+                            "kommun": f"{name} kommun", "in_pilot": True})
+    return matches
+
+
 def _ask_nominatim(client: httpx.Client, query: str) -> list[dict]:
     try:
         response = client.get(f"{NOMINATIM}/search", params={
@@ -142,10 +183,12 @@ def _nominatim_matches(client: httpx.Client, query: str, store: PlaceStore, thro
 
 def search_places(query: str, *, client: httpx.Client | None = None, store: PlaceStore | None = None,
                   throttle: Throttle | None = None) -> list[dict]:
-    """Swedish addresses and place names matching `query`: [{"label" (e.g. "Kungsgatan 47A, Uppsala"), "lat", "lon",
-    "kind" ("address" from a kommun's register, else Nominatim's addresstype: house, road, place, ...), "kommun"
+    """Swedish properties, addresses and place names matching `query`: [{"label" (e.g. "Kungsgatan 47A, Uppsala"),
+    "lat", "lon", "kind" ("property" or "address" from a kommun's register, else Nominatim's addresstype: house, road,
+    place, ...), "kommun"
     (e.g. "Uppsala kommun", or None), "in_pilot" (the point lies in a pilot kommun of `store`)}], at most MAX_RESULTS.
-    A street and number found in a pilot kommun's address register (register_addresses) gives the register's
+    A property designation found in a pilot kommun's property register (register_properties) gives that property
+    only; a street and number found in a pilot kommun's address register (register_addresses) the register's
     entrances only; otherwise Nominatim's matches, the pilot kommuner first and otherwise in Nominatim's order. An
     empty list when nothing matches.
 
@@ -161,10 +204,14 @@ def search_places(query: str, *, client: httpx.Client | None = None, store: Plac
     store = store or default_store()
     http = client or httpx.Client(follow_redirects=True)
     try:
-        try:
-            matches = register_addresses(key, store, http)
-        except PlaceSourceUnavailable:  # the register is a shortcut: Nominatim still answers
-            matches = []
+        matches = []
+        for register in (register_properties, register_addresses):
+            try:
+                matches = register(key, store, http)
+            except PlaceSourceUnavailable:  # a register is a shortcut: Nominatim still answers
+                matches = []
+            if matches:
+                break
         if not matches:
             matches = _nominatim_matches(http, key, store, throttle or _shared_throttle)
     finally:

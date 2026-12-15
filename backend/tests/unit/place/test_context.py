@@ -32,9 +32,10 @@ def test_the_place_context_says_this_is_the_place_of_the_question(profile_of):
     assert "do not ask where" in text
 
 
-def test_the_place_context_asks_to_check_a_different_place(profile_of):
-    """The agent is told to ask which place is meant when the question names another one."""
-    assert "names a different place" in place_context(profile_of(*PIN)).lower()
+def test_the_place_context_looks_up_a_different_place_the_question_names(profile_of):
+    """An address or property the question names that is not the pin is looked up and answered for (AID-129)."""
+    text = place_context(profile_of(*PIN))
+    assert "other than this pinned one" in text and "look_up_place" in text
 
 
 def test_the_place_context_lists_the_card(profile_of):
@@ -73,11 +74,23 @@ def test_a_long_address_list_is_cut(profile_of):
     assert "Vägen 8 and 12 more" in text and "Vägen 9," not in text
 
 
-def test_the_question_follows_the_rule_to_ask_when_it_names_another_place(profile_of):
-    """The rule comes again right before the question, where the model reads it last."""
+def test_the_question_follows_the_rule_to_look_up_another_named_place(profile_of):
+    """The rule comes again right before the question, where the model reads it last: look the named place up, ask only
+    when the lookup finds several places or none."""
     sent = question_with_place("Kan vi gräva en källare på Övre Slottsgatan 26B?", profile_of(*PIN))
     before_question = sent.split("\n\n")[0].splitlines()[-1]
-    assert before_question == CLOSING and "ask" in CLOSING.lower() and "address" in CLOSING.lower()
+    assert before_question == CLOSING and "look_up_place" in CLOSING and "address or property" in CLOSING
+
+
+def test_a_place_found_by_name_is_not_called_pinned(profile_of):
+    """The block of a place look_up_place found names the query and does not say the user pinned it."""
+    text = place_context(profile_of(*PIN), named="Kungsgatan 47, Uppsala")
+    assert "Kungsgatan 47, Uppsala" in text and "pinned by the user" not in text
+
+
+def test_the_no_pin_hint_looks_up_a_named_address():
+    """Without a pin, an address or property the question names is looked up instead of asking for a pin."""
+    assert "look_up_place" in NO_PIN_HINT
 
 
 def fake_law_text(law, section):
