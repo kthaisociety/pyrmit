@@ -43,10 +43,23 @@ def test_labels_reach_the_disk_store(built):
     assert {label: row[label] for label in LABELS} == LABELS
 
 
-def test_a_chunk_missing_a_required_label_stays_out_of_the_store(built, capsys):
-    rows = built([chunk("a"), chunk("b", fetched_at=None), chunk("c", place=None)])
-    assert [row["chunk_id"] for row in rows] == ["a"]
+INCOMPLETE = [chunk("a"), chunk("b", fetched_at=None), chunk("c", place=None)]
+
+
+def test_a_chunk_missing_a_required_label_stays_out_of_the_store(built):
+    assert [row["chunk_id"] for row in built(INCOMPLETE)] == ["a"]
+
+
+def test_the_build_says_how_many_chunks_it_rejected_and_why(built, capsys):
+    built(INCOMPLETE)
     assert "2 chunks rejected for a missing label {'place': 1, 'fetched_at': 1}" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("query, found", [("byggnadsarea", 1), ("9:6", 0)], ids=["word", "reference"])
+def test_keyword_search_looks_for_stems_of_letters_and_digits_only(built, query, found):
+    """"9:6" is not searched, although the chunk holds it."""
+    built([chunk("a", text="Byggnadsarea enligt 9:6.")])
+    assert len(store.DiskStore("m").bm25_top(query, "local", ["0115"], 5)) == found
 
 
 def test_a_chunks_file_from_before_the_labels_is_refused(built):
